@@ -107,6 +107,7 @@ enum Action {
 struct Row {
     title: String,
     subtitle: String,
+    #[allow(dead_code)]
     badge: String,
     action: Action,
 }
@@ -353,7 +354,7 @@ pub fn run(
             WS_EX_TOOLWINDOW | WS_EX_TOPMOST,
             class_name.as_ptr(),
             wide("ptools").as_ptr(),
-            WS_POPUP | WS_BORDER | WS_CLIPCHILDREN,
+            WS_POPUP | WS_CLIPCHILDREN,
             100,
             100,
             (660.0 * app.scale) as i32,
@@ -367,7 +368,7 @@ pub fn run(
             CloseHandle(mutex);
             return Err(format!("创建窗口失败：{}", GetLastError()));
         }
-        let rounded: u32 = 3;
+        let rounded: u32 = 2;
         DwmSetWindowAttribute(
             hwnd,
             DWMWA_WINDOW_CORNER_PREFERENCE as u32,
@@ -478,10 +479,10 @@ unsafe fn fonts(hwnd: HWND) {
     let s = state(hwnd);
     let mut old = Vec::new();
     for (slot, size, weight, family) in [
-        (&raw mut (*s).font, 15, 400, "Microsoft YaHei UI"),
-        (&raw mut (*s).small_font, 11, 400, "Microsoft YaHei UI"),
-        (&raw mut (*s).search_font, 21, 400, "Microsoft YaHei UI"),
-        (&raw mut (*s).output_font, 14, 400, "Consolas"),
+        (&raw mut (*s).font, 13, 400, theme::sans()),
+        (&raw mut (*s).small_font, 11, 400, theme::sans()),
+        (&raw mut (*s).search_font, 17, 400, theme::sans()),
+        (&raw mut (*s).output_font, 12, 400, theme::mono()),
     ] {
         old.push(*slot);
         *slot = CreateFontW(
@@ -516,7 +517,7 @@ unsafe fn fonts(hwnd: HWND) {
         },
         1,
     );
-    SendMessageW((*s).list, LB_SETITEMHEIGHT, 0, px(s, 58) as isize);
+    SendMessageW((*s).list, LB_SETITEMHEIGHT, 0, px(s, 52) as isize);
     for font in old {
         if !font.is_null() {
             DeleteObject(font);
@@ -603,27 +604,24 @@ unsafe fn layout(hwnd: HWND) {
     }
     let work = info.rcWork;
     let count = (*s).rows.len().min(7) as i32;
-    let list_height = if let Some(panel) = &(*s).panel {
-        px(
-            s,
-            if panel.terminal {
-                118 + panel.output.lines().count().clamp(4, 10) as i32 * 18
-            } else {
-                150
-            },
-        )
-    } else if count == 0 {
-        px(s, 52)
+    let width = px(
+        s,
+        if matches!((*s).page, Page::Settings) {
+            700
+        } else {
+            760
+        },
+    )
+    .min(work.right - work.left - 20)
+    .max(1);
+    let logical_height = if (*s).panel.as_ref().is_some_and(|p| p.terminal) {
+        594
+    } else if matches!((*s).page, Page::Settings) {
+        474
     } else {
-        px(s, 58) * count
+        454
     };
-    let width = px(s, 760).min(work.right - work.left - 20).max(1);
-    let minimum = if (*s).panel.as_ref().is_some_and(|p| !p.terminal) {
-        580
-    } else {
-        520
-    };
-    let height = (px(s, minimum).max(px(s, 104) + list_height + 2))
+    let height = px(s, logical_height)
         .min(work.bottom - work.top - 20)
         .max(1);
     SetWindowPos(
@@ -635,6 +633,7 @@ unsafe fn layout(hwnd: HWND) {
         height,
         SWP_NOZORDER | SWP_NOACTIVATE,
     );
+    theme::floating(hwnd, px(s, 16));
     position_children(hwnd);
     let quick = (*s).panel.is_some();
     ShowWindow(
@@ -645,83 +644,146 @@ unsafe fn layout(hwnd: HWND) {
             SW_HIDE
         },
     );
-    for control in [(*s).output, (*s).copy_button, (*s).output_status] {
-        ShowWindow(control, if quick { SW_SHOWNA } else { SW_HIDE });
+    ShowWindow((*s).copy_button, SW_HIDE);
+    for control in [(*s).output, (*s).output_status] {
+        ShowWindow(
+            control,
+            if quick
+                && !(control == (*s).output_status
+                    && (*s).panel.as_ref().is_some_and(|p| p.terminal))
+            {
+                SW_SHOWNA
+            } else {
+                SW_HIDE
+            },
+        );
     }
     InvalidateRect(hwnd, null(), 0);
 }
 
 unsafe fn position_children(hwnd: HWND) {
     let s = state(hwnd);
-    let mut rect: RECT = zeroed();
-    GetClientRect(hwnd, &mut rect);
-    let width = rect.right;
-    let split = width * 60 / 100;
+    let mut r = RECT::default();
+    GetClientRect(hwnd, &mut r);
+    let split = modern::split(hwnd, r.right);
+    let terminal = (*s).panel.as_ref().is_some_and(|p| p.terminal);
+    let calc = (*s).panel.as_ref().is_some_and(|p| !p.terminal);
+    let settings = matches!((*s).page, Page::Settings);
+    SendMessageW(
+        (*s).edit,
+        WM_SETFONT,
+        if settings {
+            (*s).font
+        } else {
+            (*s).search_font
+        } as usize,
+        1,
+    );
     MoveWindow(
         (*s).edit,
-        px(s, 52),
-        px(s, 16),
-        width - px(s, 112),
-        px(s, 34),
+        px(
+            s,
+            if settings {
+                138
+            } else if calc {
+                100
+            } else {
+                54
+            },
+        ),
+        px(s, 17),
+        r.right
+            - px(
+                s,
+                if settings {
+                    220
+                } else if calc {
+                    182
+                } else {
+                    136
+                },
+            ),
+        px(s, 26),
         1,
     );
     MoveWindow(
         (*s).button,
-        width - px(s, 48),
-        px(s, 16),
-        px(s, 32),
-        px(s, 32),
+        r.right - px(s, 68),
+        px(s, 14),
+        px(s, 28),
+        px(s, 28),
         1,
     );
     MoveWindow(
         (*s).list,
-        px(s, 12),
-        px(s, 76),
-        split - px(s, 24),
-        (rect.bottom - px(s, 122)).max(1),
+        px(s, if settings { 8 } else { 12 }),
+        px(s, if settings { 65 } else { 94 }),
+        split - px(s, if settings { 16 } else { 24 }),
+        ((r.bottom - px(s, if settings { 110 } else { 144 }))
+            / px(s, if settings { 38 } else { 52 })
+            * px(s, if settings { 38 } else { 52 }))
+        .max(1),
         1,
+    );
+    SendMessageW(
+        (*s).list,
+        LB_SETITEMHEIGHT,
+        0,
+        px(s, if settings { 38 } else { 52 }) as isize,
     );
     MoveWindow(
         (*s).output_status,
-        px(s, 24),
-        px(s, 115),
-        split - px(s, 48),
-        px(s, 22),
+        px(s, if terminal { 14 } else { 25 }),
+        px(s, if terminal { 68 } else { 163 }),
+        split - px(s, if terminal { 28 } else { 50 }),
+        px(s, 20),
         1,
     );
-    let terminal = (*s).panel.as_ref().is_some_and(|p| p.terminal);
     MoveWindow(
         (*s).output,
-        px(s, 24),
-        px(s, 149),
-        split - px(s, 48),
+        px(s, 25),
+        px(s, if terminal { 112 } else { 103 }),
+        split - px(s, 50),
         if terminal {
-            (rect.bottom - px(s, 203)).max(1)
+            (r.bottom - px(s, 175)).max(1)
         } else {
-            px(s, 52)
+            px(s, 58)
         },
         1,
     );
+    if calc {
+        let format = RECT {
+            left: 0,
+            top: 0,
+            right: split - px(s, 50),
+            bottom: px(s, 58),
+        };
+        SendMessageW(
+            (*s).output,
+            EM_SETRECT,
+            0,
+            (&format as *const RECT) as isize,
+        );
+    }
     modern::sync(hwnd);
     if let Some(panel) = &(*s).panel {
-        let mut rect: RECT = zeroed();
-        GetClientRect((*s).output, &mut rect);
-        let columns = (rect.right as f64 / (7.8 * (*s).scale)).max(1.0) as usize;
-        let horizontal = panel.terminal
-            && panel.output.lines().any(|line| {
-                line.chars()
+        let mut out = RECT::default();
+        GetClientRect((*s).output, &mut out);
+        let columns = (out.right as f64 / (6.5 * (*s).scale)).max(1.0) as usize;
+        let horizontal = terminal
+            && panel.output.lines().any(|l| {
+                l.chars()
                     .map(|c| if c.is_ascii() { 1 } else { 2 })
                     .sum::<usize>()
                     > columns
             });
-        let visible_lines = ((rect.bottom - if horizontal { px(s, 18) } else { 0 })
-            / px(s, 18).max(1))
-        .max(1) as usize;
+        let lines = ((out.bottom - if horizontal { px(s, 18) } else { 0 }) / px(s, 17).max(1))
+            .max(1) as usize;
         ShowScrollBar((*s).output, SB_HORZ, i32::from(horizontal));
         ShowScrollBar(
             (*s).output,
             SB_VERT,
-            i32::from(panel.terminal && panel.output.lines().count() > visible_lines),
+            i32::from(terminal && panel.output.lines().count() > lines),
         );
     }
 }
@@ -1174,6 +1236,9 @@ unsafe fn rebuild(hwnd: HWND) {
             rows.push(command("返回搜索", "Esc 也可返回", "←", Action::Home));
         }
     }
+    if matches!((*s).page, Page::Settings) {
+        rows.sort_by_key(|row| !matches!(row.action, Action::RecordHotkey(_)));
+    }
     (*s).rows = rows;
     SendMessageW((*s).list, WM_SETREDRAW, 0, 0);
     SendMessageW((*s).list, LB_RESETCONTENT, 0, 0);
@@ -1224,7 +1289,7 @@ unsafe fn navigate(hwnd: HWND, page: Page) {
         Page::Menu => "菜单",
         Page::Plugins => "插件管理",
         Page::Plugin(_) => "插件设置",
-        Page::Settings => "设置",
+        Page::Settings => "搜索热键、动作或指令…",
     };
     (*s).page = page;
     (*s).input.reset();
@@ -1871,7 +1936,7 @@ unsafe fn draw_text(dc: HDC, text: &str, mut rect: RECT, font: HFONT, rgb: u32, 
     SetBkMode(dc, TRANSPARENT as i32);
     SetTextColor(dc, rgb);
     let text = wide(text);
-    DrawTextW(
+    theme::draw_text(
         dc,
         text.as_ptr(),
         (text.len() - 1) as i32,
@@ -1949,6 +2014,23 @@ unsafe fn app_icon(hwnd: HWND, s: *mut State, row: &Row) -> HICON {
     null_mut()
 }
 
+fn row_display_title(row: &Row) -> &str {
+    match &row.action {
+        Action::RecordHotkey(modern::HotkeyTarget::Search) => "唤醒搜索框",
+        Action::RecordHotkey(modern::HotkeyTarget::Command) => "命令模式唤醒",
+        Action::RecordHotkey(modern::HotkeyTarget::Plugin(_, action)) => match action.as_str() {
+            "capture" => "区域截图",
+            "pin" => "贴出剪贴板",
+            "history" => "历史与 OCR",
+            "custom" => "延时与固定区域截图",
+            "quick" => "快速截图并贴图",
+            "settings" => "截图插件设置",
+            _ => &row.title,
+        },
+        _ => &row.title,
+    }
+}
+
 #[allow(clippy::needless_borrow)]
 unsafe fn draw_row(hwnd: HWND, draw: &DRAWITEMSTRUCT) {
     let s = state(hwnd);
@@ -1962,7 +2044,7 @@ unsafe fn draw_row(hwnd: HWND, draw: &DRAWITEMSTRUCT) {
     } else {
         theme::BACKGROUND
     });
-    FillRect(draw.hDC, &rect, (*s).background);
+    theme::fill(draw.hDC, &rect, theme::BACKGROUND);
     if selected {
         let old_brush = SelectObject(draw.hDC, brush);
         let old_pen = SelectObject(draw.hDC, GetStockObject(NULL_PEN));
@@ -1979,91 +2061,125 @@ unsafe fn draw_row(hwnd: HWND, draw: &DRAWITEMSTRUCT) {
         SelectObject(draw.hDC, old_brush);
     }
     DeleteObject(brush);
-    if selected {
-        theme::fill(
-            draw.hDC,
-            &RECT {
-                left: rect.left,
-                top: rect.top + px(s, 6),
-                right: rect.left + px(s, 3),
-                bottom: rect.bottom - px(s, 6),
-            },
-            theme::ACCENT,
-        );
-    }
     let icon = app_icon(hwnd, s, &row);
     if !icon.is_null() {
         DrawIconEx(
             draw.hDC,
             rect.left + px(s, 14),
-            rect.top + px(s, 13),
+            rect.top + px(s, 11),
             icon,
-            px(s, 30),
-            px(s, 30),
+            px(s, 28),
+            px(s, 28),
             0,
             null_mut(),
             DI_NORMAL,
         );
-    } else {
-        let mut badge = rect;
-        badge.left += px(s, 10);
-        badge.right = badge.left + px(s, 40);
-        let glyph = match row.action {
-            Action::Launch(_) => "↗",
-            _ => &row.badge,
-        };
-        draw_text(
+    } else if !matches!((*s).page, Page::Settings) {
+        theme::icon(
             draw.hDC,
-            glyph,
-            badge,
-            (*s).font,
-            theme::ACCENT,
-            DT_CENTER | DT_VCENTER | DT_SINGLELINE,
+            RECT {
+                left: rect.left + px(s, 16),
+                top: rect.top + px(s, 16),
+                right: rect.left + px(s, 34),
+                bottom: rect.top + px(s, 34),
+            },
+            if matches!(row.action, Action::RecordHotkey(_)) {
+                "keyboard"
+            } else if matches!(row.action, Action::Settings) {
+                "settings"
+            } else {
+                "app"
+            },
+            theme::MUTED,
         );
     }
+    let is_setting = matches!((*s).page, Page::Settings);
+    let display = row_display_title(&row);
     let title_rect = RECT {
-        left: rect.left + px(s, 58),
-        top: rect.top + px(s, 8),
-        right: rect.right - px(s, 44),
-        bottom: rect.top + px(s, 31),
+        left: rect.left + px(s, if is_setting { 24 } else { 58 }),
+        top: if is_setting {
+            rect.top
+        } else {
+            rect.top + px(s, 5)
+        },
+        right: rect.right - px(s, if is_setting { 118 } else { 20 }),
+        bottom: if is_setting {
+            rect.bottom
+        } else {
+            rect.top + px(s, 27)
+        },
     };
     draw_text(
         draw.hDC,
-        &row.title,
+        display,
         title_rect,
         (*s).font,
-        theme::TEXT,
-        DT_SINGLELINE | DT_END_ELLIPSIS,
+        if is_setting && selected {
+            theme::ACCENT
+        } else {
+            theme::TEXT
+        },
+        DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS,
     );
-    let subtitle_rect = RECT {
-        left: title_rect.left,
-        top: rect.top + px(s, 33),
-        right: rect.right - px(s, 25),
-        bottom: rect.bottom - px(s, 5),
-    };
-    draw_text(
-        draw.hDC,
-        &row.subtitle,
-        subtitle_rect,
-        (*s).small_font,
-        theme::MUTED,
-        DT_SINGLELINE | DT_END_ELLIPSIS,
-    );
-    if selected {
-        let arrow = RECT {
-            left: rect.right - px(s, 35),
+    if !is_setting && let Some(location) = modern::path(&row) {
+        draw_text(
+            draw.hDC,
+            &location,
+            RECT {
+                left: title_rect.left,
+                top: rect.top + px(s, 28),
+                right: title_rect.right,
+                bottom: rect.bottom - px(s, 5),
+            },
+            (*s).small_font,
+            theme::MUTED,
+            DT_SINGLELINE | DT_VCENTER | DT_PATH_ELLIPSIS,
+        );
+    }
+    if matches!((*s).page, Page::Settings) {
+        let key = row.subtitle.split('·').next().unwrap_or("").trim();
+        let bound = matches!(row.action, Action::RecordHotkey(_)) && key.contains('+');
+        let mut rr = RECT {
+            left: rect.right - px(s, 130),
             top: rect.top,
             right: rect.right - px(s, 10),
             bottom: rect.bottom,
         };
-        draw_text(
-            draw.hDC,
-            "↵",
-            arrow,
-            (*s).font,
-            theme::ACCENT,
-            DT_SINGLELINE | DT_VCENTER | DT_CENTER,
-        );
+        if bound {
+            let f = modern::font(hwnd, 11, 500, true);
+            let old = SelectObject(draw.hDC, f);
+            let value = wide(key);
+            let mut size = SIZE::default();
+            GetTextExtentPoint32W(draw.hDC, value.as_ptr(), value.len() as i32 - 1, &mut size);
+            SelectObject(draw.hDC, old);
+            let cap = RECT {
+                left: rr.right - size.cx - px(s, 12),
+                top: rr.top + px(s, 8),
+                right: rr.right,
+                bottom: rr.bottom - px(s, 8),
+            };
+            theme::rounded(draw.hDC, cap, px(s, 4), theme::SURFACE, None);
+            rr.left = cap.left + px(s, 6);
+            rr.right -= px(s, 6);
+            draw_text(
+                draw.hDC,
+                key,
+                rr,
+                f,
+                theme::MUTED,
+                DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS,
+            );
+            DeleteObject(f);
+        } else {
+            draw_text(
+                draw.hDC,
+                key,
+                rr,
+                (*s).small_font,
+                theme::MUTED,
+                DT_RIGHT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS,
+            );
+        }
     }
 }
 
@@ -2081,30 +2197,53 @@ unsafe fn tray_menu(hwnd: HWND) {
     if popup.is_null() {
         return;
     }
-    AppendMenuW(
+    let dpi = GetDpiForWindow(hwnd);
+    theme::menu_item(
         popup,
-        MF_STRING
-            | if autostart_enabled() {
-                MF_CHECKED
-            } else {
-                MF_UNCHECKED
-            },
         2,
-        wide("自启动").as_ptr(),
+        "开机自启动",
+        "refresh",
+        autostart_enabled(),
+        true,
+        false,
+        dpi,
+        false,
+    );
+    theme::menu_item(
+        popup,
+        4,
+        "设置…",
+        "settings",
+        false,
+        true,
+        false,
+        dpi,
+        false,
     );
     let update = update_row(s);
-    AppendMenuW(
+    theme::menu_item(
         popup,
-        if (*s).update_busy {
-            MF_STRING | MF_GRAYED
-        } else {
-            MF_STRING
-        },
         3,
-        wide(&update.title).as_ptr(),
+        &update.title,
+        "refresh",
+        false,
+        !(*s).update_busy,
+        false,
+        dpi,
+        false,
     );
-    AppendMenuW(popup, MF_STRING, 4, wide("设置…").as_ptr());
-    AppendMenuW(popup, MF_STRING, 1, wide("退出 ptools").as_ptr());
+    AppendMenuW(popup, MF_SEPARATOR, 0, null());
+    theme::menu_item(
+        popup,
+        1,
+        "退出 ptools",
+        "close",
+        false,
+        true,
+        true,
+        dpi,
+        false,
+    );
     let mut point: POINT = zeroed();
     GetCursorPos(&mut point);
     (*s).dialog = true;
@@ -2119,6 +2258,7 @@ unsafe fn tray_menu(hwnd: HWND) {
         null(),
     );
     DestroyMenu(popup);
+    theme::menu_clear();
     (*s).dialog = false;
     // Let the shell dismiss the menu reliably on subsequent tray clicks.
     PostMessageW(hwnd, WM_NULL, 0, 0);
@@ -2141,7 +2281,7 @@ unsafe fn tray_menu(hwnd: HWND) {
 unsafe fn draw_menu_button(hwnd: HWND, draw: &DRAWITEMSTRUCT) {
     let s = state(hwnd);
     let active = matches!((*s).page, Page::Menu);
-    FillRect(draw.hDC, &draw.rcItem, (*s).background);
+    theme::fill(draw.hDC, &draw.rcItem, theme::BACKGROUND);
     let brush = CreateSolidBrush(if active || draw.itemState & ODS_SELECTED != 0 {
         theme::SELECTION
     } else if (*s).menu_hover {
@@ -2163,7 +2303,11 @@ unsafe fn draw_menu_button(hwnd: HWND, draw: &DRAWITEMSTRUCT) {
     );
     SelectObject(draw.hDC, old_brush);
     DeleteObject(brush);
-    let ink = CreateSolidBrush(theme::ACCENT);
+    let ink = CreateSolidBrush(if active {
+        theme::ACCENT
+    } else {
+        theme::DISABLED
+    });
     let old_brush = SelectObject(draw.hDC, ink);
     let cy = (r.top + r.bottom) / 2;
     for offset in [-7, 0, 7] {
@@ -2563,6 +2707,8 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM
             theme::control((*s).edit);
             theme::control((*s).list);
             theme::control((*s).output);
+            theme::control((*s).output_status);
+            theme::native_control((*s).button);
             theme::button((*s).copy_button, theme::PRIMARY_BUTTON);
             fonts(hwnd);
             modern::create(hwnd);
@@ -2697,7 +2843,7 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM
         }
         WM_MEASUREITEM => {
             let measure = &mut *(l as *mut MEASUREITEMSTRUCT);
-            measure.itemHeight = px(s, 58) as u32;
+            measure.itemHeight = px(s, 52) as u32;
             return 1;
         }
         WM_DRAWITEM => {
@@ -2711,7 +2857,14 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM
         }
         WM_CTLCOLOREDIT | WM_CTLCOLORLISTBOX | WM_CTLCOLORSTATIC => {
             if l as HWND == (*s).output || l as HWND == (*s).output_status {
-                SetBkColor(w as HDC, theme::SURFACE);
+                SetBkColor(
+                    w as HDC,
+                    if (*s).panel.as_ref().is_some_and(|p| p.terminal) {
+                        theme::SURFACE
+                    } else {
+                        theme::BACKGROUND
+                    },
+                );
                 SetTextColor(
                     w as HDC,
                     if (*s).panel.as_ref().is_some_and(|panel| panel.error)
@@ -2725,11 +2878,15 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM
                         theme::TEXT
                     },
                 );
-                return theme::surface_brush() as isize;
+                return if (*s).panel.as_ref().is_some_and(|p| p.terminal) {
+                    theme::material_brush(w as HDC, theme::surface_brush())
+                } else {
+                    theme::material_brush(w as HDC, theme::background_brush())
+                } as isize;
             }
             SetBkColor(w as HDC, theme::BACKGROUND);
             SetTextColor(w as HDC, theme::TEXT);
-            return (*s).background as isize;
+            return theme::material_brush(w as HDC, (*s).background) as isize;
         }
         WM_SIZE => {
             if !(*s).edit.is_null() {
@@ -2774,8 +2931,13 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM
             hide(hwnd, true);
             return 0;
         }
+        WM_ENTERIDLE => {
+            theme::menu_idle();
+            return 0;
+        }
         WM_DESTROY => {
             modern::cancel_recording(hwnd);
+            modern::dispose(hwnd);
             (*s).gesture = None;
             for (id, _) in (*s).plugin_hotkeys.drain() {
                 UnregisterHotKey(hwnd, id);

@@ -1,291 +1,143 @@
 {
   "schemaVersion": 2,
-  "generatedAt": "2026-10-28T19:43:59.376335+00:00",
+  "generatedAt": "2026-10-29T06:06:17.173863+08:00",
   "title": "Design System: ptools",
   "extensions": {
     "colorMeta": {
       "background": {
         "role": "neutral",
-        "displayName": "白色工作面",
-        "tonalRamp": [
-          "oklch(0.150 0.0000 89.88)",
-          "oklch(0.270 0.0000 89.88)",
-          "oklch(0.390 0.0000 89.88)",
-          "oklch(0.510 0.0000 89.88)",
-          "oklch(0.630 0.0000 89.88)",
-          "oklch(0.750 0.0000 89.88)",
-          "oklch(0.870 0.0000 89.88)",
-          "oklch(0.950 0.0000 89.88)"
-        ]
+        "displayName": "白色工作面"
       },
       "surface": {
         "role": "neutral",
-        "displayName": "浅灰辅助面",
-        "tonalRamp": [
-          "oklch(0.150 0.0027 286.35)",
-          "oklch(0.270 0.0027 286.35)",
-          "oklch(0.390 0.0027 286.35)",
-          "oklch(0.510 0.0027 286.35)",
-          "oklch(0.630 0.0027 286.35)",
-          "oklch(0.750 0.0027 286.35)",
-          "oklch(0.870 0.0027 286.35)",
-          "oklch(0.950 0.0027 286.35)"
-        ]
+        "displayName": "浅灰辅助面"
       },
       "raised": {
         "role": "neutral",
-        "displayName": "抬升灰",
-        "tonalRamp": [
-          "oklch(0.150 0.0058 264.53)",
-          "oklch(0.270 0.0058 264.53)",
-          "oklch(0.390 0.0058 264.53)",
-          "oklch(0.510 0.0058 264.53)",
-          "oklch(0.630 0.0058 264.53)",
-          "oklch(0.750 0.0058 264.53)",
-          "oklch(0.870 0.0058 264.53)",
-          "oklch(0.950 0.0058 264.53)"
-        ]
+        "displayName": "抬升灰"
       },
       "border": {
         "role": "neutral",
-        "displayName": "轻分隔灰",
-        "tonalRamp": [
-          "oklch(0.150 0.0075 260.73)",
-          "oklch(0.270 0.0075 260.73)",
-          "oklch(0.390 0.0075 260.73)",
-          "oklch(0.510 0.0075 260.73)",
-          "oklch(0.630 0.0075 260.73)",
-          "oklch(0.750 0.0075 260.73)",
-          "oklch(0.870 0.0075 260.73)",
-          "oklch(0.950 0.0075 260.73)"
-        ]
+        "displayName": "轻分隔灰"
       },
       "text": {
         "role": "neutral",
-        "displayName": "正文墨色",
-        "tonalRamp": [
-          "oklch(0.150 0.0038 286.10)",
-          "oklch(0.270 0.0038 286.10)",
-          "oklch(0.390 0.0038 286.10)",
-          "oklch(0.510 0.0038 286.10)",
-          "oklch(0.630 0.0038 286.10)",
-          "oklch(0.750 0.0038 286.10)",
-          "oklch(0.870 0.0038 286.10)",
-          "oklch(0.950 0.0038 286.10)"
-        ]
+        "displayName": "正文墨色"
       },
       "muted": {
         "role": "neutral",
-        "displayName": "说明灰",
-        "tonalRamp": [
-          "oklch(0.150 0.0077 286.14)",
-          "oklch(0.270 0.0077 286.14)",
-          "oklch(0.390 0.0077 286.14)",
-          "oklch(0.510 0.0077 286.14)",
-          "oklch(0.630 0.0077 286.14)",
-          "oklch(0.750 0.0077 286.14)",
-          "oklch(0.870 0.0077 286.14)",
-          "oklch(0.950 0.0077 286.14)"
-        ]
+        "displayName": "说明灰"
       },
       "disabled": {
         "role": "neutral",
-        "displayName": "禁用灰",
-        "tonalRamp": [
-          "oklch(0.150 0.0095 264.50)",
-          "oklch(0.270 0.0095 264.50)",
-          "oklch(0.390 0.0095 264.50)",
-          "oklch(0.510 0.0095 264.50)",
-          "oklch(0.630 0.0095 264.50)",
-          "oklch(0.750 0.0095 264.50)",
-          "oklch(0.870 0.0095 264.50)",
-          "oklch(0.950 0.0095 264.50)"
-        ]
+        "displayName": "禁用灰"
       },
       "accent": {
         "role": "primary",
-        "displayName": "操作蓝",
-        "tonalRamp": [
-          "oklch(0.150 0.1933 256.16)",
-          "oklch(0.270 0.1933 256.16)",
-          "oklch(0.390 0.1933 256.16)",
-          "oklch(0.510 0.1933 256.16)",
-          "oklch(0.630 0.1933 256.16)",
-          "oklch(0.750 0.1933 256.16)",
-          "oklch(0.870 0.1933 256.16)",
-          "oklch(0.950 0.1933 256.16)"
-        ]
+        "displayName": "操作蓝"
       },
       "accent-hover": {
         "role": "primary",
-        "displayName": "悬停蓝",
-        "tonalRamp": [
-          "oklch(0.150 0.1989 255.97)",
-          "oklch(0.270 0.1989 255.97)",
-          "oklch(0.390 0.1989 255.97)",
-          "oklch(0.510 0.1989 255.97)",
-          "oklch(0.630 0.1989 255.97)",
-          "oklch(0.750 0.1989 255.97)",
-          "oklch(0.870 0.1989 255.97)",
-          "oklch(0.950 0.1989 255.97)"
-        ]
+        "displayName": "悬停蓝"
       },
       "selection": {
         "role": "neutral",
-        "displayName": "浅蓝选择面",
-        "tonalRamp": [
-          "oklch(0.150 0.0176 253.34)",
-          "oklch(0.270 0.0176 253.34)",
-          "oklch(0.390 0.0176 253.34)",
-          "oklch(0.510 0.0176 253.34)",
-          "oklch(0.630 0.0176 253.34)",
-          "oklch(0.750 0.0176 253.34)",
-          "oklch(0.870 0.0176 253.34)",
-          "oklch(0.950 0.0176 253.34)"
-        ]
+        "displayName": "浅蓝选择面"
       },
       "success": {
         "role": "neutral",
-        "displayName": "完成绿",
-        "tonalRamp": [
-          "oklch(0.150 0.1344 151.40)",
-          "oklch(0.270 0.1344 151.40)",
-          "oklch(0.390 0.1344 151.40)",
-          "oklch(0.510 0.1344 151.40)",
-          "oklch(0.630 0.1344 151.40)",
-          "oklch(0.750 0.1344 151.40)",
-          "oklch(0.870 0.1344 151.40)",
-          "oklch(0.950 0.1344 151.40)"
-        ]
+        "displayName": "完成绿"
       },
       "danger": {
         "role": "neutral",
-        "displayName": "警示红",
-        "tonalRamp": [
-          "oklch(0.150 0.1991 27.86)",
-          "oklch(0.270 0.1991 27.86)",
-          "oklch(0.390 0.1991 27.86)",
-          "oklch(0.510 0.1991 27.86)",
-          "oklch(0.630 0.1991 27.86)",
-          "oklch(0.750 0.1991 27.86)",
-          "oklch(0.870 0.1991 27.86)",
-          "oklch(0.950 0.1991 27.86)"
-        ]
+        "displayName": "警示红"
       }
     },
     "typographyMeta": {
       "search": {
-        "displayName": "搜索与数值",
-        "purpose": "启动器输入与可复制计算值。"
+        "purpose": "原生顶部输入，Microsoft YaHei UI。",
+        "displayName": "搜索输入"
       },
       "body": {
-        "displayName": "界面正文",
-        "purpose": "列表标题与面板标题。"
+        "purpose": "列表、面板正文和主要按钮。",
+        "displayName": "界面正文"
       },
       "label": {
-        "displayName": "辅助说明",
-        "purpose": "状态、路径与侧边动作。"
+        "purpose": "状态、路径与说明。",
+        "displayName": "辅助说明"
+      },
+      "action": {
+        "purpose": "共享绘制的普通、命令和计算辅助动作。",
+        "displayName": "轻量动作"
       },
       "code": {
-        "displayName": "命令正文",
-        "purpose": "可选择、可滚动的命令输出。"
+        "purpose": "JetBrains Mono；原生可选择、可滚动的命令输出。",
+        "displayName": "命令正文"
       },
-      "tool-body": {
-        "displayName": "工具字段",
-        "purpose": "截图工具的原生字段。"
+      "result": {
+        "purpose": "Plus Jakarta Sans；有效数值为36px半粗体，错误状态用较小界面字体。",
+        "displayName": "计算结果"
+      },
+      "keycap": {
+        "purpose": "JetBrains Mono 实际组合键；中文状态用 Microsoft YaHei UI，截图鼠标工具栏不常驻。",
+        "displayName": "启动器快捷键"
       }
     },
     "shadows": [],
     "motion": [],
-    "breakpoints": []
+    "breakpoints": [],
+    "materials": [
+      {
+        "name": "native-acrylic",
+        "value": "Win32 compositor backdrop with per-pixel alpha",
+        "purpose": "DWM alpha-bitmap-capable Windows 11 (26100+); unsupported systems retain solid rendering. White material alpha112/255, surface196/255, other near-white186/255; not CSS opacity."
+      },
+      {
+        "name": "frozen-capture-toolbar",
+        "value": "local frozen-pixel blur and white tint",
+        "purpose": "Only the covered UI material crop; stored and exported image pixels remain unchanged."
+      }
+    ]
   },
-  "components": [
-    {
-      "name": "主操作按钮",
-      "kind": "button",
-      "refersTo": "button-action-primary",
-      "description": "共享 Win32 按钮的可移植预览；实际组件由 GDI 绘制。",
-      "html": "<button class=\"ds-primary\"><span>复制结果</span></button>",
-      "css": ".ds-primary{font:400 11px \"Microsoft YaHei UI\",sans-serif;height:35px;padding:0 10px;border:1px solid #E2E5EA;border-radius:8.75px;cursor:default;background:#0071E3;color:#FFFFFF;} .ds-primary:hover{background:#0077ED;} .ds-primary:focus-visible{outline:1px solid #0071E3;outline-offset:2px;} .ds-primary:active span{display:inline-block;transform:translate(1px,1px);} .ds-primary:disabled{color:#91949A;background:#F5F5F7;}"
-    },
-    {
-      "name": "次级操作按钮",
-      "kind": "button",
-      "refersTo": "button-action-secondary",
-      "description": "共享 Win32 按钮的可移植预览；实际组件由 GDI 绘制。",
-      "html": "<button class=\"ds-secondary\"><span>打开所在位置</span></button>",
-      "css": ".ds-secondary{font:400 11px \"Microsoft YaHei UI\",sans-serif;height:35px;padding:0 10px;border:1px solid #E2E5EA;border-radius:8.75px;cursor:default;background:#F5F5F7;color:#1D1D1F;} .ds-secondary:hover{background:#EBEDF1;} .ds-secondary:focus-visible{outline:1px solid #0071E3;outline-offset:2px;} .ds-secondary:active span{display:inline-block;transform:translate(1px,1px);} .ds-secondary:disabled{color:#91949A;background:#F5F5F7;}"
-    },
-    {
-      "name": "危险操作按钮",
-      "kind": "button",
-      "refersTo": "button-danger",
-      "description": "共享 Win32 按钮的可移植预览；实际组件由 GDI 绘制。",
-      "html": "<button class=\"ds-danger\"><span>清空历史…</span></button>",
-      "css": ".ds-danger{font:400 11px \"Microsoft YaHei UI\",sans-serif;height:35px;padding:0 10px;border:1px solid #E2E5EA;border-radius:8.75px;cursor:default;background:#F5F5F7;color:#D2302A;} .ds-danger:hover{background:#EBEDF1;} .ds-danger:focus-visible{outline:1px solid #0071E3;outline-offset:2px;} .ds-danger:active span{display:inline-block;transform:translate(1px,1px);} .ds-danger:disabled{color:#91949A;background:#F5F5F7;}"
-    },
-    {
-      "name": "统一搜索输入",
-      "kind": "input",
-      "refersTo": "input-search",
-      "description": "原生顶部输入区的静态组件预览，不承载应用模式或快捷键逻辑。",
-      "html": "<label class=\"ds-search\"><svg width=\"20\" height=\"20\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" aria-hidden=\"true\"><circle cx=\"10\" cy=\"10\" r=\"7\"/><path d=\"m15 15 6 6\"/></svg><input aria-label=\"搜索应用\" placeholder=\"搜索应用，= 计算，&gt; 运行命令\"/></label>",
-      "css": ".ds-search{display:flex;align-items:center;gap:12px;padding:16px;background:#FFFFFF;color:#0071E3;border-bottom:1px solid #E2E5EA;} .ds-search input{height:34px;background:#FFFFFF;color:#1D1D1F;font:400 21px \"Microsoft YaHei UI\",sans-serif;border:0;outline:0;} .ds-search:focus-within{border-bottom-color:#0071E3;} .ds-search input::placeholder{color:#6E6E73;}"
-    },
-    {
-      "name": "选中结果行",
-      "kind": "nav",
-      "refersTo": "list-row-selected",
-      "description": "浅蓝选中面、蓝色位置条、正文与说明两级层次。",
-      "html": "<button class=\"ds-result\" aria-current=\"true\"><span>设备管理器</span><small>Windows · 系统工具</small></button>",
-      "css": ".ds-result{display:flex;flex-direction:column;align-items:flex-start;justify-content:center;gap:2px;height:58px;padding:0 14px;background:#EBF4FF;border:0;border-left:3px solid #0071E3;border-radius:6px;color:#1D1D1F;font:400 15px \"Microsoft YaHei UI\",sans-serif;} .ds-result small{font-size:11px;color:#6E6E73;} .ds-result:hover{background:#EBF4FF;} .ds-result:focus-visible{outline:1px solid #0071E3;outline-offset:2px;} .ds-result:active{border-left-color:#0077ED;}"
-    },
-    {
-      "name": "截图工具组",
-      "kind": "custom",
-      "refersTo": "toolbar",
-      "description": "32 像素工具单元的代表性预览；实际工具保留全部 21 个入口，右键展开组菜单，属性按需显示。",
-      "html": "<div class=\"ds-tools\" role=\"toolbar\" aria-label=\"截图工具预览\"><button class=\"ds-tool ds-tool-active\" aria-label=\"矩形\"><svg viewBox=\"0 0 24 24\"><rect x=\"4\" y=\"5\" width=\"16\" height=\"14\"/></svg></button><button class=\"ds-tool\" aria-label=\"箭头\"><svg viewBox=\"0 0 24 24\"><path d=\"M4 20 20 4M8 4h12v12\"/></svg></button><button class=\"ds-tool ds-complete\" aria-label=\"完成\"><svg viewBox=\"0 0 24 24\"><path d=\"m4 12 5 5L20 6\"/></svg></button></div>",
-      "css": ".ds-tools{display:inline-flex;padding:6px;background:#F5F5F7;border:1px solid #E2E5EA;} .ds-tool{width:32px;height:32px;display:grid;place-items:center;background:transparent;color:#1D1D1F;border:0;padding:4px;} .ds-tool svg{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:2;} .ds-tool:hover{background:#EBEDF1;} .ds-tool:focus-visible{outline:1px solid #0071E3;} .ds-tool-active{background:#EBF4FF;color:#0071E3;} .ds-complete{background:#0071E3;color:#FFFFFF;} .ds-complete:hover{background:#0077ED;} .ds-tool:active{background:#EBF4FF;color:#0071E3;}"
-    }
-  ],
+  "components": [],
   "narrative": {
     "northStar": "浅色原生工具界面",
-    "overview": "延续用户选择的 Light Sequoia Acrylic / Clean Minimal 参考方向，以白色工作面、浅灰辅助区域和蓝色主操作建立清晰层次。参考稿用于确定视觉语言；Windows 原生能力、实际功能和用户已确认的操作规则决定最终组件行为。\n\n当前实现是 Rust / Win32 的实底界面。没有网页运行时，也没有将参考稿的磨砂、动画或性能文案当成已实现能力。系统字体、真实应用图标和可选择的原生结果文本服务于快速启动、计算、命令及截图任务。",
+    "overview": "用户提供的十屏 Stitch 设计是视觉权威，见 [原始设计与完整渲染](design/stitch/README.md)。白色工作面、浅灰辅助区域、蓝色主操作、紧凑双栏和就近浮动工具共同构成这一方向。逐屏构图、密度、字体层级、按钮角色和留白应向原稿靠拢；不能只提取颜色，再把现有原生控件排布称为设计完成。\n\n本文合并保留该方向，并记录当前原生实现的可核查令牌和尺寸。前置令牌用于实现一致性，不代表用户已接受实现与设计的差异；原稿、用户已确认的交互与本轮视觉审核优先。主程序 0.2.2 / capture 插件 0.2.1 已完成逐屏对照，用户于 2026-10-29 确认本版视觉；发布与 run 更新验收按 AGENTS.md 单独记录。",
     "keyCharacteristics": [
-      "白色主区与浅灰辅区，细分隔线建立结构。",
-      "蓝色指示主操作、选中与键盘焦点。",
-      "启动器双栏、截图工具就近浮动，保留实际任务能力。",
-      "原生输入法、文字选择与系统对话框保持平台行为。"
+      "十屏设计逐屏对照，白色主区、浅灰辅区与蓝色主操作保持清楚层级。",
+      "保留真实应用图标、原始图片、原生输入法与文字选择。",
+      "所有既有功能继续可达，次要工具收进菜单而不删除。",
+      "适配差异明确展示，视觉确认先于发布和日常实例更新。"
     ],
     "rules": [
       {
-        "name": "原始内容",
-        "body": "图片像素、应用原图标、标注颜色与取色样本属于内容，不套用界面配色。",
-        "section": "colors"
+        "section": "colors",
+        "name": "视觉基准",
+        "body": "共享主题保证跨窗口一致；十屏原稿决定视觉目标，不能用代码当前的颜色、尺寸或布局为自身验收。"
       },
       {
+        "section": "typography",
         "name": "原生文字",
-        "body": "文字输入、中文组词和选区复制依照原生控件处理；字号层次不改变文字的编辑语义。",
-        "section": "typography"
+        "body": "原生输入、中文组词和选区复制保留平台语义；视觉排版不能破坏它们。"
       },
       {
+        "section": "elevation",
         "name": "事实状态",
-        "body": "仅显示程序实际掌握的状态、配置与环境值；不将设计示例中的帧率、硬件加速、数据库或版本写成事实。",
-        "section": "elevation"
+        "body": "仅显示实际版本、配置与程序掌握的运行状态；原稿中的硬件、性能、数据库和机器示例不能作为事实。"
       }
     ],
     "dos": [
-      "**Do** 用共享颜色令牌保持启动器、工具、历史和表单一致。",
-      "**Do** 按实际 DPI 为文字、状态与操作保留可见空间。",
-      "**Do** 保留真实应用图标、原始图片与原生文本编辑能力。",
-      "**Do** 用明确文字和实际禁用状态表达不可用、错误及运行状态。"
+      "**Do** 以十屏原始设计为视觉基准，逐屏展示最终构建的真实截图和适配差异。",
+      "**Do** 用共享主题保持跨窗口一致，并按实际 DPI 检查文字、间距和点击区域。",
+      "**Do** 保留全部已确认功能、原生文字编辑、历史与配置。",
+      "**Do** 先取得用户视觉确认，再按 AGENTS.md 发布、通过更新器更新 run 并实测验收。"
     ],
     "donts": [
-      "**Don't** 把视觉参考中的示例数据、材质或性能描述写成已实现功能。",
-      "**Don't** 为减少可见控件而删除原有工具或改变复制、完成、关闭的既有含义。",
-      "**Don't** 用常驻键帽装饰截图工具栏，或通过主题覆盖原生输入法行为。",
-      "**Don't** 将启动器模式符号或临时行徽记推广为新的图标系统。"
+      "**Don't** 把当前实现或自动生成文档当成替代十屏原稿的新视觉标准。",
+      "**Don't** 将修复前截图、自动化测试或构建成功当成最终视觉审核通过。",
+      "**Don't** 把设计示例数据、未验证的系统材质能力或性能描述写成已实现事实。",
+      "**Don't** 为精简画面删除工具、改动完成关闭语义，或改变七天历史保留规则。",
+      "**Don't** 用虚构 HTML/CSS 组件预览冒充原生 GDI 控件的实际外观。"
     ]
   }
 }

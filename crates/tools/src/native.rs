@@ -227,6 +227,15 @@ unsafe fn draw_scaled(dc: HDC, image: &RgbaImage, rect: [i32; 4], mode: i32) {
         DIB_RGB_COLORS,
         SRCCOPY,
     );
+    ptools_ui::opaque(
+        dc,
+        RECT {
+            left: rect[0],
+            top: rect[1],
+            right: rect[0] + rect[2],
+            bottom: rect[1] + rect[3],
+        },
+    );
 }
 fn clipboard_image_data(image: &RgbaImage) -> Result<(Vec<u8>, Vec<u8>), String> {
     let width = i32::try_from(image.width()).map_err(|_| "图片过大，无法复制")?;

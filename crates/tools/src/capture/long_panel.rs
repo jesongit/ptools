@@ -1,6 +1,6 @@
 use super::*;
 
-const ACTIONS: [usize; 5] = [201, 202, 203, 204, 205];
+const ACTIONS: [usize; 8] = [201, 202, 203, 204, 205, 207, 208, 209];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Side {
@@ -33,6 +33,86 @@ fn fit_image(image: [u32; 2], width: i32, height: i32) -> [i32; 2] {
 
 impl Layout {
     pub(super) fn new(work: RECT, region: RECT, dpi: u32, image: [u32; 2]) -> Self {
+        let ww = work.right - work.left;
+        let wh = work.bottom - work.top;
+        if ww >= 640 && wh >= 500 {
+            let scale = (dpi.max(96) as i32)
+                .min(ww * 96 / 900)
+                .min(wh * 96 / 500)
+                .max(96);
+            let s = |v: i32| (v * scale + 48) / 96;
+            let width = s(880).min(ww - 16);
+            let thumb = fit_image(image, width - s(24), s(360).min(wh - s(148)).max(1));
+            let height = s(116) + thumb[1];
+            let left = (region.left + (region.right - region.left - width) / 2)
+                .clamp(work.left, work.right - width);
+            let top = if region.top - height - s(8) >= work.top {
+                region.top - height - s(8)
+            } else if region.bottom + height + s(8) <= work.bottom {
+                region.bottom + s(8)
+            } else {
+                region.top.clamp(work.top, work.bottom - height)
+            };
+            let mut buttons = vec![];
+            let right = width - s(if width > s(800) { 62 } else { 12 });
+            buttons.push((
+                201,
+                RECT {
+                    left: right - s(108),
+                    top: s(12),
+                    right,
+                    bottom: s(44),
+                },
+            ));
+            buttons.push((
+                205,
+                RECT {
+                    left: right - s(148),
+                    top: s(12),
+                    right: right - s(116),
+                    bottom: s(44),
+                },
+            ));
+            let x = right - s(362);
+            for (i, id) in [204, 202, 203, 207, 208, 209].iter().enumerate() {
+                let a = x + i as i32 * s(32);
+                buttons.push((
+                    *id,
+                    RECT {
+                        left: a,
+                        top: s(12),
+                        right: a + s(30),
+                        bottom: s(44),
+                    },
+                ));
+            }
+            return Self {
+                bounds: RECT {
+                    left,
+                    top,
+                    right: left + width,
+                    bottom: top + height,
+                },
+                buttons,
+                preview: RECT {
+                    left: (width - thumb[0]) / 2,
+                    top: s(80),
+                    right: (width + thumb[0]) / 2,
+                    bottom: s(80) + thumb[1],
+                },
+                status: RECT {
+                    left: s(16),
+                    top: height - s(31),
+                    right: width - s(16),
+                    bottom: height - s(8),
+                },
+                scale,
+                side: Side::RightInside,
+            };
+        }
+        Self::compact(work, region, dpi, image)
+    }
+    fn compact(work: RECT, region: RECT, dpi: u32, image: [u32; 2]) -> Self {
         let work_width = (work.right - work.left).max(1);
         let work_height = (work.bottom - work.top).max(1);
         // Reduce the presentation scale only when the monitor itself cannot hold
@@ -56,7 +136,7 @@ impl Layout {
         let gap = s(4);
         let cell = s(36);
         let footer = s(20);
-        let icon_height = cell * ACTIONS.len() as i32;
+        let icon_height = cell * 5;
         let maximum_height = (work_height - pad * 2 - footer).max(1);
         let maximum_preview_height = s(320).min(maximum_height);
         let desired_preview = fit_image(image, s(96), maximum_preview_height);
@@ -138,7 +218,7 @@ impl Layout {
                 right: left + width,
                 bottom: top + height,
             },
-            buttons: ACTIONS
+            buttons: ACTIONS[..5]
                 .iter()
                 .enumerate()
                 .map(|(row, &id)| {
@@ -279,6 +359,21 @@ pub(super) unsafe fn sync(owner: HWND) {
                 0
             },
     );
+    let sw = |v: i32| (v * panel.layout.scale + 48) / 96;
+    let width = bounds.right - bounds.left;
+    let height = bounds.bottom - bounds.top;
+    if width > sw(800) {
+        let region = CreateRoundRectRgn(sw(50), 0, width - sw(50) + 1, sw(56) + 1, sw(56), sw(56));
+        let body = CreateRoundRectRgn(0, sw(68), width + 1, height + 1, sw(24), sw(24));
+        CombineRgn(region, region, body, RGN_OR);
+        DeleteObject(body);
+        if SetWindowRgn(data.toolbar_window, region, 1) == 0 {
+            DeleteObject(region);
+        }
+    } else {
+        theme::floating(data.toolbar_window, sw(12));
+    }
+    theme::acrylic(data.toolbar_window);
     InvalidateRect(data.toolbar_window, null(), 0);
 }
 
@@ -316,12 +411,15 @@ pub(super) unsafe fn dismiss_tooltip(owner: HWND) {
 
 fn label(id: usize, paused: bool) -> &'static str {
     match id {
-        201 => "复制 · Enter",
+        201 => "完成截图 · Enter",
         202 => "贴图 · Ctrl+T",
         203 => "保存 · Ctrl+S",
         204 if paused => "继续",
         204 => "暂停 · 右键设置自动滚动速度",
         205 => "取消 · Esc",
+        207 => "自动滚动 1×",
+        208 => "自动滚动 2×",
+        209 => "自动滚动 4×",
         _ => "",
     }
 }
@@ -361,7 +459,7 @@ unsafe fn sync_tooltips(hwnd: HWND, panel: &mut Panel, long: &LongCapture) {
         .iter()
         .map(|&id| wide(label(id, long.paused)))
         .chain(Some(wide(&format!(
-            "{}×{} · {}",
+            "累计 {} × {} · {}",
             long.image.width(),
             long.image.height(),
             long.status
@@ -458,13 +556,58 @@ unsafe fn draw(dc: HDC, data: &View, layout: &Layout, thumbnail: &RgbaImage) {
         right: width,
         bottom: height,
     };
-    theme::fill(dc, &bounds, theme::SURFACE);
-    theme::frame(dc, &bounds, theme::BORDER);
     let s = |v: i32| (v * layout.scale + 48) / 96;
+    theme::fill(dc, &bounds, theme::BACKGROUND);
+    if width > s(800) {
+        theme::rounded(
+            dc,
+            RECT {
+                left: s(50),
+                top: 0,
+                right: width - s(50),
+                bottom: s(56),
+            },
+            s(28),
+            theme::BACKGROUND,
+            Some(theme::BORDER),
+        );
+        theme::rounded(
+            dc,
+            RECT {
+                left: 0,
+                top: s(68),
+                right: width,
+                bottom: height,
+            },
+            s(12),
+            theme::BACKGROUND,
+            Some(theme::BORDER),
+        );
+    } else {
+        theme::rounded(dc, bounds, s(12), theme::BACKGROUND, Some(theme::BORDER));
+    }
+    if let (Some((_, first)), Some((_, last))) = (
+        layout.buttons.iter().find(|(id, _)| *id == 207),
+        layout.buttons.iter().find(|(id, _)| *id == 209),
+    ) {
+        theme::rounded(
+            dc,
+            RECT {
+                left: first.left - s(3),
+                top: first.top - s(1),
+                right: last.right + s(3),
+                bottom: last.bottom + s(1),
+            },
+            s(16),
+            theme::SURFACE,
+            None,
+        );
+    }
     for &(id, r) in &layout.buttons {
         let hovered = data.hover_button == Some(id);
         let primary = id == 201;
-        let active = id == 204 && long.paused;
+        let active =
+            id == 204 && long.paused || id >= 207 && [1, 2, 4][id - 207] == long.auto_speed;
         if primary || hovered || active {
             let inner = RECT {
                 left: r.left + s(2),
@@ -472,16 +615,18 @@ unsafe fn draw(dc: HDC, data: &View, layout: &Layout, thumbnail: &RgbaImage) {
                 right: r.right - s(2),
                 bottom: r.bottom - s(2),
             };
-            theme::fill(
+            theme::rounded(
                 dc,
-                &inner,
+                inner,
+                s(10),
                 if primary {
                     theme::ACCENT
                 } else if active {
                     theme::SELECTION
                 } else {
-                    theme::RAISED
+                    theme::SURFACE
                 },
+                None,
             );
         }
         let color = if primary {
@@ -493,7 +638,175 @@ unsafe fn draw(dc: HDC, data: &View, layout: &Layout, thumbnail: &RgbaImage) {
         } else {
             theme::TEXT
         };
-        icon(dc, id, r, color, layout.scale, long.paused);
+        if id >= 207 {
+            let mut rr = r;
+            SetBkMode(dc, TRANSPARENT as i32);
+            SetTextColor(dc, color);
+            let f = CreateFontW(
+                -s(11),
+                0,
+                0,
+                0,
+                400,
+                0,
+                0,
+                0,
+                DEFAULT_CHARSET as u32,
+                0,
+                0,
+                CLEARTYPE_QUALITY as u32,
+                0,
+                wide("Microsoft YaHei UI").as_ptr(),
+            );
+            let old = SelectObject(dc, f);
+            theme::draw_text(
+                dc,
+                wide(["1×", "2×", "4×"][id - 207]).as_ptr(),
+                -1,
+                &mut rr,
+                DT_SINGLELINE | DT_CENTER | DT_VCENTER,
+            );
+            SelectObject(dc, old);
+            DeleteObject(f);
+        } else if id == 201 && r.right - r.left > s(60) {
+            icon(
+                dc,
+                id,
+                RECT {
+                    right: r.left + s(32),
+                    ..r
+                },
+                color,
+                layout.scale * 3 / 4,
+                long.paused,
+            );
+            let f = CreateFontW(
+                -s(13),
+                0,
+                0,
+                0,
+                400,
+                0,
+                0,
+                0,
+                DEFAULT_CHARSET as u32,
+                0,
+                0,
+                CLEARTYPE_QUALITY as u32,
+                0,
+                wide("Microsoft YaHei UI").as_ptr(),
+            );
+            let old = SelectObject(dc, f);
+            SetBkMode(dc, TRANSPARENT as i32);
+            SetTextColor(dc, color);
+            let mut rr = RECT {
+                left: r.left + s(30),
+                ..r
+            };
+            theme::draw_text(
+                dc,
+                wide("完成截图").as_ptr(),
+                -1,
+                &mut rr,
+                DT_SINGLELINE | DT_VCENTER,
+            );
+            SelectObject(dc, old);
+            DeleteObject(f);
+        } else if id == 203 {
+            theme::icon(
+                dc,
+                RECT {
+                    left: r.left + s(8),
+                    top: r.top + s(8),
+                    right: r.right - s(8),
+                    bottom: r.bottom - s(8),
+                },
+                "download",
+                color,
+            );
+        } else {
+            icon(dc, id, r, color, layout.scale * 3 / 4, long.paused);
+        }
+    }
+    if width > s(500) {
+        let f = CreateFontW(
+            -s(14),
+            0,
+            0,
+            0,
+            600,
+            0,
+            0,
+            0,
+            DEFAULT_CHARSET as u32,
+            0,
+            0,
+            CLEARTYPE_QUALITY as u32,
+            0,
+            wide("Microsoft YaHei UI").as_ptr(),
+        );
+        let old = SelectObject(dc, f);
+        SetBkMode(dc, TRANSPARENT as i32);
+        SetTextColor(dc, theme::TEXT);
+        let mut rr = RECT {
+            left: s(if width > s(800) { 74 } else { 24 }),
+            top: s(12),
+            right: s(if width > s(800) { 280 } else { 230 }),
+            bottom: s(44),
+        };
+        theme::draw_text(
+            dc,
+            wide(if long.paused {
+                "长截图已暂停"
+            } else {
+                "长截图捕捉中"
+            })
+            .as_ptr(),
+            -1,
+            &mut rr,
+            DT_SINGLELINE | DT_VCENTER,
+        );
+        SelectObject(dc, old);
+        DeleteObject(f);
+    }
+    if width > s(700) {
+        let inset = if width > s(800) { 50 } else { 0 };
+        let mut ff: LOGFONTW = zeroed();
+        GetObjectW(
+            data.font,
+            size_of::<LOGFONTW>() as i32,
+            (&mut ff as *mut LOGFONTW).cast(),
+        );
+        ff.lfHeight = -s(11);
+        let f = CreateFontIndirectW(&ff);
+        let old = SelectObject(dc, f);
+        SetBkMode(dc, TRANSPARENT as i32);
+        SetTextColor(dc, theme::MUTED);
+        let mut rr = RECT {
+            left: s(156 + inset),
+            top: s(13),
+            right: s(380 + inset),
+            bottom: s(44),
+        };
+        theme::draw_text(
+            dc,
+            wide(&format!(
+                "{} px · {:.1} 屏 · {}",
+                long.image.height(),
+                long.image.height() as f64 / (long.region.bottom - long.region.top).max(1) as f64,
+                if long.auto_speed == 0 {
+                    "手动"
+                } else {
+                    "自动"
+                }
+            ))
+            .as_ptr(),
+            -1,
+            &mut rr,
+            DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS,
+        );
+        SelectObject(dc, old);
+        DeleteObject(f);
     }
     draw_pixels(
         dc,
@@ -553,7 +866,7 @@ unsafe fn draw(dc: HDC, data: &View, layout: &Layout, thumbnail: &RgbaImage) {
         )
     };
     let mut status = layout.status;
-    DrawTextW(
+    theme::draw_text(
         dc,
         wide(&text).as_ptr(),
         -1,
@@ -655,38 +968,9 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
                     } else {
                         BeginPaint(hwnd, &mut paint)
                     };
-                    // The compact panel is buffered so stitching updates do not
-                    // flash a blank thumbnail or partially painted icon column.
-                    let buffer = CreateCompatibleDC(dc);
-                    let bitmap = CreateCompatibleBitmap(
-                        dc,
-                        panel.layout.bounds.right - panel.layout.bounds.left,
-                        panel.layout.bounds.bottom - panel.layout.bounds.top,
-                    );
-                    if !buffer.is_null() && !bitmap.is_null() {
-                        let old = SelectObject(buffer, bitmap);
-                        draw(buffer, data, &panel.layout, &panel.thumbnail);
-                        BitBlt(
-                            dc,
-                            0,
-                            0,
-                            panel.layout.bounds.right - panel.layout.bounds.left,
-                            panel.layout.bounds.bottom - panel.layout.bounds.top,
-                            buffer,
-                            0,
-                            0,
-                            SRCCOPY,
-                        );
-                        SelectObject(buffer, old);
-                    } else {
-                        draw(dc, data, &panel.layout, &panel.thumbnail);
-                    }
-                    if !bitmap.is_null() {
-                        DeleteObject(bitmap);
-                    }
-                    if !buffer.is_null() {
-                        DeleteDC(buffer);
-                    }
+                    let glass = theme::GlassPaint::new(hwnd, dc);
+                    draw(glass.dc(), data, &panel.layout, &panel.thumbnail);
+                    glass.finish();
                     if msg == WM_PAINT {
                         EndPaint(hwnd, &paint);
                     }
@@ -782,7 +1066,7 @@ mod tests {
             (area(5, 100, 995, 600), Side::RightInside),
             (area(5, 100, 1100, 600), Side::LeftInside),
         ] {
-            let layout = Layout::new(work, region, 96, [450, 1200]);
+            let layout = Layout::compact(work, region, 96, [450, 1200]);
             assert_eq!(layout.side, side);
             assert_inside(&layout, work);
             let gap = 4;
@@ -798,14 +1082,14 @@ mod tests {
     #[test]
     fn keeps_a_vertical_icon_column_and_adjacent_proportional_thumbnail() {
         for dpi in [96, 144, 192, 288] {
-            let layout = Layout::new(
+            let layout = Layout::compact(
                 area(0, 0, 1920, 1080),
                 area(300, 100, 1200, 900),
                 dpi,
                 [900, 4200],
             );
             assert_inside(&layout, area(0, 0, 1920, 1080));
-            assert_eq!(layout.buttons.len(), ACTIONS.len());
+            assert_eq!(layout.buttons.len(), 5);
             let column = layout.buttons[0].1.left;
             for (row, &(id, r)) in layout.buttons.iter().enumerate() {
                 assert_eq!(id, ACTIONS[row]);
@@ -895,7 +1179,7 @@ mod tests {
                 );
                 paint_native(&mut frame, |dc| draw(dc, &data, &layout, &thumbnail));
                 let r = layout.buttons[0].1;
-                let p = frame.get_pixel((r.left + 3) as u32, (r.top + 3) as u32);
+                let p = frame.get_pixel((r.left + 16) as u32, (r.top + 5) as u32);
                 assert_eq!([p[0], p[1], p[2]], [0, 113, 227]);
                 if let Some(root) = std::env::var_os("PTOOLS_CAPTURE_EVIDENCE") {
                     let root = PathBuf::from(root);

@@ -51,6 +51,7 @@ pub(super) enum HotkeyTarget {
 #[derive(Clone, Copy)]
 enum Operation {
     Execute,
+    Copy,
     AppAdmin,
     AppLocation,
     AppCopy,
@@ -66,6 +67,9 @@ enum Operation {
 #[derive(Default)]
 pub(super) struct Modern {
     buttons: Vec<HWND>,
+    close: HWND,
+    result_font: HFONT,
+    font_scale: i32,
     operations: Vec<Operation>,
     history: HWND,
     recording: Option<HotkeyTarget>,
@@ -107,7 +111,12 @@ pub(super) unsafe fn create(hwnd: HWND) {
         0,
         wide("LISTBOX").as_ptr(),
         wide("").as_ptr(),
-        WS_CHILD | WS_VSCROLL | LBS_NOTIFY as u32 | LBS_NOINTEGRALHEIGHT as u32,
+        WS_CHILD
+            | WS_VSCROLL
+            | LBS_NOTIFY as u32
+            | LBS_OWNERDRAWFIXED as u32
+            | LBS_HASSTRINGS as u32
+            | LBS_NOINTEGRALHEIGHT as u32,
         0,
         0,
         10,
@@ -118,6 +127,21 @@ pub(super) unsafe fn create(hwnd: HWND) {
         null(),
     );
     theme::control((*s).modern.history);
+    (*s).modern.close = CreateWindowExW(
+        0,
+        wide("BUTTON").as_ptr(),
+        wide("close").as_ptr(),
+        WS_CHILD | WS_VISIBLE,
+        0,
+        0,
+        28,
+        28,
+        hwnd,
+        431 as HMENU,
+        GetModuleHandleW(null()),
+        null(),
+    );
+    theme::button((*s).modern.close, theme::ICON_BUTTON);
     register_command_hotkey(hwnd);
 }
 
@@ -136,7 +160,7 @@ unsafe fn selected(hwnd: HWND) -> Option<Row> {
     let index = SendMessageW((*s).list, LB_GETCURSEL, 0, 0);
     (&(*s).rows).get(index as usize).cloned()
 }
-fn path(row: &Row) -> Option<String> {
+pub(super) fn path(row: &Row) -> Option<String> {
     match &row.action {
         Action::Launch(item) => match &item.entry.target {
             Target::Path { path } => Some(path.clone()),
@@ -149,6 +173,61 @@ fn path(row: &Row) -> Option<String> {
     }
 }
 
+pub(super) unsafe fn split(hwnd: HWND, width: i32) -> i32 {
+    let s = state(hwnd);
+    width
+        * if matches!((*s).page, Page::Settings) {
+            44
+        } else if (*s).panel.as_ref().is_some_and(|p| !p.terminal) {
+            58
+        } else if (*s).panel.is_some() {
+            63
+        } else {
+            52
+        }
+        / 100
+}
+pub(super) unsafe fn font(hwnd: HWND, size: i32, weight: i32, mono: bool) -> HFONT {
+    let s = state(hwnd);
+    CreateFontW(
+        -px(s, size),
+        0,
+        0,
+        0,
+        weight,
+        0,
+        0,
+        0,
+        DEFAULT_CHARSET as u32,
+        0,
+        0,
+        CLEARTYPE_QUALITY as u32,
+        0,
+        wide(if mono {
+            theme::mono()
+        } else if size >= 30 {
+            theme::latin()
+        } else {
+            theme::sans()
+        })
+        .as_ptr(),
+    )
+}
+#[allow(clippy::too_many_arguments)]
+unsafe fn text(
+    hwnd: HWND,
+    dc: HDC,
+    value: &str,
+    r: RECT,
+    size: i32,
+    weight: i32,
+    color: u32,
+    flags: u32,
+) {
+    let f = font(hwnd, size, weight, false);
+    draw_text(dc, value, r, f, color, flags);
+    DeleteObject(f);
+}
 pub(super) unsafe fn sync(hwnd: HWND) {
     let s = state(hwnd);
     if (*s).modern.buttons.is_empty() {
@@ -156,134 +235,243 @@ pub(super) unsafe fn sync(hwnd: HWND) {
     }
     let mut rc = RECT::default();
     GetClientRect(hwnd, &mut rc);
-    let split = rc.right * 60 / 100;
-    let mut actions = vec![];
-    let details;
-    if (*s).modern.recording.is_some() {
-        details="请按新的组合键\n\n支持 Ctrl、Alt、Shift、Win + 字母、数字或 Space\n\nEsc 取消 · Backspace 取消此热键\n冲突时保留原配置".into();
-    } else if let Some(panel) = &(*s).panel {
-        if panel.terminal {
-            actions = vec![
-                (Operation::Execute, "执行 / 重新执行     Enter"),
-                (Operation::CommandAdmin, "管理员终端执行   Ctrl+Enter"),
-                (Operation::ClearOutput, "清空输出                 Ctrl+L"),
-                (Operation::OpenTerminal, "在终端中打开           Alt+T"),
-            ];
-            details = format!(
-                "Windows PowerShell\n\n{}\n\n每次独立执行\n最长 30 秒 · 最多 1 MiB 输出\n\n管理员执行在独立窗口中显示结果",
-                (*s).command_directory.display()
-            );
-        } else {
-            actions = vec![
-                (Operation::Execute, "复制结果                      Enter"),
-                (Operation::Expression, "复制完整算式  Ctrl+Shift+E"),
-                (Operation::Fill, "继续计算                Ctrl+Enter"),
-                (Operation::Grouping, "切换千分位格式        Ctrl+T"),
-                (Operation::ClearHistory, "清空计算历史"),
-            ];
-            details = panel.copy.as_deref().map(conversions).unwrap_or_else(|| {
-                "支持算术、pi、e、sqrt、abs、sin、cos、tan、ln、log\n\n三角函数使用弧度".into()
-            });
-        }
+    let sp = split(hwnd, rc.right);
+    let calc = (*s).panel.as_ref().is_some_and(|p| !p.terminal);
+    let terminal = (*s).panel.as_ref().is_some_and(|p| p.terminal);
+    let settings = matches!((*s).page, Page::Settings);
+    let recording = (*s).modern.recording.is_some();
+    let mut actions: Vec<(Operation, &str)> = vec![];
+    let mut details = String::new();
+    let mut y = 86;
+    if settings {
+        y = (rc.bottom as f64 / (*s).scale).round() as i32 - 83;
+    }
+    if recording {
+        details="请按新的组合键\n\nCtrl、Alt、Shift、Win + 字母、数字或 Space\nEsc 取消 · Backspace 取消热键\n冲突时保留原配置".into();
+    } else if calc {
+        actions = vec![
+            (Operation::Execute, "复制计算结果\tEnter"),
+            (Operation::Expression, "复制完整算式\tCtrl+Shift+E"),
+            (Operation::Fill, "置入输入框继续计算\tCtrl+Enter"),
+            (Operation::Grouping, "切换千分位格式\tCtrl+T"),
+            (Operation::ClearHistory, "清空计算历史\t"),
+        ];
+    } else if terminal {
+        actions = vec![
+            (Operation::Execute, "重新执行\tEnter"),
+            (Operation::Copy, "复制输出结果\tCtrl+Shift+C"),
+            (Operation::CommandAdmin, "以管理员身份运行\tCtrl+Enter"),
+            (Operation::ClearOutput, "清空终端输出\tCtrl+L"),
+            (Operation::OpenTerminal, "在系统终端中打开\tAlt+T"),
+        ];
     } else if let Some(row) = selected(hwnd) {
-        actions.push((
-            Operation::Execute,
-            match row.action {
-                Action::Launch(_) => "启动应用                     Enter",
-                Action::RecordHotkey(_) => "录制快捷键                  Enter",
-                _ => "执行操作                     Enter",
-            },
-        ));
+        let primary = if matches!(row.action, Action::RecordHotkey(_)) {
+            "录制新快捷键\t↵"
+        } else if matches!(row.action, Action::Launch(_)) {
+            "启动应用\tEnter"
+        } else {
+            "执行操作\tEnter"
+        };
+        actions.push((Operation::Execute, primary));
         if let Some(p) = path(&row) {
             actions.extend([
-                (Operation::AppAdmin, "以管理员启动          Ctrl+Enter"),
-                (Operation::AppLocation, "打开所在位置              Ctrl+O"),
-                (Operation::AppCopy, "复制路径          Ctrl+Shift+C"),
+                (Operation::AppAdmin, "以管理员身份运行\tCtrl+Enter"),
+                (Operation::AppLocation, "打开文件所在位置\tCtrl+O"),
+                (Operation::AppCopy, "复制完整路径\tCtrl+Shift+C"),
             ]);
-            details = format!("{}\n\n{}\n\n{}", row.title, row.subtitle, p);
-        } else {
-            if matches!(row.action, Action::RecordHotkey(_)) {
-                actions.push((Operation::Disable, "取消此热键"));
-            }
-            details = format!("{}\n\n{}", row.title, row.subtitle);
+            details = p;
+        } else if matches!(row.action,Action::RecordHotkey(ref target) if !matches!(target,HotkeyTarget::Search))
+        {
+            actions.push((Operation::Disable, "取消此热键\t"));
         }
-    } else {
-        details = "搜索应用或系统功能\n\n输入 = 进入计算\n输入 > 进入命令\n\nTab 打开菜单".into();
     }
+
     (*s).modern.details = details;
     (*s).modern.operations = actions.iter().map(|a| a.0).collect();
     for (i, &button) in (*s).modern.buttons.iter().enumerate() {
-        let visible = i < actions.len();
-        if visible {
-            SetWindowTextW(button, wide(actions[i].1).as_ptr());
-            MoveWindow(
+        if i < actions.len() {
+            let yy = y + if i == 0 {
+                0
+            } else {
+                (if !calc && !settings { 72 } else { 48 }) + (i as i32 - 1) * 32
+            };
+            SetWindowTextW(
                 button,
-                split + px(s, 20),
-                px(s, 84 + i as i32 * 43),
-                rc.right - split - px(s, 40),
-                px(s, 35),
+                wide(if i == 0 && (*s).copied && calc {
+                    "已复制到剪贴板\tEnter"
+                } else {
+                    actions[i].1
+                })
+                .as_ptr(),
+            );
+            theme::button(
+                button,
+                if i == 0 {
+                    theme::PRIMARY_BUTTON
+                } else {
+                    if calc {
+                        theme::TINTED_ACTION
+                    } else if terminal {
+                        theme::ICON_ACTION
+                    } else {
+                        theme::ACTION_BUTTON
+                    }
+                },
+            );
+            if settings {
+                MoveWindow(
+                    button,
+                    if i == 0 {
+                        rc.right - px(s, 172)
+                    } else {
+                        sp + px(s, 20)
+                    },
+                    px(s, y),
+                    px(s, if i == 0 { 148 } else { 112 }),
+                    px(s, if i == 0 { 36 } else { 30 }),
+                    1,
+                );
+            } else {
+                MoveWindow(
+                    button,
+                    sp + px(s, 24),
+                    px(s, yy),
+                    rc.right - sp - px(s, 48),
+                    px(s, if i == 0 { 36 } else { 30 }),
+                    1,
+                );
+            }
+            SendMessageW(
+                button,
+                WM_SETFONT,
+                if i == 0 { (*s).font } else { (*s).small_font } as usize,
                 1,
             );
-            SendMessageW(button, WM_SETFONT, (*s).small_font as usize, 1);
-            let enabled = !(i == 0
-                && (*s).panel.as_ref().is_some_and(|p| {
-                    if p.terminal {
-                        (*s).command_running || (*s).input.text.trim().is_empty()
-                    } else {
-                        p.copy.is_none()
-                    }
-                }));
-            EnableWindow(button, i32::from(enabled));
+            EnableWindow(
+                button,
+                i32::from(
+                    !(i == 0
+                        && (*s).panel.as_ref().is_some_and(|p| {
+                            if p.terminal {
+                                (*s).command_running || (*s).input.text.trim().is_empty()
+                            } else {
+                                p.copy.is_none()
+                            }
+                        })),
+                ),
+            );
         }
-        ShowWindow(button, if visible { SW_SHOWNA } else { SW_HIDE });
+        ShowWindow(
+            button,
+            if i < actions.len() {
+                SW_SHOWNA
+            } else {
+                SW_HIDE
+            },
+        );
     }
-    if (*s).panel.is_some() {
-        MoveWindow(
-            (*s).copy_button,
-            split + px(s, 20),
-            rc.bottom - px(s, 80),
-            rc.right - split - px(s, 40),
-            px(s, 32),
-            1,
+    MoveWindow(
+        (*s).modern.close,
+        rc.right - px(s, 40),
+        px(s, 14),
+        px(s, 28),
+        px(s, 28),
+        1,
+    );
+    ShowWindow((*s).copy_button, SW_HIDE);
+    let result_size = if (*s).panel.as_ref().is_some_and(|p| p.copy.is_some()) {
+        36
+    } else {
+        16
+    };
+    if (*s).modern.font_scale != px(s, result_size) || (*s).modern.result_font.is_null() {
+        if !(*s).modern.result_font.is_null() {
+            DeleteObject((*s).modern.result_font);
+        }
+        (*s).modern.result_font = font(hwnd, result_size, 600, false);
+        (*s).modern.font_scale = px(s, result_size);
+    }
+    SendMessageW(
+        (*s).output,
+        WM_SETFONT,
+        if calc {
+            (*s).modern.result_font as usize
+        } else {
+            (*s).output_font as usize
+        },
+        1,
+    );
+    if calc {
+        SendMessageW((*s).output, EM_SETMARGINS, 3, px(s, 3) as isize);
+        let dc = GetDC(hwnd);
+        let old = SelectObject(dc, (*s).modern.result_font);
+        let value = (*s).panel.as_ref().map(|p| p.output.as_str()).unwrap_or("");
+        let wide_value = wide(value);
+        let mut extent = SIZE::default();
+        GetTextExtentPoint32W(
+            dc,
+            wide_value.as_ptr(),
+            wide_value.len().saturating_sub(1) as i32,
+            &mut extent,
+        );
+        SelectObject(dc, old);
+        ReleaseDC(hwnd, dc);
+        let width = (extent.cx + px(s, 28)).min(sp - px(s, 50));
+        MoveWindow((*s).output, px(s, 25), px(s, 103), width, px(s, 58), 1);
+        let format = RECT {
+            left: px(s, 3),
+            top: 0,
+            right: width,
+            bottom: px(s, 58),
+        };
+        SendMessageW(
+            (*s).output,
+            EM_SETRECT,
+            0,
+            (&format as *const RECT) as isize,
+        );
+    }
+    if calc {
+        let expression = format!(
+            "{} = {}",
+            (*s).input
+                .text
+                .replace('*', " × ")
+                .replace('/', " ÷ ")
+                .replace('+', " + "),
+            (*s).panel
+                .as_ref()
+                .and_then(|p| p.copy.clone())
+                .unwrap_or_default()
         );
         SetWindowTextW(
-            (*s).copy_button,
-            wide(if (*s).copied {
-                "已复制 ✓"
+            (*s).output_status,
+            wide(if (*s).input.text.trim().is_empty() {
+                "输入算式开始计算 · 支持括号与常用函数"
             } else {
-                "复制结果    Ctrl+Shift+C"
+                &expression
             })
             .as_ptr(),
         );
     }
-    let calculator = (*s).panel.as_ref().is_some_and(|p| !p.terminal);
-    ShowWindow(
-        (*s).modern.history,
-        if calculator { SW_SHOWNA } else { SW_HIDE },
-    );
-    if calculator {
-        let history = (*s).modern.history;
-        SendMessageW(history, LB_RESETCONTENT, 0, 0);
+    ShowWindow((*s).modern.history, if calc { SW_SHOWNA } else { SW_HIDE });
+    if calc {
+        let h = (*s).modern.history;
+        SendMessageW(h, LB_RESETCONTENT, 0, 0);
         for expression in &(*s).settings.calculator_history {
-            let result = crate::calculator::evaluate(expression).unwrap_or_default();
-            SendMessageW(
-                history,
-                LB_ADDSTRING,
-                0,
-                wide(&format!("{expression}   = {result}")).as_ptr() as isize,
-            );
+            SendMessageW(h, LB_ADDSTRING, 0, wide(expression).as_ptr() as isize);
         }
         MoveWindow(
-            history,
-            px(s, 24),
-            px(s, 238),
-            split - px(s, 48),
-            (rc.bottom - px(s, 284)).max(1),
+            h,
+            px(s, 25),
+            px(s, 224),
+            sp - px(s, 50),
+            (rc.bottom - px(s, 312)).max(1),
             1,
         );
-        SendMessageW(history, WM_SETFONT, (*s).small_font as usize, 1);
+        SendMessageW(h, LB_SETITEMHEIGHT, 0, px(s, 36) as isize);
         if let Some(i) = (*s).modern.history_selection {
-            SendMessageW(history, LB_SETCURSEL, i, 0);
+            SendMessageW(h, LB_SETCURSEL, i, 0);
         }
     }
     InvalidateRect(hwnd, null(), 0);
@@ -314,175 +502,585 @@ pub(super) fn grouped(value: &str) -> String {
     }
     out
 }
-fn conversions(value: &str) -> String {
-    if let Ok(n) = value.parse::<i64>() {
-        format!(
-            "HEX    {n:#X}\n\nBIN    {n:b}\n\n按字节换算\n{:.2} KiB\n{:.2} MiB",
-            n as f64 / 1024.0,
-            n as f64 / 1048576.0
-        )
-    } else {
-        "进制转换适用于 64 位整数\n\n支持算术、常量及常用函数".into()
+fn hotkey_scope(row: &Row) -> &str {
+    match &row.action {
+        Action::RecordHotkey(HotkeyTarget::Search) => "全局呼出主输入框",
+        Action::RecordHotkey(HotkeyTarget::Command) => "直接进入命令模式面板",
+        Action::RecordHotkey(HotkeyTarget::Plugin(_, action)) => match action.as_str() {
+            "capture" => "拖选区域、标注并复制截图",
+            "pin" => "将剪贴板图片贴到桌面",
+            "history" => "浏览图片历史与检索 OCR 文字",
+            "custom" => "设置延时或固定区域截图",
+            "quick" => "快速截图并贴到桌面",
+            _ => "打开对应工具或设置",
+        },
+        _ => &row.subtitle,
     }
 }
-
+unsafe fn keycaps(hwnd: HWND, dc: HDC, binding: &str, area: RECT) {
+    let s = state(hwnd);
+    if !binding.contains('+') {
+        text(
+            hwnd,
+            dc,
+            binding,
+            area,
+            14,
+            500,
+            theme::ACCENT,
+            DT_CENTER | DT_VCENTER | DT_SINGLELINE,
+        );
+        return;
+    }
+    let f = font(hwnd, 13, 500, true);
+    let old = SelectObject(dc, f);
+    let parts: Vec<_> = binding.split('+').map(str::trim).collect();
+    let widths: Vec<_> = parts
+        .iter()
+        .map(|key| {
+            let value = wide(key);
+            let mut size = SIZE::default();
+            GetTextExtentPoint32W(dc, value.as_ptr(), value.len() as i32 - 1, &mut size);
+            size.cx + px(s, 18)
+        })
+        .collect();
+    let total = widths.iter().sum::<i32>() + px(s, 19) * (parts.len().saturating_sub(1) as i32);
+    let mut x = area.left + (area.right - area.left - total) / 2;
+    let cy = (area.top + area.bottom) / 2;
+    for (i, (key, w)) in parts.iter().zip(widths).enumerate() {
+        if i > 0 {
+            text(
+                hwnd,
+                dc,
+                "+",
+                RECT {
+                    left: x - px(s, 19),
+                    right: x,
+                    top: area.top,
+                    bottom: area.bottom,
+                },
+                12,
+                400,
+                theme::MUTED,
+                DT_CENTER | DT_VCENTER | DT_SINGLELINE,
+            );
+        }
+        let cap = RECT {
+            left: x,
+            top: cy - px(s, 14),
+            right: x + w,
+            bottom: cy + px(s, 14),
+        };
+        theme::rounded(dc, cap, px(s, 5), theme::BACKGROUND, Some(theme::BORDER));
+        let mut tr = cap;
+        SetTextColor(
+            dc,
+            if i + 1 == parts.len() {
+                theme::ACCENT
+            } else {
+                theme::TEXT
+            },
+        );
+        theme::draw_text(
+            dc,
+            wide(key).as_ptr(),
+            -1,
+            &mut tr,
+            DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
+        );
+        x += w + px(s, 19);
+    }
+    SelectObject(dc, old);
+    DeleteObject(f);
+}
 pub(super) unsafe fn paint(hwnd: HWND, printed: Option<HDC>) {
     let s = state(hwnd);
     let mut ps = PAINTSTRUCT::default();
-    let dc = printed.unwrap_or_else(|| BeginPaint(hwnd, &mut ps));
+    let target = printed.unwrap_or_else(|| BeginPaint(hwnd, &mut ps));
+    let glass = theme::GlassPaint::new(hwnd, target);
+    let dc = glass.dc();
     let mut rc = RECT::default();
     GetClientRect(hwnd, &mut rc);
-    let split = rc.right * 60 / 100;
+    let sp = split(hwnd, rc.right);
+    let terminal = (*s).panel.as_ref().is_some_and(|p| p.terminal);
+    let calc = (*s).panel.as_ref().is_some_and(|p| !p.terminal);
+    let settings = matches!((*s).page, Page::Settings);
+    let foot = rc.bottom - px(s, 40);
+    let r = |x: i32, y: i32, w: i32, h: i32| RECT {
+        left: px(s, x),
+        top: px(s, y),
+        right: px(s, x + w),
+        bottom: px(s, y + h),
+    };
+    let sw = (rc.right - sp) as f64 / (*s).scale;
+    let sx = (sp as f64 / (*s).scale).round() as i32;
     theme::fill(dc, &rc, theme::BACKGROUND);
     theme::fill(
         dc,
         &RECT {
-            left: split,
-            top: px(s, 64),
+            left: sp,
+            top: px(s, 62),
             right: rc.right,
-            bottom: rc.bottom - px(s, 38),
+            bottom: foot,
         },
-        theme::SURFACE,
+        if terminal || settings || !calc {
+            theme::BACKGROUND
+        } else {
+            theme::rgb(250, 252, 254)
+        },
     );
-    for r in [
+    theme::fill(
+        dc,
+        &RECT {
+            left: 0,
+            top: foot,
+            right: rc.right,
+            bottom: rc.bottom,
+        },
+        theme::rgb(248, 250, 252),
+    );
+    for line in [
         RECT {
             left: 0,
-            top: px(s, 63),
+            top: px(s, 61),
             right: rc.right,
-            bottom: px(s, 64),
+            bottom: px(s, 62),
         },
         RECT {
-            left: split,
-            top: px(s, 64),
-            right: split + 1,
-            bottom: rc.bottom - px(s, 38),
+            left: sp,
+            top: px(s, 62),
+            right: sp + 1,
+            bottom: foot,
         },
         RECT {
             left: 0,
-            top: rc.bottom - px(s, 38),
+            top: foot,
             right: rc.right,
-            bottom: rc.bottom - px(s, 37),
+            bottom: foot + 1,
         },
     ] {
-        theme::fill(dc, &r, theme::BORDER);
+        theme::fill(dc, &line, theme::rgb(239, 241, 244));
     }
-    let mode = match (*s).input.mode {
-        InputMode::Search => "⌕",
-        InputMode::Calculator => "=",
-        InputMode::Terminal => ">",
+    let kind = if settings {
+        "keyboard"
+    } else if terminal {
+        "terminal"
+    } else if calc {
+        "app"
+    } else {
+        "search"
     };
-    draw_text(
-        dc,
-        mode,
-        RECT {
-            left: px(s, 16),
-            top: px(s, 14),
-            right: px(s, 45),
-            bottom: px(s, 50),
-        },
-        (*s).search_font,
-        theme::ACCENT,
-        DT_CENTER | DT_VCENTER | DT_SINGLELINE,
-    );
-    let top = px(s, 94 + (*s).modern.operations.len() as i32 * 43);
-    draw_text(
-        dc,
-        &(*s).modern.details,
-        RECT {
-            left: split + px(s, 24),
-            top,
-            right: rc.right - px(s, 24),
-            bottom: rc.bottom - px(s, 90),
-        },
-        (*s).small_font,
-        theme::MUTED,
-        DT_WORDBREAK | DT_NOPREFIX,
-    );
-    if let Some(panel) = &(*s).panel {
-        draw_text(
+    if calc || settings {
+        theme::rounded(
             dc,
-            &panel.title,
-            RECT {
-                left: px(s, 24),
-                top: px(s, 83),
-                right: split - px(s, 24),
-                bottom: px(s, 109),
-            },
-            (*s).font,
-            if panel.error {
-                theme::DANGER
+            r(18, 19, if settings { 104 } else { 70 }, 25),
+            6,
+            theme::SELECTION,
+            None,
+        );
+        let f = font(hwnd, 12, 500, false);
+        let old = SelectObject(dc, f);
+        theme::icon_label(
+            dc,
+            r(18, 19, if settings { 104 } else { 70 }, 25),
+            kind,
+            if settings {
+                "快捷键设置"
             } else {
-                theme::TEXT
+                "计算"
             },
+            px(s, 14),
+            px(s, 6),
+            theme::ACCENT,
+        );
+        SelectObject(dc, old);
+        DeleteObject(f);
+    } else {
+        theme::icon(
+            dc,
+            r(22, 22, 20, 20),
+            kind,
+            if terminal {
+                theme::ACCENT
+            } else {
+                theme::DISABLED
+            },
+        );
+    }
+    if terminal {
+        theme::rounded(
+            dc,
+            RECT {
+                left: px(s, 13),
+                top: px(s, 102),
+                right: sp - px(s, 13),
+                bottom: foot - px(s, 12),
+            },
+            px(s, 12),
+            theme::SURFACE,
+            Some(theme::BORDER),
+        );
+        if let Some(panel) = &(*s).panel {
+            let waiting = (*s).command_running;
+            let exit = (*s)
+                .command_result
+                .as_ref()
+                .and_then(|r| r.as_ref().ok())
+                .and_then(|r| r.exit_code);
+            let label = if waiting {
+                "正在执行".into()
+            } else if let Some(exit) = exit {
+                format!("退出码 {exit}")
+            } else {
+                "等待执行".into()
+            };
+            let badge = r(14, 70, 80, 20);
+            theme::rounded(
+                dc,
+                badge,
+                px(s, 4),
+                if panel.error {
+                    theme::rgb(255, 237, 237)
+                } else {
+                    theme::rgb(230, 247, 243)
+                },
+                None,
+            );
+            text(
+                hwnd,
+                dc,
+                &label,
+                badge,
+                11,
+                500,
+                if panel.error {
+                    theme::DANGER
+                } else {
+                    theme::SUCCESS
+                },
+                DT_CENTER | DT_VCENTER | DT_SINGLELINE,
+            );
+            let elapsed = (*s)
+                .command_result
+                .as_ref()
+                .and_then(|r| r.as_ref().ok())
+                .map(|r| format!("耗时 {} ms · Windows PowerShell", r.elapsed.as_millis()))
+                .unwrap_or_else(|| "Windows PowerShell · 按次执行".into());
+            text(
+                hwnd,
+                dc,
+                &elapsed,
+                r(102, 70, sx - 116, 20),
+                11,
+                400,
+                theme::MUTED,
+                DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS,
+            );
+        }
+        text(
+            hwnd,
+            dc,
+            "快捷操作",
+            r(sx + 16, 138, sw as i32 - 32, 20),
+            11,
+            400,
+            theme::MUTED,
             DT_SINGLELINE,
         );
-        if !panel.terminal {
-            draw_text(
+    } else if calc {
+        text(
+            hwnd,
+            dc,
+            "主结果（精确运算）",
+            r(25, 84, sx - 50, 17),
+            11,
+            600,
+            theme::DISABLED,
+            DT_SINGLELINE,
+        );
+        if let Some(panel) = &(*s).panel {
+            let old = SelectObject(dc, (*s).modern.result_font);
+            let value = wide(&panel.output);
+            let mut extent = SIZE::default();
+            GetTextExtentPoint32W(
                 dc,
-                "计算历史 · ↑↓ / Ctrl+J/K 选择 · Ctrl+Enter 回填",
-                RECT {
-                    left: px(s, 24),
-                    top: px(s, 210),
-                    right: split - px(s, 15),
-                    bottom: px(s, 234),
-                },
-                (*s).small_font,
+                value.as_ptr(),
+                value.len().saturating_sub(1) as i32,
+                &mut extent,
+            );
+            SelectObject(dc, old);
+            let left = px(s, 25) + extent.cx + px(s, 36);
+            if left + px(s, 36) < sp - px(s, 20) {
+                let badge = RECT {
+                    left,
+                    top: px(s, 131),
+                    right: left + px(s, 35),
+                    bottom: px(s, 151),
+                };
+                theme::rounded(dc, badge, px(s, 4), theme::SELECTION, Some(theme::BORDER));
+                text(
+                    hwnd,
+                    dc,
+                    "DEC",
+                    badge,
+                    11,
+                    500,
+                    theme::ACCENT,
+                    DT_CENTER | DT_VCENTER | DT_SINGLELINE,
+                );
+            }
+        }
+        theme::fill(dc, &r(25, 190, sx - 50, 1), theme::BORDER);
+        text(
+            hwnd,
+            dc,
+            "计算历史",
+            r(25, 205, 130, 20),
+            12,
+            600,
+            theme::TEXT,
+            DT_SINGLELINE,
+        );
+        text(
+            hwnd,
+            dc,
+            "↑↓ / Ctrl+J/K 选择",
+            r(sx - 173, 205, 148, 20),
+            11,
+            400,
+            theme::DISABLED,
+            DT_RIGHT | DT_SINGLELINE,
+        );
+        text(
+            hwnd,
+            dc,
+            "支持常数 pi、e、基本算术与常用函数",
+            RECT {
+                left: px(s, 25),
+                top: foot - px(s, 35),
+                right: sp - px(s, 25),
+                bottom: foot - px(s, 12),
+            },
+            11,
+            400,
+            theme::MUTED,
+            DT_SINGLELINE,
+        );
+        let card = RECT {
+            left: sp + px(s, 24),
+            top: foot - px(s, 124),
+            right: rc.right - px(s, 24),
+            bottom: foot - px(s, 24),
+        };
+        theme::rounded(dc, card, px(s, 12), theme::BACKGROUND, Some(theme::BORDER));
+        if let Some(value) = (*s).panel.as_ref().and_then(|p| p.copy.as_ref()) {
+            if let Ok(n) = value.parse::<i64>() {
+                for (i, (name, value)) in [
+                    ("十六进制 HEX", format!("{n:#X}")),
+                    ("二进制 BIN", format!("{n:b}")),
+                    ("存储单位", format!("{:.2} KiB", n as f64 / 1024.0)),
+                ]
+                .iter()
+                .enumerate()
+                {
+                    let rr = RECT {
+                        left: card.left + px(s, 14),
+                        top: card.top + px(s, 14 + i as i32 * 27),
+                        right: card.right - px(s, 14),
+                        bottom: card.top + px(s, 34 + i as i32 * 27),
+                    };
+                    text(hwnd, dc, name, rr, 11, 400, theme::MUTED, DT_SINGLELINE);
+                    text(
+                        hwnd,
+                        dc,
+                        value,
+                        RECT {
+                            left: rr.left + px(s, 84),
+                            ..rr
+                        },
+                        11,
+                        400,
+                        if i == 2 { theme::ACCENT } else { theme::TEXT },
+                        DT_SINGLELINE | DT_RIGHT | DT_END_ELLIPSIS,
+                    );
+                }
+            } else {
+                text(
+                    hwnd,
+                    dc,
+                    "进制转换适用于 64 位整数",
+                    card,
+                    11,
+                    400,
+                    theme::MUTED,
+                    DT_CENTER | DT_VCENTER | DT_SINGLELINE,
+                );
+            }
+        }
+    } else if let Some(row) = selected(hwnd) {
+        if settings {
+            text(
+                hwnd,
+                dc,
+                row_display_title(&row),
+                r(sx + 20, 84, sw as i32 - 40, 23),
+                15,
+                600,
+                theme::TEXT,
+                DT_SINGLELINE,
+            );
+            text(
+                hwnd,
+                dc,
+                hotkey_scope(&row),
+                r(sx + 20, 111, sw as i32 - 40, 24),
+                11,
+                400,
                 theme::MUTED,
                 DT_SINGLELINE | DT_END_ELLIPSIS,
             );
+            if matches!(row.action, Action::RecordHotkey(_)) {
+                let card = r(sx + 20, 148, sw as i32 - 40, 132);
+                theme::rounded(dc, card, px(s, 12), theme::BACKGROUND, Some(theme::BORDER));
+                text(
+                    hwnd,
+                    dc,
+                    "热键触发录制",
+                    r(sx + 34, 162, sw as i32 - 68, 18),
+                    11,
+                    500,
+                    theme::MUTED,
+                    DT_SINGLELINE,
+                );
+                theme::rounded(
+                    dc,
+                    r(sx + 34, 190, sw as i32 - 68, 43),
+                    px(s, 6),
+                    theme::SURFACE,
+                    Some(theme::BORDER),
+                );
+                let binding = if (*s).modern.recording.is_some() {
+                    "请按组合键…"
+                } else {
+                    row.subtitle.split('·').next().unwrap_or("未设置").trim()
+                };
+                keycaps(hwnd, dc, binding, r(sx + 34, 190, sw as i32 - 68, 43));
+                text(
+                    hwnd,
+                    dc,
+                    "点击录制或按 Enter 修改 · Esc 取消",
+                    r(sx + 34, 247, sw as i32 - 68, 18),
+                    11,
+                    400,
+                    theme::MUTED,
+                    DT_SINGLELINE,
+                );
+                text(
+                    hwnd,
+                    dc,
+                    "组合键冲突会保留原设置；录制完成后立即生效。",
+                    r(sx + 20, 302, sw as i32 - 40, 35),
+                    11,
+                    400,
+                    theme::MUTED,
+                    DT_WORDBREAK,
+                );
+            } else {
+                text(
+                    hwnd,
+                    dc,
+                    &row.subtitle,
+                    r(sx + 20, 162, sw as i32 - 40, 120),
+                    12,
+                    400,
+                    theme::MUTED,
+                    DT_WORDBREAK,
+                );
+            }
+        } else {
+            text(
+                hwnd,
+                dc,
+                "最佳匹配",
+                r(20, 76, sx - 40, 18),
+                11,
+                500,
+                theme::DISABLED,
+                DT_SINGLELINE,
+            );
+            text(
+                hwnd,
+                dc,
+                "常用快捷操作",
+                r(sx + 24, 138, sw as i32 - 48, 20),
+                11,
+                400,
+                theme::DISABLED,
+                DT_SINGLELINE,
+            );
         }
-    } else if (*s).rows.is_empty() {
-        draw_text(
+    } else {
+        text(
+            hwnd,
             dc,
-            "没有匹配结果\n\n输入应用名称、拼音或首字母",
-            RECT {
-                left: px(s, 28),
-                top: px(s, 100),
-                right: split - px(s, 28),
-                bottom: rc.bottom - px(s, 55),
-            },
-            (*s).font,
+            "没有匹配结果",
+            r(25, 105, sx - 50, 50),
+            14,
+            400,
             theme::MUTED,
-            DT_WORDBREAK,
+            DT_SINGLELINE,
         );
     }
     let status = if (*s).modern.recording.is_some() {
-        "正在录制快捷键 · Esc 取消".into()
-    } else if let Some(p) = &(*s).panel {
-        if p.terminal {
-            "PowerShell · 按次执行".into()
-        } else {
-            "实时计算".into()
-        }
+        "正在录制快捷键"
+    } else if terminal {
+        "终端命令 · Windows PowerShell"
+    } else if calc {
+        "实时计算"
+    } else if settings {
+        "快捷键与应用设置"
     } else {
-        (*s).status.clone()
+        "应用检索"
     };
-    draw_text(
+    text(
+        hwnd,
         dc,
-        &status,
+        status,
         RECT {
-            left: px(s, 20),
-            top: rc.bottom - px(s, 30),
-            right: rc.right / 2,
-            bottom: rc.bottom - px(s, 6),
+            left: px(s, 24),
+            top: foot + px(s, 10),
+            right: sp,
+            bottom: rc.bottom - px(s, 10),
         },
-        (*s).small_font,
+        11,
+        400,
         theme::MUTED,
-        DT_SINGLELINE | DT_END_ELLIPSIS,
+        DT_SINGLELINE,
     );
-    draw_text(
+    text(
+        hwnd,
         dc,
-        "Tab 菜单 · Ctrl+R 刷新 · Esc 返回",
-        RECT {
-            left: rc.right / 2,
-            top: rc.bottom - px(s, 30),
-            right: rc.right - px(s, 18),
-            bottom: rc.bottom - px(s, 6),
+        if (*s).modern.recording.is_some() {
+            "按组合键录制 · Esc 取消 · Backspace 取消热键"
+        } else if calc {
+            "Tab 菜单 · Ctrl+J/K 历史 · Esc 返回搜索"
+        } else if settings {
+            "↑↓ 选择 · Enter 修改 · Tab 菜单 · Esc 返回"
+        } else {
+            "↑↓ 选择 · Tab 菜单 · Ctrl+R 刷新 · Esc 返回"
         },
-        (*s).small_font,
+        RECT {
+            left: sp,
+            top: foot + px(s, 10),
+            right: rc.right - px(s, 24),
+            bottom: rc.bottom - px(s, 10),
+        },
+        11,
+        400,
         theme::MUTED,
         DT_SINGLELINE | DT_RIGHT,
     );
+    glass.finish();
     if printed.is_none() {
         EndPaint(hwnd, &ps);
     }
@@ -556,6 +1154,7 @@ unsafe fn operate(hwnd: HWND, op: Operation) {
     let s = state(hwnd);
     match op {
         Operation::Execute => execute(hwnd),
+        Operation::Copy => copy_result(hwnd),
         Operation::AppAdmin | Operation::AppLocation | Operation::AppCopy => {
             if let Some(row) = selected(hwnd)
                 && let Some(p) = path(&row)
@@ -664,6 +1263,13 @@ pub(super) unsafe fn cancel_recording(hwnd: HWND) {
         (*s).modern.record_hook = null_mut();
     }
     (*s).modern.recording = None;
+}
+pub(super) unsafe fn dispose(hwnd: HWND) {
+    let s = state(hwnd);
+    if !(*s).modern.result_font.is_null() {
+        DeleteObject((*s).modern.result_font);
+        (*s).modern.result_font = null_mut();
+    }
 }
 unsafe fn save_hotkey(hwnd: HWND, target: HotkeyTarget, name: String) {
     cancel_recording(hwnd);
@@ -926,9 +1532,73 @@ pub(super) unsafe fn message(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> Opti
         rebuild(hwnd);
         return Some(0);
     }
+    if msg == WM_MEASUREITEM && theme::menu_measure(&mut *(l as *mut MEASUREITEMSTRUCT)) {
+        return Some(1);
+    }
+    if msg == WM_DRAWITEM && theme::menu_draw(&*(l as *const DRAWITEMSTRUCT)) {
+        return Some(1);
+    }
+    if msg == WM_MEASUREITEM {
+        let item = &mut *(l as *mut MEASUREITEMSTRUCT);
+        if item.CtlID == HISTORY as u32 {
+            item.itemHeight = px(s, 36) as u32;
+            return Some(1);
+        }
+    }
+    if msg == WM_DRAWITEM {
+        let draw = &*(l as *const DRAWITEMSTRUCT);
+        if draw.CtlID == HISTORY as u32 {
+            let i = draw.itemID as usize;
+            if let Some(expression) = (&(*s).settings.calculator_history).get(i) {
+                let dc = draw.hDC;
+                theme::fill(dc, &draw.rcItem, theme::BACKGROUND);
+                if draw.itemState & ODS_SELECTED != 0 {
+                    theme::rounded(dc, draw.rcItem, px(s, 8), theme::SELECTION, None);
+                }
+                let mut rr = draw.rcItem;
+                rr.left += px(s, 30);
+                rr.right -= px(s, 145);
+                theme::icon(
+                    dc,
+                    RECT {
+                        left: draw.rcItem.left + px(s, 7),
+                        top: draw.rcItem.top + px(s, 10),
+                        right: draw.rcItem.left + px(s, 22),
+                        bottom: draw.rcItem.top + px(s, 25),
+                    },
+                    "history",
+                    theme::DISABLED,
+                );
+                draw_text(
+                    dc,
+                    expression,
+                    rr,
+                    (*s).output_font,
+                    theme::TEXT,
+                    DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS,
+                );
+                let value = crate::calculator::evaluate(expression).unwrap_or_default();
+                rr.left = draw.rcItem.right - px(s, 140);
+                rr.right = draw.rcItem.right - px(s, 8);
+                draw_text(
+                    dc,
+                    &value,
+                    rr,
+                    (*s).output_font,
+                    theme::MUTED,
+                    DT_SINGLELINE | DT_VCENTER | DT_RIGHT | DT_END_ELLIPSIS,
+                );
+            }
+            return Some(1);
+        }
+    }
     if msg == WM_COMMAND {
         let id = w & 0xffff;
         let event = w >> 16;
+        if id == 431 {
+            hide(hwnd, true);
+            return Some(0);
+        }
         if (FIRST..FIRST + 8).contains(&id) && event == BN_CLICKED as usize {
             if let Some(op) = (&(*s).modern.operations).get(id - FIRST).copied() {
                 operate(hwnd, op);

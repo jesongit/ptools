@@ -6,9 +6,7 @@ pub(super) const COLORS: [u32; 8] = [
 ];
 // The high byte distinguishes the mosaic brush from every valid RGB color.
 pub(super) const MOSAIC_COLOR: u32 = 0x01000000;
-const ITEMS: [usize; 21] = [
-    0, 1, 3, 4, 6, 7, 21, 22, 25, 13, 14, 24, 15, 19, 20, 16, 10, 11, 101, 100, 9,
-];
+const ITEMS: [usize; 14] = [0, 1, 3, 4, 6, 7, 24, 21, 22, 10, 11, 118, 100, 9];
 pub(super) const SLIDER: usize = 43;
 const MAX_STROKE: i32 = 32;
 const GROUPS: [&[usize]; 3] = [&[1, 2], &[17, 18, 3], &[4, 5]];
@@ -56,128 +54,132 @@ pub(super) struct Layout {
     pub buttons: Vec<(usize, RECT)>,
     pub slider: Option<RECT>,
     scale: i32,
+    style: Option<RECT>,
 }
 impl Layout {
     fn new(width: i32, height: i32, dpi: u32, anchor: Option<RECT>, tool: Tool) -> Self {
-        let styled = !matches!(tool, Tool::Select | Tool::PickColor);
-        let color_count = if matches!(tool, Tool::Pen | Tool::Highlight) {
-            9
-        } else {
-            8
-        };
-        let sizing = |scale: i32| {
-            let s = |v: i32| (v * scale + 48) / 96;
-            let cell = s(32);
-            let pad = s(6);
-            let columns = ((width - pad * 2) / cell).clamp(1, 21);
-            let bar_width = columns * cell + pad * 2;
-            let rows = (ITEMS.len() as i32 + columns - 1) / columns;
-            let color_columns = ((bar_width - pad * 2) / s(20)).max(1);
-            let inline = bar_width - pad * 2 >= s(color_count * 20 + 80 + 124);
-            let style_height = if !styled {
-                0
-            } else if inline {
-                s(28)
-            } else {
-                ((color_count + color_columns - 1) / color_columns) * s(22) + s(56)
-            };
-            (
-                cell,
-                pad,
-                columns,
-                bar_width,
-                rows,
-                color_columns,
-                inline,
-                pad * 2 + rows * cell + style_height,
-            )
-        };
-        let mut scale = dpi.max(96) as i32;
-        let (cell, pad, columns, bar_width, rows, color_columns, inline, bar_height) = loop {
-            let size = sizing(scale);
-            if scale <= 96 || size.3 <= width && size.7 <= height {
-                break size;
-            }
-            scale -= 1;
-        };
+        let scale = (dpi.max(96) as i32).min((width * 96 / 560).max(96));
         let s = |v: i32| (v * scale + 48) / 96;
+        let styled = !matches!(tool, Tool::Select | Tool::PickColor);
+        let desired = ITEMS
+            .iter()
+            .map(|&id| {
+                if id == 0 {
+                    s(90)
+                } else if id == 9 {
+                    s(76)
+                } else {
+                    s(32)
+                }
+            })
+            .sum::<i32>()
+            + s(16);
+        let bar_width = desired.min(width).max(1);
+        let mut raw = vec![];
+        let mut x = s(8);
+        let mut y = s(6);
+        for id in ITEMS {
+            let w = (if id == 0 {
+                s(90)
+            } else if id == 9 {
+                s(76)
+            } else {
+                s(32)
+            })
+            .min((bar_width - s(16)).max(1));
+            if x + w > bar_width - s(8) && x > s(8) {
+                x = s(8);
+                y += s(38);
+            }
+            raw.push((
+                id,
+                RECT {
+                    left: x,
+                    top: y,
+                    right: x + w,
+                    bottom: y + s(32),
+                },
+            ));
+            x += w;
+        }
+        let main_height = y + s(38);
+        let style_width = bar_width.min(s(if anchor.is_some() { 452 } else { 390 }));
+        let color_cols = ((style_width - s(16)) / s(20)).clamp(1, 8);
+        let inline = style_width >= s(380);
+        let style_height = if inline {
+            s(36)
+        } else {
+            ((8 + color_cols - 1) / color_cols) * s(22) + s(34)
+        };
+        let bar_height = main_height + if styled { style_height + s(8) } else { 0 };
         let left = anchor.map_or(0, |r| {
             (r.right - bar_width).clamp(0, (width - bar_width).max(0))
         });
         let top = anchor.map_or(0, |r| {
-            if r.bottom + s(6) + bar_height <= height {
-                r.bottom + s(6)
-            } else if r.top - s(6) >= bar_height {
-                r.top - bar_height - s(6)
+            if r.bottom + s(8) + bar_height <= height {
+                r.bottom + s(8)
+            } else if r.top - s(8) >= bar_height {
+                r.top - bar_height - s(8)
             } else {
                 (height - bar_height).max(0)
             }
         });
-        let mut buttons: Vec<_> = ITEMS
-            .iter()
-            .enumerate()
-            .map(|(i, &id)| {
-                let x = left + pad + i as i32 % columns * cell;
-                let y = top + pad + i as i32 / columns * cell;
-                (
-                    id,
-                    RECT {
-                        left: x,
-                        top: y,
-                        right: x + cell,
-                        bottom: y + cell,
-                    },
-                )
+        let mut buttons = raw
+            .into_iter()
+            .map(|(id, mut r)| {
+                r.left += left;
+                r.right += left;
+                r.top += top;
+                r.bottom += top;
+                (id, r)
             })
-            .collect();
-        let slider = if styled {
-            let y = top + pad + rows * cell + s(4);
-            for i in 0..color_count {
-                let x = left + pad + i % color_columns * s(20);
-                let cy = y + i / color_columns * s(22);
+            .collect::<Vec<_>>();
+        let style = styled.then(|| RECT {
+            left: left + (bar_width - style_width) / 2,
+            top: top + main_height + s(8),
+            right: left + (bar_width + style_width) / 2,
+            bottom: top + bar_height,
+        });
+        let slider = style.map(|r| {
+            let mut x = r.left + s(8);
+            let mut y = r.top + s(7);
+            for i in 0..8 {
+                let cx = r.left + s(8) + (i as i32 % color_cols) * s(20);
+                let cy = y + (i as i32 / color_cols) * s(22);
                 buttons.push((
-                    30 + i as usize,
+                    30 + i,
                     RECT {
-                        left: x,
+                        left: cx,
                         top: cy,
-                        right: x + s(20),
+                        right: cx + s(20),
                         bottom: cy + s(20),
                     },
                 ));
             }
-            let x = if inline {
-                left + pad + s(color_count * 20 + 80)
+            if inline {
+                x += s(160);
             } else {
-                left + pad
-            };
-            let mut sy = if inline {
-                y
-            } else {
-                y + ((color_count + color_columns - 1) / color_columns) * s(22)
-            };
+                y += ((8 + color_cols - 1) / color_cols) * s(22);
+            }
             for i in 0..3 {
                 buttons.push((
                     40 + i,
                     RECT {
-                        left: if inline { x - s(72) } else { x } + i as i32 * s(24),
-                        top: sy,
-                        right: if inline { x - s(48) } else { x + s(24) } + i as i32 * s(24),
-                        bottom: sy + s(20),
+                        left: x,
+                        top: y,
+                        right: x + s(24),
+                        bottom: y + s(20),
                     },
                 ));
+                x += s(24);
             }
-            if !inline {
-                sy += s(24);
+            RECT {
+                left: x + s(6),
+                top: y,
+                right: r.right - s(8),
+                bottom: y + s(20),
             }
-            Some(RECT {
-                left: x,
-                top: sy,
-                right: left + bar_width - pad,
-                bottom: sy + s(20),
-            })
-        } else {
-            None
-        };
+        });
         Self {
             bounds: RECT {
                 left,
@@ -188,12 +190,13 @@ impl Layout {
             buttons,
             slider,
             scale,
+            style,
         }
     }
     fn rail(&self, r: RECT) -> RECT {
         let s = |v: i32| (v * self.scale + 48) / 96;
         RECT {
-            left: r.left + s(44),
+            left: r.left + s(44).min((r.right - r.left) / 3),
             right: r.right - s(6),
             top: (r.top + r.bottom) / 2 - s(2),
             bottom: (r.top + r.bottom) / 2 + s(2),
@@ -264,6 +267,7 @@ pub(super) fn enabled(data: &View, id: usize) -> bool {
 }
 fn label(id: usize) -> &'static str {
     match id {
+        118 => "更多工具与操作",
         0 => "框选 / 移动 · V",
         1 => "矩形 · R · 拖动绘制",
         2 => "椭圆 · E · 拖动绘制",
@@ -301,13 +305,98 @@ unsafe fn fill(dc: HDC, r: RECT, color: u32) {
     FillRect(dc, &r, brush);
     DeleteObject(brush);
 }
+unsafe fn material(dc: HDC, data: &View, r: RECT, radius: i32, scale: i32) {
+    if data.screen.is_none() {
+        theme::rounded(dc, r, radius, theme::BACKGROUND, Some(theme::BORDER));
+        return;
+    }
+    let mut cache = data.toolbar_frost.borrow_mut();
+    let same =
+        |a: &RECT| a.left == r.left && a.top == r.top && a.right == r.right && a.bottom == r.bottom;
+    if !cache.iter().any(|(a, _)| same(a)) {
+        let pad = 24 * scale / 96;
+        let x = (r.left - pad).max(0) as u32;
+        let y = (r.top - pad).max(0) as u32;
+        let right = (r.right + pad).min(data.image.width() as i32) as u32;
+        let bottom = (r.bottom + pad).min(data.image.height() as i32) as u32;
+        if right <= x || bottom <= y {
+            theme::rounded(dc, r, radius, theme::BACKGROUND, Some(theme::BORDER));
+            return;
+        }
+        let crop = image::imageops::crop_imm(&data.image, x, y, right - x, bottom - y).to_image();
+        let blurred = image::imageops::blur(&crop, 8.0 * scale as f32 / 96.0);
+        let mut frost = image::imageops::crop_imm(
+            &blurred,
+            (r.left - x as i32).max(0) as u32,
+            (r.top - y as i32).max(0) as u32,
+            (r.right - r.left).min(right as i32 - r.left) as u32,
+            (r.bottom - r.top).min(bottom as i32 - r.top) as u32,
+        )
+        .to_image();
+        for pixel in frost.pixels_mut() {
+            for c in 0..3 {
+                pixel[c] = ((pixel[c] as u32 * 38 + 255 * 217) / 255) as u8;
+            }
+            pixel[3] = 255;
+        }
+        if cache.len() >= 2 {
+            cache.remove(0);
+        }
+        cache.push((r, frost));
+    }
+    let image = &cache.iter().find(|(a, _)| same(a)).unwrap().1;
+    let saved = SaveDC(dc);
+    let clip = CreateRoundRectRgn(
+        r.left,
+        r.top,
+        r.right + 1,
+        r.bottom + 1,
+        radius * 2,
+        radius * 2,
+    );
+    ExtSelectClipRgn(dc, clip, RGN_AND);
+    draw_image(
+        dc,
+        image,
+        [r.left, r.top, r.right - r.left, r.bottom - r.top],
+    );
+    RestoreDC(dc, saved);
+    let border = CreateSolidBrush(theme::BORDER);
+    FrameRgn(dc, clip, border, 1, 1);
+    DeleteObject(border);
+    DeleteObject(clip);
+}
 pub(super) unsafe fn draw(dc: HDC, data: &View, layout: &Layout) {
     let saved = SaveDC(dc);
-    fill(dc, layout.bounds, theme::SURFACE);
-    let border = CreateSolidBrush(theme::BORDER);
-    FrameRect(dc, &layout.bounds, border);
-    DeleteObject(border);
+    let main = RECT {
+        bottom: layout.style.map_or(layout.bounds.bottom, |r| {
+            r.top - (8 * layout.scale + 48) / 96
+        }),
+        ..layout.bounds
+    };
+    material(dc, data, main, (12 * layout.scale + 48) / 96, layout.scale);
+    if let Some(r) = layout.style {
+        material(dc, data, r, (10 * layout.scale + 48) / 96, layout.scale);
+    }
+
     let s = |v: i32| (v * layout.scale + 48) / 96;
+    for id in [0, 7, 24, 22, 11] {
+        if let Some((_, r)) = layout.buttons.iter().find(|(item, _)| *item == id) {
+            let x = r.right;
+            let top = r.top + s(8);
+            let bottom = r.bottom - s(8);
+            theme::fill(
+                dc,
+                &RECT {
+                    left: x,
+                    top,
+                    right: x + 1,
+                    bottom,
+                },
+                theme::BORDER,
+            );
+        }
+    }
     SetBkMode(dc, TRANSPARENT as i32);
     let mut font_spec: LOGFONTW = zeroed();
     GetObjectW(
@@ -315,7 +404,7 @@ pub(super) unsafe fn draw(dc: HDC, data: &View, layout: &Layout) {
         size_of::<LOGFONTW>() as i32,
         (&mut font_spec as *mut LOGFONTW).cast(),
     );
-    font_spec.lfHeight = -s(15);
+    font_spec.lfHeight = -s(12);
     let font = CreateFontIndirectW(&font_spec);
     SelectObject(dc, if font.is_null() { data.font } else { font });
     for &(id, r) in &layout.buttons {
@@ -324,7 +413,7 @@ pub(super) unsafe fn draw(dc: HDC, data: &View, layout: &Layout) {
             || id == 38 && data.tool == Tool::Pen && data.color == MOSAIC_COLOR;
         let available = enabled(data, id);
         if active || id == 9 || data.hover_button == Some(id) && available {
-            fill(
+            theme::rounded(
                 dc,
                 RECT {
                     left: r.left + s(2),
@@ -332,13 +421,15 @@ pub(super) unsafe fn draw(dc: HDC, data: &View, layout: &Layout) {
                     right: r.right - s(2),
                     bottom: r.bottom - s(2),
                 },
+                s(6),
                 if id == 9 {
                     theme::ACCENT
                 } else if active {
                     theme::SELECTION
                 } else {
-                    theme::RAISED
+                    theme::SURFACE
                 },
+                None,
             );
         }
         let color = if !available {
@@ -350,6 +441,7 @@ pub(super) unsafe fn draw(dc: HDC, data: &View, layout: &Layout) {
         } else {
             theme::TEXT
         };
+        let _ink = theme::Ink::new(dc, r);
         if (30..=37).contains(&id) {
             let pen = CreatePen(
                 PS_SOLID,
@@ -372,8 +464,50 @@ pub(super) unsafe fn draw(dc: HDC, data: &View, layout: &Layout) {
             DeleteObject(brush);
         } else if id == 38 {
             mosaic_swatch(dc, r, active, layout.scale);
-        } else if id == 0 && data.text_selection_enabled {
-            text_select_icon(dc, r, color, layout.scale * 5 / 6);
+        } else if id == 0 || id == 9 || id == 118 {
+            if id == 118 {
+                theme::icon(
+                    dc,
+                    RECT {
+                        left: r.left + s(8),
+                        top: r.top + s(8),
+                        right: r.right - s(8),
+                        bottom: r.bottom - s(8),
+                    },
+                    "more",
+                    color,
+                );
+            } else {
+                let label = wide(if id == 0 { "文字识别" } else { "完成" });
+                let mut extent = SIZE::default();
+                GetTextExtentPoint32W(dc, label.as_ptr(), label.len() as i32 - 1, &mut extent);
+                let start = r.left + (r.right - r.left - s(16) - s(6) - extent.cx) / 2;
+                let cy = (r.top + r.bottom) / 2;
+                let ir = RECT {
+                    left: start,
+                    top: cy - s(8),
+                    right: start + s(16),
+                    bottom: cy + s(8),
+                };
+                if id == 0 {
+                    text_select_icon(dc, ir, color, layout.scale * 2 / 3);
+                } else {
+                    icon(dc, id, ir, color, layout.scale * 2 / 3);
+                }
+                let mut tr = RECT {
+                    left: ir.right + s(6),
+                    right: ir.right + s(6) + extent.cx,
+                    ..r
+                };
+                SetTextColor(dc, color);
+                theme::draw_text(
+                    dc,
+                    wide(if id == 0 { "文字识别" } else { "完成" }).as_ptr(),
+                    -1,
+                    &mut tr,
+                    DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX,
+                );
+            }
         } else {
             if (40..=42).contains(&id) {
                 let diameter = s([3, 6, 10][id - 40]);
@@ -392,8 +526,20 @@ pub(super) unsafe fn draw(dc: HDC, data: &View, layout: &Layout) {
                 SelectObject(dc, pen);
                 SelectObject(dc, old);
                 DeleteObject(brush);
+            } else if id == 11 {
+                theme::icon(
+                    dc,
+                    RECT {
+                        left: r.left + s(8),
+                        top: r.top + s(8),
+                        right: r.right - s(8),
+                        bottom: r.bottom - s(8),
+                    },
+                    "download",
+                    color,
+                );
             } else {
-                icon(dc, displayed_tool(data, id), r, color, layout.scale * 5 / 6);
+                icon(dc, displayed_tool(data, id), r, color, layout.scale * 3 / 4);
             }
         }
     }
@@ -417,7 +563,7 @@ pub(super) unsafe fn draw(dc: HDC, data: &View, layout: &Layout) {
             ..r
         };
         SetTextColor(dc, theme::TEXT);
-        DrawTextW(
+        theme::draw_text(
             dc,
             wide(&format!("{value}px")).as_ptr(),
             -1,
@@ -484,10 +630,11 @@ pub(super) fn hint_text(data: &View, id: usize) -> String {
 }
 
 unsafe fn text_select_icon(dc: HDC, r: RECT, color: u32, dpi: i32) {
+    let _ink = theme::Ink::new(dc, r);
     let s = |v: i32| (v * dpi + 48) / 96;
     let x = (r.left + r.right) / 2 - s(12);
     let y = (r.top + r.bottom) / 2 - s(12);
-    let pen = CreatePen(PS_SOLID, s(2).max(1), color);
+    let pen = CreatePen(PS_SOLID, ((dpi * 3 + 96) / 192).max(1), color);
     let old_pen = SelectObject(dc, pen);
     let old_brush = SelectObject(dc, GetStockObject(NULL_BRUSH));
     Rectangle(dc, x + s(2), y + s(4), x + s(17), y + s(19));
@@ -536,10 +683,11 @@ unsafe fn mosaic_swatch(dc: HDC, r: RECT, active: bool, dpi: i32) {
     DeleteObject(border);
 }
 unsafe fn icon(dc: HDC, id: usize, r: RECT, color: u32, dpi: i32) {
+    let _ink = theme::Ink::new(dc, r);
     let s = |v: i32| (v * dpi + 48) / 96;
     let x = (r.left + r.right) / 2 - s(12);
     let y = (r.top + r.bottom) / 2 - s(12);
-    let pen = CreatePen(PS_SOLID, s(2).max(1), color);
+    let pen = CreatePen(PS_SOLID, ((dpi * 3 + 96) / 192).max(1), color);
     let old = SelectObject(dc, pen);
     let old_brush = SelectObject(dc, GetStockObject(NULL_BRUSH));
     let path = |points: &[[i32; 2]]| {
@@ -764,7 +912,7 @@ pub(super) unsafe fn draw_menu(data: &View, item: &DRAWITEMSTRUCT) -> bool {
     let Some(scale) = menu_scale(item.itemData, id) else {
         return false;
     };
-    let (name, description, shortcut) = menu_text(id).unwrap();
+    let (name, description, _shortcut) = menu_text(id).unwrap();
     let s = |v: i32| (v * scale + 48) / 96;
     let dc = item.hDC;
     let r = item.rcItem;
@@ -793,7 +941,7 @@ pub(super) unsafe fn draw_menu(data: &View, item: &DRAWITEMSTRUCT) -> bool {
     }
     SetBkMode(dc, TRANSPARENT as i32);
     if item.itemState & ODS_CHECKED != 0 {
-        let pen = CreatePen(PS_SOLID, s(2).max(1), color);
+        let pen = CreatePen(PS_SOLID, ((scale * 3 + 96) / 192).max(1), color);
         let old_pen = SelectObject(dc, pen);
         let y = (r.top + r.bottom) / 2;
         MoveToEx(dc, r.left + s(9), y, null_mut());
@@ -831,7 +979,7 @@ pub(super) unsafe fn draw_menu(data: &View, item: &DRAWITEMSTRUCT) -> bool {
         right: r.right - s(40),
         bottom: r.top + s(28),
     };
-    DrawTextW(
+    theme::draw_text(
         dc,
         wide(name).as_ptr(),
         -1,
@@ -851,9 +999,9 @@ pub(super) unsafe fn draw_menu(data: &View, item: &DRAWITEMSTRUCT) -> bool {
             theme::MUTED
         },
     );
-    DrawTextW(
+    theme::draw_text(
         dc,
-        wide(shortcut).as_ptr(),
+        wide("").as_ptr(),
         -1,
         &mut shortcut_rect,
         DT_RIGHT | DT_SINGLELINE | DT_VCENTER,
@@ -872,7 +1020,7 @@ pub(super) unsafe fn draw_menu(data: &View, item: &DRAWITEMSTRUCT) -> bool {
         right: r.right - s(14),
         bottom: r.bottom - s(5),
     };
-    DrawTextW(
+    theme::draw_text(
         dc,
         wide(description).as_ptr(),
         -1,
@@ -1091,6 +1239,7 @@ pub(super) unsafe fn sync_pin(owner: HWND) {
             owner.cast(),
         );
     }
+    theme::acrylic(data.toolbar_window);
     let mut own = RECT::default();
     GetWindowRect(owner, &mut own);
     let monitor = MonitorFromWindow(owner, MONITOR_DEFAULTTONEAREST);
@@ -1109,7 +1258,7 @@ pub(super) unsafe fn sync_pin(owner: HWND) {
     let width = layout.bounds.right;
     let height = layout.bounds.bottom;
     let gap = (8 * layout.scale + 48) / 96;
-    let x = own.left.clamp(
+    let x = (own.left + (own.right - own.left - width) / 2).clamp(
         info.rcWork.left,
         (info.rcWork.right - width).max(info.rcWork.left),
     );
@@ -1132,6 +1281,30 @@ pub(super) unsafe fn sync_pin(owner: HWND) {
                 0
             },
     );
+    let main_bottom = layout.style.map_or(height, |r| r.top - gap);
+    let region = CreateRoundRectRgn(
+        0,
+        0,
+        width + 1,
+        main_bottom + 1,
+        (24 * layout.scale + 48) / 96,
+        (24 * layout.scale + 48) / 96,
+    );
+    if let Some(r) = layout.style {
+        let style = CreateRoundRectRgn(
+            r.left,
+            r.top,
+            r.right + 1,
+            r.bottom + 1,
+            (20 * layout.scale + 48) / 96,
+            (20 * layout.scale + 48) / 96,
+        );
+        CombineRgn(region, region, style, RGN_OR);
+        DeleteObject(style);
+    }
+    if SetWindowRgn(data.toolbar_window, region, 1) == 0 {
+        DeleteObject(region);
+    }
     InvalidateRect(data.toolbar_window, null(), 0);
 }
 unsafe extern "system" fn proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
@@ -1169,7 +1342,9 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
                 } else {
                     BeginPaint(hwnd, &mut paint)
                 };
-                draw(dc, data, &layout);
+                let glass = theme::GlassPaint::new(hwnd, dc);
+                draw(glass.dc(), data, &layout);
+                glass.finish();
                 if msg == WM_PAINT {
                     EndPaint(hwnd, &paint);
                 }
@@ -1239,10 +1414,13 @@ mod tests {
     fn compact_tools_only_show_relevant_style_controls() {
         for tool in [Tool::Select, Tool::PickColor] {
             let bar = Layout::new(1920, 1080, 96, None, tool);
-            assert_eq!(bar.buttons.len(), 21);
+            assert_eq!(bar.buttons.len(), ITEMS.len());
             assert!(bar.slider.is_none());
             assert!(bar.bounds.right <= 1920 && bar.bounds.bottom <= 1080);
-            assert_eq!(bar.buttons.iter().filter(|(_, r)| r.top == 6).count(), 21);
+            assert_eq!(
+                bar.buttons.iter().filter(|(_, r)| r.top == 6).count(),
+                ITEMS.len()
+            );
         }
         for tool in [
             Tool::Rect,
@@ -1264,9 +1442,9 @@ mod tests {
                     .count(),
                 8
             );
-            assert_eq!(
-                bar.buttons.iter().any(|(id, _)| *id == 38),
-                matches!(tool, Tool::Pen | Tool::Highlight)
+            assert!(
+                !bar.buttons.iter().any(|(id, _)| *id == 38),
+                "mosaic remains in the complete tool menu"
             );
             assert_eq!(
                 bar.buttons
@@ -1458,10 +1636,10 @@ mod tests {
     }
 
     #[test]
-    fn toolbar_exposes_recognition_and_screen_actions_without_a_more_menu() {
+    fn toolbar_keeps_primary_tools_compact_and_more_menu_available() {
         let layout = Layout::new(800, 600, 144, None, Tool::Pen);
         let ids: Vec<_> = layout.buttons.iter().map(|&(id, _)| id).collect();
-        for id in [0, 13, 14, 15, 16, 19, 20, 24, 25, 38, 101] {
+        for id in ITEMS {
             assert!(ids.contains(&id), "missing action {id}");
         }
         assert!(
@@ -1544,7 +1722,7 @@ mod tests {
             .take(ITEMS.len())
             .map(|&(id, _)| id)
             .collect();
-        assert_eq!(ids.len(), 21);
+        assert_eq!(ids.len(), ITEMS.len());
         for id in [2, 17, 18, 5] {
             assert!(!ids.contains(&id));
         }
@@ -1596,16 +1774,16 @@ mod tests {
     }
 
     #[test]
-    fn original_file_action_is_visible_and_only_enabled_for_file_backed_images() {
+    fn original_file_action_in_more_menu_is_only_enabled_for_file_backed_images() {
         let layout = Layout::new(320, 600, 288, None, Tool::Select);
         let mut data = empty_view(RgbaImage::new(32, 32));
-        let button = layout.buttons.iter().find(|&&(id, _)| id == 101).unwrap().1;
+        let button = layout.buttons.iter().find(|&&(id, _)| id == 118).unwrap().1;
         assert_eq!(
             layout.hit([
                 (button.left + button.right) / 2,
                 (button.top + button.bottom) / 2
             ]),
-            Some(101)
+            Some(118)
         );
         assert!(!enabled(&data, 101));
         data.file = Some(PathBuf::from("example.png"));

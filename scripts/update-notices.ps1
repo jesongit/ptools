@@ -24,6 +24,18 @@ foreach($package in ($metadata.packages | Where-Object { $_.source -and $resolve
         $lines.Add([regex]::Replace($license,'(?m)[\t ]+$',''))
     }
 }
+foreach($font in @(
+    @{name='Plus Jakarta Sans';source='https://github.com/google/fonts/tree/main/ofl/plusjakartasans';license='PlusJakartaSans-OFL.txt'},
+    @{name='JetBrains Mono';source='https://github.com/JetBrains/JetBrainsMono';license='JetBrainsMono-OFL.txt'}
+)) {
+    $licensePath=Join-Path $projectRoot "crates/ui/assets/fonts/$($font.license)"
+    if(-not (Test-Path -LiteralPath $licensePath -PathType Leaf)) { throw "Missing embedded font license: $($font.name)" }
+    $lines.Add(''); $lines.Add('============================================================')
+    $lines.Add("$($font.name) - SIL Open Font License 1.1")
+    $lines.Add($font.source)
+    $lines.Add('Embedded, unmodified typeface.')
+    $lines.Add([regex]::Replace([IO.File]::ReadAllText($licensePath).Replace("`r`n","`n"),'(?m)[\t ]+$',''))
+}
 $destination=Join-Path $projectRoot 'THIRD_PARTY_NOTICES.txt'
 $temporary=Join-Path $projectRoot 'THIRD_PARTY_NOTICES.txt.tmp'
 [IO.File]::WriteAllText($temporary, ($lines -join "`n"), [Text.UTF8Encoding]::new($false))

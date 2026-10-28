@@ -1,4 +1,4 @@
-param([string]$Executable='', [switch]$VerifyClipboard)
+﻿param([string]$Executable='', [switch]$VerifyClipboard)
 $ErrorActionPreference='Stop'
 $projectRoot=Split-Path -Parent $PSScriptRoot
 if(-not $Executable) { $Executable=Join-Path $projectRoot 'dist/ptools/ptools.exe' }
@@ -104,14 +104,19 @@ public static class QuickInputWin {
     try { SetForegroundWindow(window); if(edit!=IntPtr.Zero) SetFocus(edit); return GetForegroundWindow()==window && (edit==IntPtr.Zero || GetFocus()==edit); }
     finally { if(b) AttachThreadInput(current,destination,false); if(a) AttachThreadInput(current,foreground,false); }
   }
-  public static void CtrlShiftC() {
-    ushort[] keys={0x11,0x10,0x43,0x43,0x10,0x11}; var input=new INPUT[6];
-    for(int i=0;i<6;i++) input[i]=new INPUT {Type=1,Data=new UNION {Key=new KEY {Vk=keys[i],Flags=i<3?0u:2u}}};
-    if(SendInput(6,input,Marshal.SizeOf<INPUT>())!=6) {
-      var release=new INPUT[3];
-      for(int i=0;i<3;i++) release[i]=new INPUT {Type=1,Data=new UNION {Key=new KEY {Vk=keys[i+3],Flags=2}}};
-      SendInput(3,release,Marshal.SizeOf<INPUT>()); throw new Exception("Ctrl+Shift+C SendInput failed");
-    }
+  public static void CtrlShiftC(IntPtr window,IntPtr edit) {
+    uint current=GetCurrentThreadId(),destination=GetWindowThreadProcessId(window,out uint pid);
+    bool attached=current!=destination && AttachThreadInput(current,destination,true);
+    try {
+      SetForegroundWindow(window);SetFocus(edit);
+      if(GetForegroundWindow()!=window || GetFocus()!=edit) throw new Exception("Isolated input lost focus; no chord injected");
+      ushort[] keys={0x11,0x10,0x43,0x43,0x10,0x11};var input=new INPUT[6];
+      for(int i=0;i<6;i++) input[i]=new INPUT{Type=1,Data=new UNION{Key=new KEY{Vk=keys[i],Flags=i<3?0u:2u}}};
+      if(SendInput(6,input,Marshal.SizeOf<INPUT>())!=6) throw new Exception("Ctrl+Shift+C injection failed");
+      // Keep the queue joined until the matching key releases have been consumed.
+      System.Threading.Thread.Sleep(150);
+      if(GetForegroundWindow()!=window) throw new Exception("Input focus changed during the chord");
+    } finally { if(attached)AttachThreadInput(current,destination,false); }
   }
 }
 '@
@@ -142,7 +147,9 @@ function Press-InputKey([int]$Key,[long]$KeyFlags=0,[switch]$Character) {
 function Wait-RestoredSearch([string]$Query) {
     Wait-For { [QuickInputWin]::IsWindowVisible($script:hostWindow) -and -not [QuickInputWin]::IsWindowVisible($script:resultEdit) -and [QuickInputWin]::IsWindowVisible($script:list) -and [QuickInputWin]::Text($script:edit) -eq $Query } "restore previous search query: $Query"
 }
-function Enter-Query { [void][QuickInputWin]::PostMessage($script:edit,0x0100,[IntPtr]0x0D,[IntPtr]::Zero) }
+# Synchronize the isolated queue before the targeted native key message.
+function Enter-Query { [void][QuickInputWin]::Focus($script:hostWindow,$script:edit); [void][QuickInputWin]::PostMessage($script:edit,0x0100,[IntPtr]0x0D,[IntPtr]::Zero) }
+
 function Wait-Command([string]$Sentinel,[int]$ExitCode=0) {
     Wait-For { (Output-Text).Contains($Sentinel) -and (Metadata-Text) -match ("退出码\s*[:：]?\s*" + $ExitCode + '(?!\d)') -and [QuickInputWin]::IsWindowEnabled($script:copyButton) } "command completes with exit code $ExitCode"
     Check ([QuickInputWin]::IsWindowVisible($script:hostWindow)) 'Command result keeps launcher visible' ([ordered]@{metadata=(Metadata-Text);output=(Output-Text)})
@@ -237,7 +244,7 @@ try {
         $held=@(0x10,0x11,0x12,0x5B,0x5C,0x43 | Where-Object { ([QuickInputWin]::GetAsyncKeyState($_) -band 0x8000) -ne 0 })
         if($held.Count -gt 0) { Skip 'Ctrl+Shift+C copies result' 'A modifier or C key is currently held; no keyboard input injected' }
         elseif(-not [QuickInputWin]::Focus($hostWindow,$edit)) { Skip 'Ctrl+Shift+C copies result' 'Could not focus the isolated input control; no keyboard input injected' }
-        else { Verify-Copy 'Ctrl+Shift+C copies result' '7' { [QuickInputWin]::CtrlShiftC() } }
+        else { Verify-Copy 'Ctrl+Shift+C copies result' '7' { [QuickInputWin]::CtrlShiftC($hostWindow,$edit) } }
     } else { Skip 'Ctrl+Shift+C copies result' $clipboardSkipReason }
 
     Set-Query '=1/0'

@@ -17,6 +17,24 @@ const CLEAR: usize = 707;
 const REMOVE: usize = 708;
 const CLOSE: usize = 709;
 const POLL: usize = 708;
+unsafe fn unit(hwnd: HWND, v: i32) -> i32 {
+    (v * GetDpiForWindow(hwnd).max(96) as i32 + 48) / 96
+}
+unsafe fn rect(hwnd: HWND, x: i32, y: i32, w: i32, h: i32) -> RECT {
+    RECT {
+        left: unit(hwnd, x),
+        top: unit(hwnd, y),
+        right: unit(hwnd, x + w),
+        bottom: unit(hwnd, y + h),
+    }
+}
+unsafe fn label(dc: HDC, data: &View, value: &str, mut r: RECT, color: u32, flags: u32) {
+    SelectObject(dc, data.font);
+    SetBkMode(dc, TRANSPARENT as i32);
+    SetTextColor(dc, color);
+    theme::draw_text(dc, wide(value).as_ptr(), -1, &mut r, flags | DT_NOPREFIX);
+}
+
 pub(super) struct Library {
     filter: HWND,
     text: HWND,
@@ -40,9 +58,52 @@ impl Drop for Library {
         self.cancelled.store(true, Ordering::Relaxed);
     }
 }
+fn local_time(created: u64) -> String {
+    let ticks = created
+        .saturating_add(11_644_473_600)
+        .saturating_mul(10_000_000);
+    let utc = FILETIME {
+        dwLowDateTime: ticks as u32,
+        dwHighDateTime: (ticks >> 32) as u32,
+    };
+    let mut local = FILETIME::default();
+    let mut time = SYSTEMTIME::default();
+    unsafe {
+        if windows_sys::Win32::Storage::FileSystem::FileTimeToLocalFileTime(&utc, &mut local) == 0
+            || windows_sys::Win32::System::Time::FileTimeToSystemTime(&local, &mut time) == 0
+        {
+            return created.to_string();
+        }
+    }
+    format!(
+        "{:04}-{:02}-{:02} {:02}:{:02}:{:02}",
+        time.wYear, time.wMonth, time.wDay, time.wHour, time.wMinute, time.wSecond
+    )
+}
 unsafe fn selected(data: &View) -> Option<crate::history::HistoryItem> {
-    let i = SendMessageW(data.list, LB_GETCURSEL, 0, 0);
-    data.history.get(i as usize).cloned()
+    let i = SendMessageW(data.list, LB_GETCARETINDEX, 0, 0);
+    let caret =
+        (i >= 0 && SendMessageW(data.list, LB_GETSEL, i as usize, 0) > 0).then_some(i as usize);
+    let index = caret.or_else(|| {
+        (0..data.history.len()).find(|&i| SendMessageW(data.list, LB_GETSEL, i, 0) > 0)
+    });
+    index.and_then(|i| data.history.get(i)).cloned()
+}
+unsafe fn selected_ids(data: &View) -> Vec<String> {
+    let count = SendMessageW(data.list, LB_GETSELCOUNT, 0, 0).max(0) as usize;
+    let mut indices = vec![0i32; count];
+    let actual = SendMessageW(
+        data.list,
+        LB_GETSELITEMS,
+        count,
+        indices.as_mut_ptr() as isize,
+    )
+    .max(0) as usize;
+    indices
+        .into_iter()
+        .take(actual)
+        .filter_map(|i| data.history.get(i as usize).map(|item| item.id.clone()))
+        .collect()
 }
 pub(super) unsafe fn open(state: &mut App) -> Result<()> {
     let all = History::new(&state.root, state.settings.history_days)?.list()?;
@@ -62,7 +123,47 @@ pub(super) unsafe fn open(state: &mut App) -> Result<()> {
     if hwnd.is_null() {
         return Err("无法打开图片历史".into());
     }
+    SetWindowLongPtrW(
+        hwnd,
+        GWL_EXSTYLE,
+        GetWindowLongPtrW(hwnd, GWL_EXSTYLE) & !(WS_EX_LAYERED as isize),
+    );
+    theme::acrylic(hwnd);
     let data = &mut *view(hwnd);
+    let mut work = MONITORINFO {
+        cbSize: size_of::<MONITORINFO>() as u32,
+        ..zeroed()
+    };
+    GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &mut work);
+    let width = unit(hwnd, 890).min(work.rcWork.right - work.rcWork.left - 32);
+    let height = unit(hwnd, 580).min(work.rcWork.bottom - work.rcWork.top - 32);
+    SetWindowPos(
+        hwnd,
+        HWND_TOPMOST,
+        work.rcWork.left + (work.rcWork.right - work.rcWork.left - width) / 2,
+        work.rcWork.top + (work.rcWork.bottom - work.rcWork.top - height) / 2,
+        width,
+        height,
+        SWP_NOACTIVATE,
+    );
+    let old = data.font;
+    data.font = CreateFontW(
+        -unit(hwnd, 12),
+        0,
+        0,
+        0,
+        400,
+        0,
+        0,
+        0,
+        DEFAULT_CHARSET as u32,
+        0,
+        0,
+        CLEARTYPE_QUALITY as u32,
+        0,
+        wide(theme::sans()).as_ptr(),
+    );
+    DeleteObject(old);
     let (sender, tasks) = mpsc::channel::<Vec<crate::history::HistoryItem>>();
     let (results, receiver) = mpsc::channel();
     let cancelled = Arc::new(AtomicBool::new(false));
@@ -120,7 +221,7 @@ pub(super) unsafe fn open(state: &mut App) -> Result<()> {
         (OCR_COPY, "复制文字"),
         (CLEAR, "清空历史…"),
         (REMOVE, "删除选中…"),
-        (CLOSE, "×"),
+        (CLOSE, "close"),
     ] {
         let button = child(
             hwnd,
@@ -133,11 +234,17 @@ pub(super) unsafe fn open(state: &mut App) -> Result<()> {
         theme::button(
             button,
             if id == PIN {
-                theme::PRIMARY_BUTTON
+                theme::ICON_LABEL_PRIMARY
             } else if [CLEAR, REMOVE].contains(&id) {
                 theme::DANGER_BUTTON
+            } else if [COPY, SAVE].contains(&id) {
+                theme::ICON_LABEL_SECONDARY
             } else {
-                theme::SECONDARY_BUTTON
+                if id == CLOSE {
+                    theme::ICON_BUTTON
+                } else {
+                    theme::ACTION_BUTTON
+                }
             },
         );
         buttons.push(button);
@@ -147,6 +254,7 @@ pub(super) unsafe fn open(state: &mut App) -> Result<()> {
         "LISTBOX",
         "",
         WS_VSCROLL
+            | LBS_EXTENDEDSEL as u32
             | LBS_NOTIFY as u32
             | LBS_OWNERDRAWFIXED as u32
             | LBS_HASSTRINGS as u32
@@ -172,7 +280,14 @@ pub(super) unsafe fn open(state: &mut App) -> Result<()> {
         pending: 0,
         status: "双击或 Enter 贴图 · Ctrl+C 复制图片 · Esc 关闭".into(),
     });
-    for control in [filter, text, data.list] {
+    for control in [filter, text, data.list]
+        .into_iter()
+        .chain(data.library.as_ref().unwrap().buttons.iter().copied())
+    {
+        if [filter, text, data.list].contains(&control) {
+            theme::native_control(control);
+        }
+        SendMessageW(control, WM_SETFONT, data.font as usize, 1);
         SetWindowSubclass(control, Some(control_proc), 7, hwnd as usize);
     }
     refresh(hwnd, true);
@@ -188,46 +303,53 @@ unsafe fn layout(hwnd: HWND) {
     };
     let mut rc = RECT::default();
     GetClientRect(hwnd, &mut rc);
-    let gap = 16;
-    let split = rc.right * 42 / 100;
-    let footer = (24 * GetDpiForWindow(hwnd).max(96) / 96) as i32;
-    MoveWindow(lib.filter, 20, 16, rc.right - 88, 34, 1);
+    let s = |v| unit(hwnd, v);
+    let split = rc.right * 45 / 100;
+    MoveWindow(lib.filter, rc.right - s(206), s(17), s(158), s(23), 1);
+    theme::floating(lib.filter, s(10));
     MoveWindow(
         data.list,
-        12,
-        65,
-        split - 24,
-        (rc.bottom - footer - 96).max(1),
+        s(10),
+        s(96),
+        split - s(20),
+        (rc.bottom - s(168)).max(1),
         1,
     );
+    SendMessageW(data.list, LB_SETITEMHEIGHT, 0, s(86) as isize);
     MoveWindow(
         lib.text,
-        split + 20,
-        rc.bottom - footer - 170,
-        rc.right - split - 40,
-        115,
+        split + s(24),
+        s(308),
+        rc.right - split - s(48),
+        s(66),
         1,
     );
+    let footer = rc.bottom - s(32);
+    let inset = split + s(16);
+    let w = rc.right - split - s(32);
     for (i, &button) in lib.buttons.iter().enumerate() {
-        let (x, y, w) = if i < 3 {
-            (
-                split + 20 + i as i32 * (rc.right - split - 40) / 3,
-                rc.bottom - footer - 40,
-                (rc.right - split - 40) / 3 - gap / 2,
-            )
-        } else if i == 3 {
-            (rc.right - 132, rc.bottom - footer - 206, 112)
-        } else if i == 6 {
-            (rc.right - 52, 16, 32)
-        } else {
-            (16 + (i - 4) as i32 * 140, rc.bottom - footer - 40, 132)
+        let (x, y, width, height) = match i {
+            0 => (inset, footer - s(96), w, s(40)),
+            1 => (inset, footer - s(48), (w - s(8)) / 2, s(32)),
+            2 => (
+                inset + (w + s(8)) / 2,
+                footer - s(48),
+                (w - s(8)) / 2,
+                s(32),
+            ),
+            3 => (rc.right - s(104), s(281), s(80), s(24)),
+            4 => (split - s(100), s(62), s(88), s(26)),
+            5 => (split - s(200), s(62), s(96), s(26)),
+            _ => (rc.right - s(38), s(13), s(26), s(26)),
         };
-        MoveWindow(button, x, y, w, 32, 1);
+        MoveWindow(button, x, y, width, height, 1);
     }
+    theme::floating(hwnd, s(12));
     InvalidateRect(hwnd, null(), 0);
 }
 unsafe fn refresh(hwnd: HWND, select_first: bool) {
     let data = &mut *view(hwnd);
+    let selected_before = selected_ids(data);
     let lib = data.library.as_mut().unwrap();
     let previous = lib.selected.clone();
     let query = lib.query.to_lowercase();
@@ -237,7 +359,8 @@ unsafe fn refresh(hwnd: HWND, select_first: bool) {
         .filter(|item| {
             query.is_empty()
                 || format!(
-                    "{} {} {} {}",
+                    "{} {} {} {} {}",
+                    local_time(item.created),
                     item.source,
                     item.created,
                     relative_age(item.created),
@@ -262,7 +385,13 @@ unsafe fn refresh(hwnd: HWND, select_first: bool) {
         .and_then(|id| data.history.iter().position(|i| i.id == id))
         .or_else(|| (!data.history.is_empty() && select_first).then_some(0));
     if let Some(i) = selection {
-        SendMessageW(data.list, LB_SETCURSEL, i, 0);
+        SendMessageW(data.list, LB_SETSEL, 1, i as isize);
+        SendMessageW(data.list, LB_SETCARETINDEX, i, 0);
+    }
+    for (i, item) in data.history.iter().enumerate() {
+        if selected_before.contains(&item.id) {
+            SendMessageW(data.list, LB_SETSEL, 1, i as isize);
+        }
     }
     SendMessageW(data.list, WM_SETREDRAW, 1, 0);
     InvalidateRect(data.list, null(), 1);
@@ -271,7 +400,18 @@ unsafe fn refresh(hwnd: HWND, select_first: bool) {
 unsafe fn select(hwnd: HWND) {
     let data = &mut *view(hwnd);
     let item = selected(data);
+    let count = selected_ids(data).len();
     let lib = data.library.as_mut().unwrap();
+    EnableWindow(lib.buttons[5], i32::from(count > 0));
+    SetWindowTextW(
+        lib.buttons[5],
+        wide(&if count > 1 {
+            format!("删除选中 ({count})")
+        } else {
+            "删除选中…".into()
+        })
+        .as_ptr(),
+    );
     lib.selected = item.as_ref().map(|i| i.id.clone());
     lib.preview = item.as_ref().and_then(|i| {
         History::new(&(*data.app).root, (*data.app).settings.history_days)
@@ -335,19 +475,20 @@ unsafe fn action(hwnd: HWND, id: usize) -> Result<()> {
                 .map(|i| i.id.clone())
                 .collect()
         } else {
-            selected(data).map(|i| vec![i.id]).unwrap_or_default()
+            selected_ids(data)
         };
         if ids.is_empty() {
             return Ok(());
         }
-        if !confirm(
-            hwnd,
-            if id == CLEAR {
-                "删除全部图片历史？当前桌面贴图不受影响。"
-            } else {
-                "从历史中删除选中图片？当前桌面贴图不受影响。"
-            },
-        ) {
+        let message = if id == CLEAR {
+            "删除全部图片历史？当前桌面贴图不受影响。".to_string()
+        } else {
+            format!(
+                "从历史中删除选中的 {} 张图片？当前桌面贴图不受影响。",
+                ids.len()
+            )
+        };
+        if !confirm(hwnd, &message) {
             return Ok(());
         }
         History::new(&state.root, state.settings.history_days)?.remove(&ids)?;
@@ -417,64 +558,321 @@ pub(super) unsafe fn message(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> Opti
             } else {
                 w as HDC
             };
+            let glass = theme::GlassPaint::new(hwnd, dc);
+            let dc = glass.dc();
             let mut rc = RECT::default();
             GetClientRect(hwnd, &mut rc);
             theme::fill(dc, &rc, theme::BACKGROUND);
-            let split = rc.right * 42 / 100;
+            let split = rc.right * 45 / 100;
+            let s = |v| unit(hwnd, v);
+            let footer = rc.bottom - s(32);
+            theme::fill(
+                dc,
+                &RECT {
+                    left: 0,
+                    top: s(56),
+                    right: split,
+                    bottom: footer,
+                },
+                theme::SURFACE,
+            );
             theme::fill(
                 dc,
                 &RECT {
                     left: split,
-                    top: 64,
+                    top: s(56),
                     right: rc.right,
-                    bottom: rc.bottom - 25,
+                    bottom: footer,
+                },
+                theme::rgb(252, 251, 253),
+            );
+            theme::fill(
+                dc,
+                &RECT {
+                    left: 0,
+                    top: footer,
+                    right: rc.right,
+                    bottom: rc.bottom,
                 },
                 theme::SURFACE,
             );
+            for line in [
+                RECT {
+                    left: 0,
+                    top: s(56),
+                    right: rc.right,
+                    bottom: s(56) + 1,
+                },
+                RECT {
+                    left: split,
+                    top: s(56),
+                    right: split + 1,
+                    bottom: footer,
+                },
+            ] {
+                theme::fill(dc, &line, theme::BORDER);
+            }
             let lib = data.library.as_ref().unwrap();
+            theme::icon(dc, rect(hwnd, 16, 18, 22, 22), "history", theme::ACCENT);
+            let heading = CreateFontW(
+                -s(16),
+                0,
+                0,
+                0,
+                600,
+                0,
+                0,
+                0,
+                DEFAULT_CHARSET as u32,
+                0,
+                0,
+                CLEARTYPE_QUALITY as u32,
+                0,
+                wide(theme::sans()).as_ptr(),
+            );
+            let old_heading = SelectObject(dc, heading);
+            SetBkMode(dc, TRANSPARENT as i32);
+            SetTextColor(dc, theme::TEXT);
+            let mut heading_rect = rect(hwnd, 48, 15, 380, 28);
+            theme::draw_text(
+                dc,
+                wide(&format!("历史与贴图库  {} 项", lib.all.len())).as_ptr(),
+                -1,
+                &mut heading_rect,
+                DT_SINGLELINE | DT_VCENTER,
+            );
+            SelectObject(dc, old_heading);
+            DeleteObject(heading);
+            theme::rounded(
+                dc,
+                RECT {
+                    left: rc.right - s(232),
+                    top: s(13),
+                    right: rc.right - s(44),
+                    bottom: s(43),
+                },
+                s(15),
+                theme::SURFACE,
+                None,
+            );
+            theme::icon(
+                dc,
+                RECT {
+                    left: rc.right - s(225),
+                    top: s(20),
+                    right: rc.right - s(211),
+                    bottom: s(34),
+                },
+                "search",
+                theme::MUTED,
+            );
+            label(
+                dc,
+                data,
+                "",
+                rect(hwnd, 48, 15, 380, 28),
+                theme::TEXT,
+                DT_SINGLELINE | DT_VCENTER,
+            );
+            label(
+                dc,
+                data,
+                "最近捕获",
+                rect(hwnd, 12, 64, 160, 24),
+                theme::MUTED,
+                DT_SINGLELINE | DT_VCENTER,
+            );
+            let preview = RECT {
+                left: split + s(16),
+                top: s(73),
+                right: rc.right - s(16),
+                bottom: s(265),
+            };
+            theme::rounded(dc, preview, s(12), theme::SURFACE, Some(theme::BORDER));
             if let Some(image) = &lib.preview {
-                let space = [(rc.right - split - 40).max(1), (rc.bottom - 330).max(1)];
+                let space = [
+                    (preview.right - preview.left - s(18)).max(1),
+                    (preview.bottom - preview.top - s(18)).max(1),
+                ];
                 let ratio = (space[0] as f64 / image.width() as f64)
                     .min(space[1] as f64 / image.height() as f64);
-                let width = (image.width() as f64 * ratio) as i32;
-                let height = (image.height() as f64 * ratio) as i32;
+                let w = (image.width() as f64 * ratio) as i32;
+                let h = (image.height() as f64 * ratio) as i32;
                 draw_image(
                     dc,
                     image,
                     [
-                        split + 20 + (space[0] - width) / 2,
-                        78 + (space[1] - height) / 2,
-                        width,
-                        height,
+                        preview.left + (preview.right - preview.left - w) / 2,
+                        preview.top + (preview.bottom - preview.top - h) / 2,
+                        w,
+                        h,
                     ],
                 );
             }
-            SetBkMode(dc, TRANSPARENT as i32);
-            SetTextColor(dc, theme::MUTED);
-            SelectObject(dc, data.font);
-            let mut r = RECT {
-                left: 20,
-                top: rc.bottom - (24 * GetDpiForWindow(hwnd).max(96) / 96) as i32,
-                right: rc.right - 20,
-                bottom: rc.bottom - 4,
-            };
-            DrawTextW(
+            theme::rounded(
                 dc,
-                wide(&format!(
-                    "{} / {} 项 · {}",
-                    data.history.len(),
-                    lib.all.len(),
-                    lib.status
-                ))
-                .as_ptr(),
-                -1,
-                &mut r,
-                DT_SINGLELINE | DT_END_ELLIPSIS | DT_VCENTER,
+                RECT {
+                    left: split + s(16),
+                    top: s(277),
+                    right: rc.right - s(16),
+                    bottom: s(384),
+                },
+                s(12),
+                theme::SURFACE,
+                None,
             );
+            theme::icon(
+                dc,
+                RECT {
+                    left: split + s(26),
+                    top: s(286),
+                    right: split + s(42),
+                    bottom: s(302),
+                },
+                "copy",
+                theme::ACCENT,
+            );
+            label(
+                dc,
+                data,
+                "离线识别文本",
+                RECT {
+                    left: split + s(48),
+                    top: s(280),
+                    right: rc.right - s(80),
+                    bottom: s(306),
+                },
+                theme::TEXT,
+                DT_SINGLELINE | DT_VCENTER,
+            );
+            label(
+                dc,
+                data,
+                &format!(
+                    "{} / {} 项 · Ctrl 多选 · 双击贴图",
+                    data.history.len(),
+                    lib.all.len()
+                ),
+                RECT {
+                    left: s(16),
+                    top: footer,
+                    right: rc.right - s(16),
+                    bottom: rc.bottom,
+                },
+                theme::MUTED,
+                DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS,
+            );
+            glass.finish();
             if msg == WM_PAINT {
                 EndPaint(hwnd, &ps);
             }
             Some(0)
+        }
+        WM_CTLCOLOREDIT | WM_CTLCOLORSTATIC | WM_CTLCOLORLISTBOX => {
+            let dc = w as HDC;
+            SetBkColor(dc, theme::SURFACE);
+            SetTextColor(dc, theme::TEXT);
+            Some(theme::material_brush(dc, theme::surface_brush()) as isize)
+        }
+        WM_MEASUREITEM => {
+            let item = &mut *(l as *mut MEASUREITEMSTRUCT);
+            if item.CtlType == ODT_LISTBOX {
+                item.itemHeight = unit(hwnd, 86) as u32;
+                Some(1)
+            } else {
+                None
+            }
+        }
+        WM_DRAWITEM => {
+            let item = &*(l as *const DRAWITEMSTRUCT);
+            if item.CtlType != ODT_LISTBOX {
+                return None;
+            }
+            let s = |v| unit(hwnd, v);
+            theme::fill(item.hDC, &item.rcItem, theme::SURFACE);
+            if let Some(h) = data.history.get(item.itemID as usize) {
+                let r = RECT {
+                    left: item.rcItem.left + s(2),
+                    top: item.rcItem.top + s(3),
+                    right: item.rcItem.right - s(2),
+                    bottom: item.rcItem.bottom - s(3),
+                };
+                theme::rounded(
+                    item.hDC,
+                    r,
+                    s(12),
+                    theme::BACKGROUND,
+                    Some(if item.itemState & ODS_SELECTED != 0 {
+                        theme::ACCENT
+                    } else {
+                        theme::BORDER
+                    }),
+                );
+                if let Ok(store) =
+                    History::new(&(*data.app).root, (*data.app).settings.history_days)
+                    && let Ok(image) = store.load_item(h, true)
+                {
+                    let ratio = (s(78) as f64 / image.width() as f64)
+                        .min(s(62) as f64 / image.height() as f64);
+                    let w = (image.width() as f64 * ratio) as i32;
+                    let height = (image.height() as f64 * ratio) as i32;
+                    draw_image(
+                        item.hDC,
+                        &image,
+                        [
+                            r.left + s(8) + (s(78) - w) / 2,
+                            r.top + (r.bottom - r.top - height) / 2,
+                            w,
+                            height,
+                        ],
+                    );
+                }
+                let badge = RECT {
+                    left: r.right - s(66),
+                    top: r.top + s(14),
+                    right: r.right - s(10),
+                    bottom: r.top + s(34),
+                };
+                theme::rounded(item.hDC, badge, s(4), theme::SURFACE, None);
+                label(
+                    item.hDC,
+                    data,
+                    &h.source,
+                    badge,
+                    theme::MUTED,
+                    DT_SINGLELINE | DT_CENTER | DT_VCENTER | DT_END_ELLIPSIS,
+                );
+                label(
+                    item.hDC,
+                    data,
+                    local_time(h.created)
+                        .split_whitespace()
+                        .last()
+                        .unwrap_or(""),
+                    RECT {
+                        left: r.left + s(96),
+                        top: r.top + s(16),
+                        right: r.right - s(10),
+                        bottom: r.top + s(35),
+                    },
+                    theme::TEXT,
+                    DT_SINGLELINE | DT_END_ELLIPSIS,
+                );
+                label(
+                    item.hDC,
+                    data,
+                    &format!("{} × {} · {}", h.width, h.height, relative_age(h.created)),
+                    RECT {
+                        left: r.left + s(96),
+                        top: r.top + s(42),
+                        right: r.right - s(10),
+                        bottom: r.top + s(63),
+                    },
+                    theme::MUTED,
+                    DT_SINGLELINE | DT_END_ELLIPSIS,
+                );
+            }
+            Some(1)
         }
         WM_SIZE => {
             layout(hwnd);

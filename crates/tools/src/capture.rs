@@ -162,7 +162,9 @@ struct View {
     color: u32,
     stroke: i32,
     editing: bool,
+    pin_resize: Option<(RECT, POINT, u8)>,
     toolbar_window: HWND,
+    toolbar_frost: std::cell::RefCell<Vec<(RECT, RgbaImage)>>,
     hover_button: Option<usize>,
     slider_window: HWND,
     tooltip_window: HWND,
@@ -242,33 +244,33 @@ impl PaintRegion {
             CombineRgn(self.0, self.0, other.0, RGN_OR);
         }
     }
-    unsafe fn add_frame(&self, r: RECT) {
+    unsafe fn add_frame(&self, r: RECT, padding: i32) {
         if r.right <= r.left || r.bottom <= r.top {
             return;
         }
         for edge in [
             RECT {
-                left: r.left - 4,
-                top: r.top - 4,
-                right: r.right + 4,
-                bottom: r.top + 4,
+                left: r.left - padding,
+                top: r.top - padding,
+                right: r.right + padding,
+                bottom: r.top + padding,
             },
             RECT {
-                left: r.left - 4,
-                top: r.bottom - 4,
-                right: r.right + 4,
-                bottom: r.bottom + 4,
+                left: r.left - padding,
+                top: r.bottom - padding,
+                right: r.right + padding,
+                bottom: r.bottom + padding,
             },
             RECT {
-                left: r.left - 4,
+                left: r.left - padding,
                 top: r.top,
-                right: r.left + 4,
+                right: r.left + padding,
                 bottom: r.bottom,
             },
             RECT {
-                left: r.right - 4,
+                left: r.right - padding,
                 top: r.top,
-                right: r.right + 4,
+                right: r.right + padding,
                 bottom: r.bottom,
             },
         ] {
@@ -296,6 +298,7 @@ fn bounds_array(r: RECT) -> [i32; 4] {
 #[derive(Clone, Copy)]
 struct CaptureVisual {
     selection: RECT,
+    frame_padding: i32,
     size_label: Option<RECT>,
     magnifier: Option<RECT>,
     toolbar: Option<RECT>,
@@ -332,6 +335,7 @@ unsafe fn capture_visual(hwnd: HWND, data: &View) -> Option<CaptureVisual> {
         });
     Some(CaptureVisual {
         selection,
+        frame_padding: (8 * GetDpiForWindow(hwnd).max(96) / 96) as i32,
         size_label: (data.selection.right > data.selection.left).then_some(RECT {
             left: selection.left,
             top: (selection.top - 26).max(0),
@@ -359,8 +363,8 @@ unsafe fn capture_damage(
         } else {
             return None;
         }
-        damage.add_frame(before.selection);
-        damage.add_frame(after.selection);
+        damage.add_frame(before.selection, before.frame_padding);
+        damage.add_frame(after.selection, after.frame_padding);
         for r in [before.size_label, after.size_label].into_iter().flatten() {
             damage.add_rect(r);
         }
@@ -719,7 +723,9 @@ fn empty_view(image: RgbaImage) -> Box<View> {
         color: toolbar::COLORS[0],
         stroke: 3,
         editing: false,
+        pin_resize: None,
         toolbar_window: null_mut(),
+        toolbar_frost: std::cell::RefCell::new(Vec::new()),
         hover_button: None,
         slider_window: null_mut(),
         tooltip_window: null_mut(),
@@ -2076,6 +2082,9 @@ unsafe fn command(hwnd: HWND, id: usize) -> Result<()> {
     }
     let state = &mut *data.app;
     match id {
+        118 => {
+            PostMessageW(hwnd, WM_CONTEXTMENU, 0, 0);
+        }
         12 => {
             finish_polyline(data);
             toggle_text_selection(data);
@@ -2754,6 +2763,79 @@ unsafe fn paint_view(hwnd: HWND, data: &mut View, target_dc: HDC, update: Option
             bottom: client.bottom - 1,
         };
         FrameRect(dc, &inner, theme::surface_brush());
+        if data.editing {
+            let dpi = GetDpiForWindow(hwnd).max(96) as i32;
+            let scale = |v: i32| (v * dpi + 48) / 96;
+            let r = RECT {
+                left: scale(5),
+                top: scale(5),
+                right: client.right - scale(5),
+                bottom: client.bottom - scale(5),
+            };
+            let pen = CreatePen(PS_SOLID, scale(2), theme::ACCENT);
+            let old_pen = SelectObject(dc, pen);
+            let old_brush = SelectObject(dc, GetStockObject(NULL_BRUSH));
+            Rectangle(dc, r.left, r.top, r.right, r.bottom);
+            SelectObject(dc, old_pen);
+            SelectObject(dc, old_brush);
+            DeleteObject(pen);
+            for (x, y) in [
+                (r.left, r.top),
+                ((r.left + r.right) / 2, r.top),
+                (r.right, r.top),
+                (r.left, (r.top + r.bottom) / 2),
+                (r.right, (r.top + r.bottom) / 2),
+                (r.left, r.bottom),
+                ((r.left + r.right) / 2, r.bottom),
+                (r.right, r.bottom),
+            ] {
+                let brush = CreateSolidBrush(theme::ACCENT);
+                let pen = CreatePen(PS_SOLID, scale(1), theme::BACKGROUND);
+                let ob = SelectObject(dc, brush);
+                let op = SelectObject(dc, pen);
+                Ellipse(dc, x - scale(5), y - scale(5), x + scale(5), y + scale(5));
+                SelectObject(dc, ob);
+                SelectObject(dc, op);
+                DeleteObject(brush);
+                DeleteObject(pen);
+            }
+            let caption = RECT {
+                left: (client.right - scale(110)).max(0),
+                top: scale(8),
+                right: client.right - scale(10),
+                bottom: scale(29),
+            };
+            theme::rounded(dc, caption, scale(4), theme::BACKGROUND, None);
+            let f = CreateFontW(
+                -scale(11),
+                0,
+                0,
+                0,
+                400,
+                0,
+                0,
+                0,
+                DEFAULT_CHARSET as u32,
+                0,
+                0,
+                CLEARTYPE_QUALITY as u32,
+                0,
+                wide("Microsoft YaHei UI").as_ptr(),
+            );
+            let old = SelectObject(dc, f);
+            SetBkMode(dc, TRANSPARENT as i32);
+            SetTextColor(dc, theme::MUTED);
+            let mut cr = caption;
+            DrawTextW(
+                dc,
+                wide(&format!("{} × {}", data.image.width(), data.image.height())).as_ptr(),
+                -1,
+                &mut cr,
+                DT_SINGLELINE | DT_CENTER | DT_VCENTER,
+            );
+            SelectObject(dc, old);
+            DeleteObject(f);
+        }
     }
     if data.screen.is_some() {
         let selection = display_selection(data);
@@ -2829,16 +2911,18 @@ unsafe fn paint_view(hwnd: HWND, data: &mut View, target_dc: HDC, update: Option
                 [mid_x, selection.bottom],
                 [selection.right, selection.bottom],
             ] {
-                let r = RECT {
-                    left: x - 3,
-                    top: y - 3,
-                    right: x + 4,
-                    bottom: y + 4,
-                };
-                FillRect(dc, &r, theme::surface_brush());
-                SetTextColor(dc, theme::TEXT);
-                SetBkMode(dc, TRANSPARENT as i32);
-                FrameRect(dc, &r, brush);
+                let radius = (5 * GetDpiForWindow(hwnd).max(96) / 96) as i32;
+                let pen = CreatePen(
+                    PS_SOLID,
+                    (GetDpiForWindow(hwnd).max(96) / 96) as i32,
+                    theme::BACKGROUND,
+                );
+                let op = SelectObject(dc, pen);
+                let ob = SelectObject(dc, brush);
+                Ellipse(dc, x - radius, y - radius, x + radius + 1, y + radius + 1);
+                SelectObject(dc, ob);
+                SelectObject(dc, op);
+                DeleteObject(pen);
             }
             DeleteObject(brush);
             let label = format!(
@@ -2994,6 +3078,10 @@ unsafe extern "system" fn view_proc(hwnd: HWND, message: u32, w: WPARAM, l: LPAR
         w
     };
     match message {
+        WM_ENTERIDLE => {
+            theme::menu_idle();
+            return 0;
+        }
         WM_CREATE => {
             data.font = CreateFontW(
                 -((15 * GetDpiForWindow(hwnd).max(96) / 96) as i32),
@@ -3058,6 +3146,20 @@ unsafe extern "system" fn view_proc(hwnd: HWND, message: u32, w: WPARAM, l: LPAR
             }
             if data.working {
                 return 0;
+            }
+            if data.screen.is_none() && data.editing && !data.locked && data.list.is_null() {
+                let mut client = RECT::default();
+                GetClientRect(hwnd, &mut client);
+                let hit = selection_hit(client, p, (8 * GetDpiForWindow(hwnd).max(96) / 96) as i32);
+                if hit & 15 != 0 {
+                    let mut original = RECT::default();
+                    GetWindowRect(hwnd, &mut original);
+                    let mut cursor = POINT::default();
+                    GetCursorPos(&mut cursor);
+                    data.pin_resize = Some((original, cursor, hit));
+                    SetCapture(hwnd);
+                    return 0;
+                }
             }
             if text_hit(hwnd, data, p) {
                 data.dragging = true;
@@ -3154,6 +3256,36 @@ unsafe extern "system" fn view_proc(hwnd: HWND, message: u32, w: WPARAM, l: LPAR
             return 0;
         }
         WM_MOUSEMOVE => {
+            if let Some((original, start, hit)) = data.pin_resize {
+                let mut cursor = POINT::default();
+                GetCursorPos(&mut cursor);
+                let dx = cursor.x - start.x;
+                let dy = cursor.y - start.y;
+                let mut r = original;
+                if hit & 1 != 0 {
+                    r.left = (original.left + dx).min(original.right - 32);
+                }
+                if hit & 2 != 0 {
+                    r.right = (original.right + dx).max(original.left + 32);
+                }
+                if hit & 4 != 0 {
+                    r.top = (original.top + dy).min(original.bottom - 32);
+                }
+                if hit & 8 != 0 {
+                    r.bottom = (original.bottom + dy).max(original.top + 32);
+                }
+                SetWindowPos(
+                    hwnd,
+                    null_mut(),
+                    r.left,
+                    r.top,
+                    (r.right - r.left).min(16000),
+                    (r.bottom - r.top).min(16000),
+                    SWP_NOZORDER | SWP_NOACTIVATE,
+                );
+                return 0;
+            }
+
             if toolbar::drag_slider(hwnd, hwnd, point(l), false) {
                 return 0;
             }
@@ -3278,6 +3410,11 @@ unsafe extern "system" fn view_proc(hwnd: HWND, message: u32, w: WPARAM, l: LPAR
             return 1;
         }
         WM_LBUTTONUP => {
+            if data.pin_resize.take().is_some() {
+                ReleaseCapture();
+                return 0;
+            }
+
             if toolbar::drag_slider(hwnd, hwnd, point(l), true) {
                 return 0;
             }
@@ -3475,6 +3612,7 @@ unsafe extern "system" fn view_proc(hwnd: HWND, message: u32, w: WPARAM, l: LPAR
             return 0;
         }
         WM_CAPTURECHANGED => {
+            data.pin_resize = None;
             if data.slider_window == hwnd {
                 data.slider_window = null_mut();
                 if let Err(error) = persist_style(data) {
@@ -3506,66 +3644,129 @@ unsafe extern "system" fn view_proc(hwnd: HWND, message: u32, w: WPARAM, l: LPAR
                 return 0;
             }
             let popup = CreatePopupMenu();
+            let dpi = GetDpiForWindow(hwnd);
+            let add = |menu, id, label, icon| {
+                theme::menu_item(
+                    menu,
+                    id,
+                    label,
+                    icon,
+                    id == 111 && data.locked,
+                    toolbar::enabled(data, id),
+                    id == 100,
+                    dpi,
+                    false,
+                )
+            };
+            add(
+                popup,
+                if data.editing { 110 } else { 1 },
+                if data.editing {
+                    "完成编辑"
+                } else {
+                    "二次编辑 / 重新标注"
+                },
+                "edit",
+            );
+            add(popup, 12, "文字选择 / OCR 识别", "copy");
+            add(popup, 9, "复制图片到剪贴板", "copy");
+            let zoom = CreatePopupMenu();
+            for (id, label) in [(115, "50%"), (116, "100%"), (117, "200%")] {
+                add(zoom, id, label, "search");
+            }
+            theme::menu_item(
+                popup,
+                zoom as usize,
+                &format!("贴图缩放  {}%", {
+                    let mut r = RECT::default();
+                    GetWindowRect(hwnd, &mut r);
+                    (r.right - r.left - 4) * 100 / data.image.width().max(1) as i32
+                }),
+                "search",
+                false,
+                true,
+                false,
+                dpi,
+                true,
+            );
+            let alpha = CreatePopupMenu();
+            for (id, label) in [(112, "100%"), (113, "85%"), (114, "63%")] {
+                add(alpha, id, label, "app");
+            }
+            theme::menu_item(
+                popup,
+                alpha as usize,
+                &format!("透明度  {}%", (data.alpha as u32 * 100 + 127) / 255),
+                "opacity",
+                false,
+                true,
+                false,
+                dpi,
+                true,
+            );
+            add(
+                popup,
+                111,
+                if data.locked {
+                    "解锁贴图位置"
+                } else {
+                    "锁定贴图位置"
+                },
+                "pin",
+            );
+            let tools = CreatePopupMenu();
             for (id, label) in [
-                (110, "完成编辑"),
-                (
-                    111,
-                    if data.locked {
-                        "解锁贴图位置"
-                    } else {
-                        "锁定贴图位置"
-                    },
-                ),
-                (112, "透明度 100%"),
-                (113, "透明度 85%"),
-                (114, "透明度 63%"),
-                (115, "缩放 50%"),
-                (116, "缩放 100%"),
-                (117, "缩放 200%"),
-                (9, "复制图片"),
-                (10, "另建贴图"),
-                (11, "另存为"),
-                (13, "翻译"),
-                (14, "识别二维码"),
-                (1, "矩形标注"),
-                (2, "椭圆标注"),
-                (3, "箭头标注"),
+                (0, "框选 / 文字选择"),
+                (1, "矩形"),
+                (2, "椭圆"),
+                (17, "直线"),
+                (18, "折线"),
+                (3, "箭头"),
                 (4, "画笔"),
                 (5, "荧光笔"),
-                (6, "文字标注"),
+                (6, "文字"),
                 (7, "序号"),
-                (38, "画笔马赛克"),
+                (38, "马赛克"),
                 (24, "取色"),
-                (25, "复制选中文字"),
-                (17, "直线标注"),
-                (18, "折线标注"),
-                (0, "框选 / 文字选择，再次点击切换"),
                 (21, "撤销"),
                 (22, "重做"),
+                (25, "复制所选文字"),
+                (13, "翻译"),
+                (14, "识别二维码"),
+                (15, "长截图"),
                 (19, "精确尺寸"),
+                (20, "全部屏幕"),
                 (16, "设置"),
-                (100, "关闭"),
             ] {
-                AppendMenuW(
-                    popup,
-                    MF_STRING
-                        | if id == 0 && data.tool == Tool::Select {
-                            MF_CHECKED
-                        } else {
-                            0
-                        }
-                        | if toolbar::enabled(data, id) {
-                            0
-                        } else {
-                            MF_GRAYED
-                        },
-                    id,
-                    wide(label).as_ptr(),
-                );
+                add(tools, id, label, "app");
             }
+            theme::menu_item(
+                popup,
+                tools as usize,
+                "全部工具与操作",
+                "settings",
+                false,
+                true,
+                false,
+                dpi,
+                true,
+            );
+            AppendMenuW(popup, MF_SEPARATOR, 0, null());
+            add(popup, 10, "另建贴图", "pin");
+            add(popup, 11, "另存为图片…", "external");
             if data.file.is_some() {
-                AppendMenuW(popup, MF_STRING, 101, wide("打开原文件").as_ptr());
+                add(popup, 101, "打开原文件", "folder");
             }
+            add(
+                popup,
+                100,
+                if data.screen.is_none() {
+                    "关闭贴图"
+                } else {
+                    "取消截图"
+                },
+                "close",
+            );
             let mut p = POINT::default();
             GetCursorPos(&mut p);
             let id = TrackPopupMenu(
@@ -3578,6 +3779,7 @@ unsafe extern "system" fn view_proc(hwnd: HWND, message: u32, w: WPARAM, l: LPAR
                 null(),
             );
             DestroyMenu(popup);
+            theme::menu_clear();
             if id != 0
                 && let Err(e) = command(hwnd, id as usize)
             {
@@ -3675,6 +3877,7 @@ unsafe extern "system" fn view_proc(hwnd: HWND, message: u32, w: WPARAM, l: LPAR
                     InvalidateRect(hwnd, null(), 0);
                     return 0;
                 }
+                VK_RETURN if data.screen.is_none() && data.editing => 110,
                 VK_RETURN => 9,
                 VK_SPACE if data.screen.is_none() && !data.working => {
                     finish_polyline(data);
@@ -3855,6 +4058,9 @@ unsafe extern "system" fn view_proc(hwnd: HWND, message: u32, w: WPARAM, l: LPAR
         }
         WM_CTLCOLOREDIT => return text_editor::colors(w as HDC, data),
         WM_MEASUREITEM => {
+            if theme::menu_measure(&mut *(l as *mut MEASUREITEMSTRUCT)) {
+                return 1;
+            }
             if toolbar::measure_menu(&mut *(l as *mut MEASUREITEMSTRUCT)) {
                 return 1;
             }
@@ -3863,6 +4069,9 @@ unsafe extern "system" fn view_proc(hwnd: HWND, message: u32, w: WPARAM, l: LPAR
         }
         WM_DRAWITEM => {
             let item = &*(l as *const DRAWITEMSTRUCT);
+            if theme::menu_draw(item) {
+                return 1;
+            }
             if toolbar::draw_menu(data, item) {
                 return 1;
             }
@@ -5264,9 +5473,34 @@ mod tests {
                 });
                 frame.save(root.join("pin-toolbar.png")).unwrap();
             }
-            data.editing = false;
-            toolbar::sync_pin(hwnd);
-            assert_eq!(IsWindowVisible(data.toolbar_window), 0);
+            // Both completion paths must leave the pin and its annotations intact,
+            // and hide the whole floating window, including its color/style strip.
+            for mouse in [true, false] {
+                SendMessageW(hwnd, WM_COMMAND, 4, 0);
+                assert!(data.editing);
+                let layout = toolbar::layout(data.toolbar_window, &data);
+                assert!(
+                    layout.slider.is_some(),
+                    "style strip was absent before completion"
+                );
+                if mouse {
+                    let done = layout.buttons.iter().find(|(id, _)| *id == 9).unwrap().1;
+                    let point = at((done.left + done.right) / 2, (done.top + done.bottom) / 2);
+                    SendMessageW(data.toolbar_window, WM_LBUTTONDOWN, 1, point);
+                    SendMessageW(data.toolbar_window, WM_LBUTTONUP, 0, point);
+                } else {
+                    SendMessageW(hwnd, WM_KEYDOWN, VK_RETURN as usize, 0);
+                }
+                assert!(!data.editing, "completion did not exit pin editing");
+                assert_eq!(data.tool, Tool::Select);
+                assert_eq!(IsWindowVisible(data.toolbar_window), 0);
+                assert_ne!(IsWindow(hwnd), 0, "completion closed the pin");
+                assert_eq!(
+                    rendered(&data).unwrap(),
+                    export,
+                    "completion changed the pinned image"
+                );
+            }
             let bar = data.toolbar_window;
             DestroyWindow(hwnd);
             assert_eq!(

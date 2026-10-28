@@ -1,0 +1,212 @@
+<!DOCTYPE html><html lang="en"><head>
+<meta charset="utf-8">
+<meta content="width=device-width, initial-scale=1.0" name="viewport">
+<meta content="web_blank" name="shell-type">
+<link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500;600&amp;display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet">
+<style>
+    @layer base {
+      html, body { margin: 0; padding: 0; }
+      body { overscroll-behavior: none; }
+    }
+    ::-webkit-scrollbar { display: none; }
+  </style>
+<script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+<script id="tailwind-config">
+    tailwind.config = {
+      darkMode: "class",
+      theme: {
+        extend: {
+          colors: {
+            "primary": "#0059b5",
+            "primary-container": "#0071e3",
+            "on-primary": "#ffffff",
+            "surface": "#fcf8fb",
+            "on-surface": "#1b1b1d",
+            "on-surface-variant": "#414753",
+            "surface-container": "#f0edef",
+            "surface-container-low": "#f6f3f5",
+            "surface-container-high": "#eae7ea",
+            "outline": "#717785",
+            "outline-variant": "#c1c6d6",
+            "secondary": "#5e5e63"
+          },
+          fontFamily: {
+            "sans": ["Plus Jakarta Sans", "sans-serif"],
+            "mono": ["JetBrains Mono", "monospace"]
+          }
+        }
+      }
+    };
+  </script>
+</head>
+<body class="min-h-screen w-full bg-[#f5f6f8] flex items-center justify-center p-8 select-none font-sans text-slate-800 antialiased">
+<!-- Main Calculator Window Modal (Fixed width, centered, high contrast, clean macOS/Spotlight style) -->
+<main class="w-full max-w-[760px] bg-white rounded-2xl shadow-2xl border border-slate-200/80 overflow-hidden flex flex-col transition-all duration-200">
+<!-- Top Search & Expression Input Bar -->
+<div class="flex items-center justify-between px-6 py-4 border-b border-slate-100 bg-white">
+<div class="flex items-center gap-3 flex-1 min-w-0">
+<!-- Blue Pill Indicator -->
+<div class="flex items-center gap-1 px-2.5 py-1 rounded-md bg-blue-50 text-blue-600 shrink-0 select-none border border-blue-100/80">
+<span class="material-symbols-outlined text-[15px]" style="font-variation-settings: 'FILL' 1;">calculate</span>
+<span class="text-xs font-semibold tracking-tight">计算</span>
+</div>
+<!-- Live Expression Input & Caret -->
+<div class="flex items-center flex-1 min-w-0 text-slate-800 text-[17px] tracking-tight">
+<span class="truncate font-medium" id="input-expr">128 * 1024 + 256 / 4</span>
+<span class="inline-block w-[1.5px] h-5 bg-blue-600 ml-0.5 animate-pulse rounded-full"></span>
+</div>
+</div>
+<!-- Right Status & Controls -->
+<div class="flex items-center gap-2.5 shrink-0 ml-4">
+<span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-slate-50 border border-slate-200/60 text-slate-600 text-xs font-medium">
+<span class="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse"></span>
+          实时计算
+        </span>
+<div class="flex items-center text-slate-400">
+<button class="w-7 h-7 rounded-lg flex items-center justify-center hover:bg-slate-100 hover:text-slate-600 transition-colors" title="更多选项">
+<span class="material-symbols-outlined text-[18px]">more_horiz</span>
+</button>
+<button class="w-7 h-7 rounded-lg flex items-center justify-center hover:bg-slate-100 hover:text-slate-600 transition-colors ml-0.5" title="关闭 (Esc)">
+<span class="material-symbols-outlined text-[18px]">close</span>
+</button>
+</div>
+</div>
+</div>
+<!-- Main Content Body: 12-Column Robust Layout (Divide-x cleanly splits Left & Right pane) -->
+<div class="grid grid-cols-12 divide-x divide-slate-100 bg-white">
+<!-- Left Column (7 cols: ~58%) - Primary Result & History -->
+<div class="col-span-7 p-6 flex flex-col justify-between space-y-6">
+<div class="space-y-5">
+<!-- Big Result Block -->
+<div>
+<div class="text-[11px] font-semibold text-slate-400 uppercase tracking-wider mb-1">主结果 (精确运算)</div>
+<div class="flex items-baseline gap-2.5">
+<h1 class="text-4xl font-semibold text-slate-900 tracking-tight leading-none" id="primary-result">
+                131,136
+              </h1>
+<span class="font-mono text-xs font-semibold px-1.5 py-0.5 rounded bg-blue-50 text-blue-600 border border-blue-100">DEC</span>
+</div>
+<p class="text-xs text-slate-500 mt-2 font-mono" id="formatted-expr">
+              128 × 1,024 + 256 ÷ 4 = 131,136
+            </p>
+</div>
+<!-- Divider -->
+<div class="h-[1px] bg-slate-100"></div>
+<!-- History Section -->
+<div>
+<div class="flex items-center justify-between mb-2">
+<span class="text-xs font-semibold text-slate-700">计算历史</span>
+<span class="text-[11px] font-mono text-slate-400">Ctrl+J/K 选择</span>
+</div>
+<div class="space-y-1">
+<!-- History 1 -->
+<button class="w-full text-left flex items-center justify-between px-2.5 py-2 rounded-lg hover:bg-slate-50 transition-colors group">
+<div class="flex items-center gap-2 min-w-0">
+<span class="material-symbols-outlined text-[15px] text-slate-400 group-hover:text-blue-600 transition-colors">history</span>
+<span class="text-xs text-slate-700 truncate font-mono">2 * pi * 5</span>
+</div>
+<span class="font-mono text-xs text-slate-500 font-medium shrink-0 group-hover:text-blue-600">31.4159</span>
+</button>
+<!-- History 2 -->
+<button class="w-full text-left flex items-center justify-between px-2.5 py-2 rounded-lg hover:bg-slate-50 transition-colors group">
+<div class="flex items-center gap-2 min-w-0">
+<span class="material-symbols-outlined text-[15px] text-slate-400 group-hover:text-blue-600 transition-colors">history</span>
+<span class="text-xs text-slate-700 truncate font-mono">2 ^ 10</span>
+</div>
+<span class="font-mono text-xs text-slate-500 font-medium shrink-0 group-hover:text-blue-600">1,024</span>
+</button>
+<!-- History 3 -->
+<button class="w-full text-left flex items-center justify-between px-2.5 py-2 rounded-lg hover:bg-slate-50 transition-colors group">
+<div class="flex items-center gap-2 min-w-0">
+<span class="material-symbols-outlined text-[15px] text-slate-400 group-hover:text-blue-600 transition-colors">history</span>
+<span class="text-xs text-slate-700 truncate font-mono">sqrt(144) + 12</span>
+</div>
+<span class="font-mono text-xs text-slate-500 font-medium shrink-0 group-hover:text-blue-600">24</span>
+</button>
+</div>
+</div>
+</div>
+<!-- Footer Hint in Left Pane -->
+<div class="flex items-center gap-1.5 text-xs text-slate-400 pt-2 border-t border-slate-50">
+<span class="material-symbols-outlined text-[14px] text-blue-500">info</span>
+<span class="">支持常数 pi, e 及基本算术运算符</span>
+</div>
+</div>
+<!-- Right Column (5 cols: ~42%) - Actions & Multi-Base Cards -->
+<div class="col-span-5 p-6 bg-slate-50/40 flex flex-col justify-between space-y-5">
+<div class="space-y-4">
+<!-- Primary Apple Blue Action Button -->
+<button class="w-full h-[36px] rounded-[10px] bg-[#0071e3] hover:bg-[#0062c4] text-white transition-all duration-150 flex items-center justify-between px-3.5 shadow-sm active:scale-[0.99]" id="copy-primary-btn"><span class="flex items-center gap-2 text-[13px] font-medium tracking-tight"><span class="material-symbols-outlined text-[16px]">content_copy</span>复制计算结果</span><span class="font-mono text-[11px] bg-white/20 px-1.5 py-0.5 rounded font-medium leading-none">Enter</span></button>
+<!-- Secondary Actions List (Pure Text macOS Style) -->
+<div class="space-y-1">
+<div class="flex items-center justify-between px-2.5 py-1.5 rounded-lg hover:bg-slate-100/80 cursor-pointer transition-colors group">
+<span class="text-xs text-slate-700 group-hover:text-blue-600 transition-colors">复制完整算式</span>
+<span class="font-mono text-[11px] text-slate-400">Ctrl + C</span>
+</div>
+<div class="flex items-center justify-between px-2.5 py-1.5 rounded-lg hover:bg-slate-100/80 cursor-pointer transition-colors group">
+<span class="text-xs text-slate-700 group-hover:text-blue-600 transition-colors">置入输入框继续计算</span>
+<span class="font-mono text-[11px] text-slate-400">Ctrl + Enter</span>
+</div>
+<div class="flex items-center justify-between px-2.5 py-1.5 rounded-lg hover:bg-slate-100/80 cursor-pointer transition-colors group" id="toggle-thousands-btn">
+<span class="text-xs text-slate-700 group-hover:text-blue-600 transition-colors">切换千分位格式</span>
+<span class="font-mono text-[11px] text-slate-400">Ctrl + T</span>
+</div>
+</div>
+</div>
+<!-- Conversions & Multi-Base Representation Card -->
+<div class="p-3.5 rounded-xl bg-white border border-slate-200/80 shadow-sm space-y-2">
+<div class="flex items-center justify-between">
+<span class="text-xs text-slate-400 font-medium">十六进制 HEX</span>
+<span class="font-mono text-xs font-medium text-slate-800 selection:bg-blue-100">0x20040</span>
+</div>
+<div class="flex items-center justify-between">
+<span class="text-xs text-slate-400 font-medium">二进制 BIN</span>
+<span class="font-mono text-[11px] font-medium text-slate-800 truncate max-w-[140px]" title="100000000001000000">100000000001000000</span>
+</div>
+<div class="flex items-center justify-between pt-1 border-t border-slate-100">
+<span class="text-xs text-slate-400 font-medium">存储单位</span>
+<span class="font-mono text-xs font-semibold text-blue-600">128.06 KB</span>
+</div>
+</div>
+</div>
+</div>
+<!-- Bottom Full-Width Status Bar -->
+<div class="flex items-center justify-between px-6 py-2.5 bg-slate-50 border-t border-slate-100 select-none"><div class="flex items-center gap-2 text-[12px] text-[#6e6e73] font-normal"><span class="w-1.5 h-1.5 rounded-full bg-[#0071e3]"></span><span class="">ptools · 实时计算</span></div><div class="flex items-center gap-3 font-mono text-[12px] text-[#86868b]"><span class=""><span class="text-[#1d1d1f] font-medium">Tab</span> 菜单</span><span class="text-[#86868b]/60">·</span><span class=""><span class="text-[#1d1d1f] font-medium">Ctrl+J/K</span> 选择历史</span><span class="text-[#86868b]/60">·</span><span class=""><span class="text-[#1d1d1f] font-medium">Esc</span> 返回搜索</span></div></div>
+</main>
+<script>
+    (() => {
+      let formatted = true;
+      const resEl = document.getElementById('primary-result');
+      const toggleBtn = document.getElementById('toggle-thousands-btn');
+      const copyBtn = document.getElementById('copy-primary-btn');
+
+      if (toggleBtn && resEl) {
+        toggleBtn.addEventListener('click', () => {
+          formatted = !formatted;
+          resEl.textContent = formatted ? '131,136' : '131136';
+        });
+      }
+
+      if (copyBtn && resEl) {
+        copyBtn.addEventListener('click', () => {
+          const text = resEl.textContent.trim();
+          navigator.clipboard?.writeText(text).catch(() => {});
+          const originHtml = copyBtn.innerHTML;
+          copyBtn.innerHTML = `
+            <span class="flex items-center gap-2 text-xs font-semibold tracking-tight">
+              <span class="material-symbols-outlined text-[16px]">check</span>
+              已复制到剪贴板
+            </span>
+            <span class="font-mono text-[10px] bg-white/20 px-1.5 py-0.5 rounded font-medium">OK</span>
+          `;
+          setTimeout(() => {
+            copyBtn.innerHTML = originHtml;
+          }, 1200);
+        });
+      }
+    })();
+  </script>
+
+
+</body></html>

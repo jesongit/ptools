@@ -1,6 +1,11 @@
 //! Shared light native theme for ptools.
 #![allow(unsafe_op_in_unsafe_fn)]
 
+mod fonts;
+pub use fonts::{latin, mono, sans};
+mod glass;
+pub use glass::{GlassPaint, Ink, acrylic, material_brush, native_control, opaque};
+
 use std::{
     mem::{size_of, zeroed},
     ptr::{null, null_mut},
@@ -9,7 +14,7 @@ use std::{
 use windows_sys::Win32::{
     Foundation::*,
     Graphics::{Dwm::*, Gdi::*},
-    UI::{Controls::*, Input::KeyboardAndMouse::*, Shell::*, WindowsAndMessaging::*},
+    UI::{Controls::*, HiDpi::*, Input::KeyboardAndMouse::*, Shell::*, WindowsAndMessaging::*},
 };
 
 pub const fn rgb(r: u8, g: u8, b: u8) -> u32 {
@@ -27,6 +32,12 @@ pub const ACCENT_HOVER: u32 = rgb(0, 119, 237);
 pub const SELECTION: u32 = rgb(235, 244, 255);
 pub const SUCCESS: u32 = rgb(32, 136, 72);
 pub const DANGER: u32 = rgb(210, 48, 42);
+pub const ICON_LABEL_PRIMARY: usize = 7;
+pub const ICON_LABEL_SECONDARY: usize = 8;
+pub const ICON_ACTION: usize = 6;
+pub const TINTED_ACTION: usize = 5;
+pub const ACTION_BUTTON: usize = 3;
+pub const ICON_BUTTON: usize = 4;
 pub const SECONDARY_BUTTON: usize = 0;
 pub const PRIMARY_BUTTON: usize = 1;
 pub const DANGER_BUTTON: usize = 2;
@@ -59,9 +70,10 @@ pub fn selection_brush() -> HBRUSH {
 /// # Safety
 /// `dc` must be a live device context on this thread.
 pub unsafe fn fill(dc: HDC, rect: &RECT, color: u32) {
-    let brush = CreateSolidBrush(color);
+    let brush = CreateSolidBrush(glass::native_fill(color));
     FillRect(dc, rect, brush);
     DeleteObject(brush);
+    glass::surface(dc, *rect, 0, color, None);
 }
 /// # Safety
 /// `dc` must be a live device context on this thread.
@@ -70,6 +82,460 @@ pub unsafe fn frame(dc: HDC, rect: &RECT, color: u32) {
     FrameRect(dc, rect, brush);
     DeleteObject(brush);
 }
+/// Rounded solid surface used by native floating components.
+/// # Safety
+/// `dc` must be a live device context.
+pub unsafe fn rounded(dc: HDC, rect: RECT, radius: i32, color: u32, border: Option<u32>) {
+    let b = CreateSolidBrush(color);
+    let p = CreatePen(PS_SOLID, 1, border.unwrap_or(color));
+    let ob = SelectObject(dc, b);
+    let op = SelectObject(dc, p);
+    RoundRect(
+        dc,
+        rect.left,
+        rect.top,
+        rect.right,
+        rect.bottom,
+        radius * 2,
+        radius * 2,
+    );
+    SelectObject(dc, op);
+    SelectObject(dc, ob);
+    DeleteObject(p);
+    DeleteObject(b);
+    glass::surface(dc, rect, radius, color, border);
+}
+/// Clip a frameless floating surface to its design radius (physical pixels).
+/// # Safety
+/// `hwnd` must be owned by this thread.
+pub unsafe fn floating(hwnd: HWND, radius: i32) {
+    if GetAncestor(hwnd, GA_ROOT) == hwnd
+        && GetWindowLongPtrW(hwnd, GWL_EXSTYLE) & WS_EX_LAYERED as isize == 0
+    {
+        acrylic(hwnd);
+    }
+    if class(hwnd) == "#32768" {
+        // Let DWM clip the backdrop itself. A USER window region clips GDI
+        // content but does not clip the compositor's Acrylic plate.
+        let corner = DWMWCP_ROUND;
+        DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_WINDOW_CORNER_PREFERENCE as u32,
+            (&corner as *const i32).cast(),
+            4,
+        );
+        SetWindowRgn(hwnd, null_mut(), 1);
+        return;
+    }
+    let mut r = RECT::default();
+    GetWindowRect(hwnd, &mut r);
+    r.right -= r.left;
+    r.bottom -= r.top;
+    let region = CreateRoundRectRgn(0, 0, r.right + 1, r.bottom + 1, radius * 2, radius * 2);
+    if SetWindowRgn(hwnd, region, 1) == 0 {
+        DeleteObject(region);
+    }
+}
+/// A small coherent outline icon set, drawn as vectors rather than text glyphs.
+/// # Safety
+/// `dc` must be live. `kind`: search, copy, terminal, more, close, history,
+/// shield, folder, external, keyboard, pin, refresh, clear, app, settings.
+pub unsafe fn icon(dc: HDC, r: RECT, kind: &str, color: u32) {
+    let _ink = Ink::new(dc, r);
+    let saved = SaveDC(dc);
+    let n = (r.right - r.left).min(r.bottom - r.top);
+    let x = r.left + (r.right - r.left - n) / 2;
+    let y = r.top + (r.bottom - r.top - n) / 2;
+    let pt = |a: i32, b: i32| POINT {
+        x: x + a * n / 24,
+        y: y + b * n / 24,
+    };
+    let pen = CreatePen(PS_SOLID, (n / 12).max(1), color);
+    SelectObject(dc, pen);
+    SelectObject(dc, GetStockObject(NULL_BRUSH));
+    let line = |points: &[(i32, i32)]| {
+        let ps: Vec<_> = points.iter().map(|&(a, b)| pt(a, b)).collect();
+        Polyline(dc, ps.as_ptr(), ps.len() as i32);
+    };
+    let box_at = |a, b, c, d| {
+        let a = pt(a, b);
+        let b = pt(c, d);
+        Rectangle(dc, a.x, a.y, b.x, b.y);
+    };
+    match kind {
+        "search" => {
+            let a = pt(3, 3);
+            let b = pt(16, 16);
+            Ellipse(dc, a.x, a.y, b.x, b.y);
+            line(&[(14, 14), (21, 21)]);
+        }
+        "copy" => {
+            box_at(8, 3, 20, 17);
+            line(&[(5, 7), (3, 7), (3, 21), (15, 21), (15, 19)]);
+        }
+        "terminal" => {
+            box_at(2, 4, 22, 20);
+            line(&[(6, 8), (10, 12), (6, 16)]);
+            line(&[(13, 16), (18, 16)]);
+        }
+        "close" => {
+            line(&[(6, 6), (18, 18)]);
+            line(&[(18, 6), (6, 18)]);
+        }
+        "more" => {
+            SelectObject(dc, GetStockObject(DC_BRUSH));
+            SetDCBrushColor(dc, color);
+            for a in [5, 12, 19] {
+                let a = pt(a, 12);
+                Ellipse(dc, a.x - 1, a.y - 1, a.x + 2, a.y + 2);
+            }
+        }
+        "history" | "refresh" => {
+            let points: Vec<_> = (0..20)
+                .map(|i| {
+                    let angle = (-110.0 + i as f64 * 16.0).to_radians();
+                    pt(
+                        12 + (8.0 * angle.cos()).round() as i32,
+                        12 + (8.0 * angle.sin()).round() as i32,
+                    )
+                })
+                .collect();
+            Polyline(dc, points.as_ptr(), points.len() as i32);
+            line(&[(3, 4), (3, 10), (9, 10)]);
+            if kind == "history" {
+                line(&[(12, 8), (12, 13), (16, 15)]);
+            }
+        }
+        "shield" => {
+            line(&[
+                (12, 2),
+                (21, 6),
+                (20, 15),
+                (12, 22),
+                (4, 15),
+                (3, 6),
+                (12, 2),
+            ]);
+        }
+        "folder" => {
+            line(&[(2, 6), (9, 6), (12, 9), (22, 9), (20, 20), (2, 20), (2, 6)]);
+        }
+        "edit" => {
+            line(&[(4, 16), (15, 4), (20, 9), (9, 20), (3, 21), (4, 16)]);
+            line(&[(13, 6), (18, 11)]);
+        }
+        "opacity" => {
+            line(&[
+                (12, 2),
+                (20, 14),
+                (20, 18),
+                (16, 22),
+                (8, 22),
+                (4, 18),
+                (4, 14),
+                (12, 2),
+            ]);
+            line(&[(12, 8), (12, 19)]);
+        }
+        "download" => {
+            line(&[(12, 3), (12, 16)]);
+            line(&[(7, 11), (12, 16), (17, 11)]);
+            line(&[(3, 17), (3, 21), (21, 21), (21, 17)]);
+        }
+        "play" => line(&[(7, 3), (21, 12), (7, 21), (7, 3)]),
+        "external" => {
+            line(&[(13, 3), (21, 3), (21, 11)]);
+            line(&[(21, 3), (10, 14)]);
+            line(&[(10, 5), (4, 5), (4, 21), (20, 21), (20, 14)]);
+        }
+        "keyboard" => {
+            box_at(2, 5, 22, 19);
+            for a in [6, 10, 14, 18] {
+                line(&[(a, 9), (a + 1, 9)]);
+                line(&[(a, 12), (a + 1, 12)]);
+            }
+            line(&[(7, 16), (17, 16)]);
+        }
+        "pin" => {
+            line(&[
+                (7, 3),
+                (17, 3),
+                (15, 6),
+                (15, 12),
+                (19, 15),
+                (5, 15),
+                (9, 12),
+                (9, 6),
+                (7, 3),
+            ]);
+            line(&[(12, 15), (12, 22)]);
+        }
+        "clear" => {
+            line(&[(3, 7), (21, 7)]);
+            line(&[(7, 7), (8, 21), (17, 21), (18, 7)]);
+            line(&[(9, 3), (15, 3)]);
+        }
+        "settings" => {
+            for y in [6, 12, 18] {
+                line(&[(3, y), (21, y)]);
+            }
+            box_at(7, 3, 10, 9);
+            box_at(14, 9, 17, 15);
+            box_at(7, 15, 10, 21);
+        }
+        _ => {
+            box_at(3, 3, 21, 21);
+            line(&[(3, 8), (21, 8)]);
+            line(&[(8, 8), (8, 21)]);
+        }
+    }
+    RestoreDC(dc, saved);
+    DeleteObject(pen);
+}
+
+#[derive(Clone)]
+struct MenuItem {
+    submenu: bool,
+    label: String,
+    icon: String,
+    checked: bool,
+    enabled: bool,
+    danger: bool,
+    dpi: u32,
+}
+thread_local! {static MENUS:std::cell::RefCell<std::collections::HashMap<usize,MenuItem>>=std::cell::RefCell::new(std::collections::HashMap::new());}
+static MENU_KEY: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0x6f000000);
+/// Append an owner-drawn native menu item. Submenus use their HMENU as `id`.
+/// # Safety
+/// `menu` must be live on this UI thread; call `menu_clear` after TrackPopupMenu.
+#[allow(clippy::too_many_arguments)]
+pub unsafe fn menu_item(
+    menu: HMENU,
+    id: usize,
+    label: &str,
+    kind: &str,
+    checked: bool,
+    enabled: bool,
+    danger: bool,
+    dpi: u32,
+    submenu: bool,
+) {
+    let info = MENUINFO {
+        cbSize: size_of::<MENUINFO>() as u32,
+        fMask: MIM_BACKGROUND,
+        hbrBack: background_brush(),
+        ..zeroed()
+    };
+    SetMenuInfo(menu, &info);
+    let key = MENU_KEY.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    MENUS.with(|items| {
+        items.borrow_mut().insert(
+            key,
+            MenuItem {
+                submenu,
+                label: label.into(),
+                icon: kind.into(),
+                checked,
+                enabled,
+                danger,
+                dpi,
+            },
+        )
+    });
+    AppendMenuW(
+        menu,
+        MF_OWNERDRAW | if submenu { MF_POPUP } else { 0 } | if enabled { 0 } else { MF_GRAYED },
+        id,
+        key as *const u16,
+    );
+}
+/// Apply native rounded regions to this process's open popup menus.
+/// # Safety
+/// Call only on the UI thread from a menu idle notification.
+pub unsafe fn menu_idle() {
+    unsafe extern "system" fn visit(hwnd: HWND, _: LPARAM) -> i32 {
+        let mut pid = 0;
+        GetWindowThreadProcessId(hwnd, &mut pid);
+        if pid == std::process::id() && class(hwnd) == "#32768" {
+            let mut r = RECT::default();
+            GetClientRect(hwnd, &mut r);
+            let key = wide("ptools.rounded-menu");
+            let dimensions = ((r.right as usize) << 16) | (r.bottom as usize & 0xffff);
+            if GetPropW(hwnd, key.as_ptr()) as usize != dimensions {
+                SetPropW(hwnd, key.as_ptr(), dimensions as HANDLE);
+                SetWindowSubclass(hwnd, Some(popup_proc), 0x4e5604, 0);
+                floating(hwnd, (12 * GetDpiForWindow(hwnd).max(96) / 96) as i32);
+            }
+        }
+        1
+    }
+    EnumWindows(Some(visit), 0);
+}
+unsafe extern "system" fn popup_proc(
+    hwnd: HWND,
+    msg: u32,
+    w: WPARAM,
+    l: LPARAM,
+    id: usize,
+    _: usize,
+) -> LRESULT {
+    let result = DefSubclassProc(hwnd, msg, w, l);
+    if msg == WM_NCDESTROY {
+        RemoveWindowSubclass(hwnd, Some(popup_proc), id);
+    }
+    result
+}
+pub fn menu_clear() {
+    MENUS.with(|items| items.borrow_mut().clear());
+}
+/// # Safety
+/// `item` must be a current WM_MEASUREITEM payload.
+pub unsafe fn menu_measure(item: &mut MEASUREITEMSTRUCT) -> bool {
+    if item.CtlType != ODT_MENU {
+        return false;
+    }
+    MENUS.with(|items| {
+        let items = items.borrow();
+        let Some(entry) = items.get(&item.itemData) else {
+            return false;
+        };
+        let s = entry.dpi.max(96);
+        item.itemWidth = 150 * s / 96;
+        item.itemHeight = 32 * s / 96;
+        true
+    })
+}
+/// # Safety
+/// `item` must be a current WM_DRAWITEM payload.
+pub unsafe fn menu_draw(item: &DRAWITEMSTRUCT) -> bool {
+    if item.CtlType != ODT_MENU {
+        return false;
+    }
+    menu_idle();
+    let entry = MENUS.with(|items| items.borrow().get(&item.itemData).cloned());
+    let Some(entry) = entry else {
+        return false;
+    };
+    let scale = |v: i32| (v * entry.dpi.max(96) as i32 + 48) / 96;
+    let dc = item.hDC;
+    let popup = WindowFromDC(dc);
+    if !popup.is_null() && class(popup) == "#32768" {
+        let mut cr = RECT::default();
+        GetClientRect(popup, &mut cr);
+        let key = wide("ptools.rounded-menu");
+        let dimensions = ((cr.right as usize) << 16) | (cr.bottom as usize & 0xffff);
+        if GetPropW(popup, key.as_ptr()) as usize != dimensions {
+            SetPropW(popup, key.as_ptr(), dimensions as HANDLE);
+            SetWindowSubclass(popup, Some(popup_proc), 0x4e5604, 0);
+            floating(popup, scale(12));
+        }
+    }
+    let glass = GlassPaint::region(popup, dc, item.rcItem);
+    let dc = glass.dc();
+    let r = item.rcItem;
+    let saved = SaveDC(dc);
+    fill(dc, &r, BACKGROUND);
+    if item.itemState & ODS_SELECTED != 0 && entry.enabled {
+        rounded(
+            dc,
+            RECT {
+                left: r.left + scale(4),
+                top: r.top + scale(1),
+                right: r.right - scale(4),
+                bottom: r.bottom - scale(1),
+            },
+            scale(7),
+            if entry.danger {
+                rgb(255, 240, 240)
+            } else {
+                SURFACE
+            },
+            None,
+        );
+    }
+    let ink = if !entry.enabled {
+        DISABLED
+    } else if entry.danger {
+        DANGER
+    } else {
+        TEXT
+    };
+    let ir = RECT {
+        left: r.left + scale(12),
+        top: r.top + scale(8),
+        right: r.left + scale(28),
+        bottom: r.top + scale(24),
+    };
+    if entry.checked {
+        let _ink = Ink::new(dc, ir);
+        let pen = CreatePen(PS_SOLID, scale(2).max(1), ACCENT);
+        let old = SelectObject(dc, pen);
+        MoveToEx(dc, ir.left, ir.top + scale(8), null_mut());
+        LineTo(dc, ir.left + scale(5), ir.top + scale(13));
+        LineTo(dc, ir.left + scale(14), ir.top + scale(3));
+        SelectObject(dc, old);
+        DeleteObject(pen);
+    } else {
+        icon(
+            dc,
+            ir,
+            &entry.icon,
+            if entry.danger { DANGER } else { MUTED },
+        );
+    }
+    let font = CreateFontW(
+        -scale(13),
+        0,
+        0,
+        0,
+        400,
+        0,
+        0,
+        0,
+        DEFAULT_CHARSET as u32,
+        0,
+        0,
+        CLEARTYPE_QUALITY as u32,
+        0,
+        wide(sans()).as_ptr(),
+    );
+    SelectObject(dc, font);
+    SetBkMode(dc, TRANSPARENT as i32);
+    SetTextColor(dc, ink);
+    let mut tr = RECT {
+        left: r.left + scale(40),
+        right: r.right - scale(if entry.submenu { 36 } else { 14 }),
+        ..r
+    };
+    draw_text(
+        dc,
+        wide(&entry.label).as_ptr(),
+        -1,
+        &mut tr,
+        DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX,
+    );
+    if entry.submenu {
+        let cr = RECT {
+            left: r.right - scale(32),
+            top: (r.top + r.bottom) / 2 - scale(5),
+            right: r.right - scale(22),
+            bottom: (r.top + r.bottom) / 2 + scale(5),
+        };
+        let _ink = Ink::new(dc, cr);
+        let pen = CreatePen(PS_SOLID, scale(1).max(1), MUTED);
+        let old = SelectObject(dc, pen);
+        MoveToEx(dc, cr.left + scale(2), cr.top, null_mut());
+        LineTo(dc, cr.right - scale(2), (cr.top + cr.bottom) / 2);
+        LineTo(dc, cr.left + scale(2), cr.bottom);
+        SelectObject(dc, old);
+        DeleteObject(pen);
+    }
+    RestoreDC(dc, saved);
+    DeleteObject(font);
+    glass.finish();
+    true
+}
+
 unsafe fn class(hwnd: HWND) -> String {
     let mut buffer = [0u16; 64];
     let n = GetClassNameW(hwnd, buffer.as_mut_ptr(), buffer.len() as i32);
@@ -97,6 +563,7 @@ pub unsafe fn window(hwnd: HWND) {
 /// # Safety
 /// `hwnd` must be a live control owned by the calling thread.
 pub unsafe fn control(hwnd: HWND) {
+    native_control(hwnd);
     if hwnd.is_null() {
         return;
     }
@@ -231,7 +698,7 @@ unsafe fn paint_selected_row(hwnd: HWND, draw: &NMCUSTOMDRAW) {
             right: left + width - 6,
             bottom: draw.rc.bottom,
         };
-        DrawTextW(
+        draw_text(
             draw.hdc,
             buffer.as_ptr(),
             -1,
@@ -340,7 +807,7 @@ unsafe extern "system" fn window_proc(
                         rect.right -= 6;
                         SetTextColor(draw.hdc, MUTED);
                         SetBkMode(draw.hdc, TRANSPARENT as i32);
-                        DrawTextW(
+                        draw_text(
                             draw.hdc,
                             buffer.as_ptr(),
                             -1,
@@ -377,7 +844,8 @@ unsafe fn paint_button(hwnd: HWND, dc: HDC, role: usize) {
     let check = matches!(style & BS_TYPEMASK as u32, x if x == BS_AUTOCHECKBOX as u32 || x == BS_CHECKBOX as u32);
     let pressed = state & BST_PUSHED != 0;
     let focused = GetFocus() == hwnd;
-    let primary = role == PRIMARY_BUTTON && !check && enabled;
+    let plain = [ACTION_BUTTON, ICON_BUTTON, TINTED_ACTION, ICON_ACTION].contains(&role);
+    let primary = [PRIMARY_BUTTON, ICON_LABEL_PRIMARY].contains(&role) && !check && enabled;
     let background = if check {
         BACKGROUND
     } else if primary {
@@ -386,10 +854,22 @@ unsafe fn paint_button(hwnd: HWND, dc: HDC, role: usize) {
         SELECTION
     } else if hover {
         RAISED
+    } else if role == TINTED_ACTION {
+        rgb(250, 252, 254)
+    } else if plain {
+        BACKGROUND
     } else {
         SURFACE
     };
-    fill(dc, &rect, if check { background } else { SURFACE });
+    fill(
+        dc,
+        &rect,
+        if role == TINTED_ACTION {
+            rgb(250, 252, 254)
+        } else {
+            BACKGROUND
+        },
+    );
     let ink = if !enabled {
         DISABLED
     } else if primary {
@@ -438,7 +918,7 @@ unsafe fn paint_button(hwnd: HWND, dc: HDC, role: usize) {
             1,
             if focused {
                 ACCENT
-            } else if primary {
+            } else if primary || plain {
                 background
             } else {
                 BORDER
@@ -446,7 +926,8 @@ unsafe fn paint_button(hwnd: HWND, dc: HDC, role: usize) {
         );
         let old_brush = SelectObject(dc, brush);
         let old_pen = SelectObject(dc, pen);
-        let radius = (rect.bottom - rect.top) / 2;
+        let radius =
+            ((rect.bottom - rect.top) * 5 / 9).min(20 * GetDpiForWindow(hwnd).max(96) as i32 / 96);
         RoundRect(
             dc,
             rect.left,
@@ -460,29 +941,229 @@ unsafe fn paint_button(hwnd: HWND, dc: HDC, role: usize) {
         SelectObject(dc, old_brush);
         DeleteObject(pen);
         DeleteObject(brush);
+        glass::surface(
+            dc,
+            rect,
+            radius / 2,
+            background,
+            if primary || plain { None } else { Some(BORDER) },
+        );
     }
     if pressed {
         OffsetRect(&mut text_rect, 1, 1);
     }
-    DrawTextW(
-        dc,
-        label.as_ptr(),
-        -1,
-        &mut text_rect,
-        DT_SINGLELINE
-            | DT_VCENTER
-            | DT_END_ELLIPSIS
-            | DT_NOPREFIX
-            | if check { DT_LEFT } else { DT_CENTER },
-    );
-    if focused {
-        let focus = RECT {
-            left: 3,
-            top: 3,
-            right: rect.right - 3,
-            bottom: rect.bottom - 3,
+    let label_text = String::from_utf16_lossy(&label[..label.len().saturating_sub(1)]);
+    if let Some((name, key)) = label_text.split_once('\t') {
+        let inset = (rect.bottom * 2 / 5).max(10);
+        text_rect.left = inset;
+        text_rect.right = rect.right - inset;
+        if primary && !name.contains("录制") {
+            let n = (rect.bottom - rect.top) * 4 / 9;
+            let ir = RECT {
+                left: inset,
+                top: (rect.bottom - n) / 2,
+                right: inset + n,
+                bottom: (rect.bottom + n) / 2,
+            };
+            icon(
+                dc,
+                ir,
+                if name.contains("复制") {
+                    "copy"
+                } else if name.contains("执行") {
+                    "refresh"
+                } else {
+                    "play"
+                },
+                ink,
+            );
+            text_rect.left += n + inset / 2;
+        }
+        let dpi = GetDpiForWindow(hwnd).max(96) as i32;
+        let label_font = if plain {
+            CreateFontW(
+                -(12 * dpi / 96),
+                0,
+                0,
+                0,
+                400,
+                0,
+                0,
+                0,
+                DEFAULT_CHARSET as u32,
+                0,
+                0,
+                CLEARTYPE_QUALITY as u32,
+                0,
+                wide(sans()).as_ptr(),
+            )
+        } else {
+            null_mut()
         };
-        frame(dc, &focus, if primary { BACKGROUND } else { ACCENT });
+        let previous_font = if !label_font.is_null() {
+            SelectObject(dc, label_font)
+        } else {
+            null_mut()
+        };
+        if role == ICON_ACTION {
+            let n = 16 * dpi / 96;
+            let ir = RECT {
+                left: text_rect.left,
+                top: (rect.bottom - n) / 2,
+                right: text_rect.left + n,
+                bottom: (rect.bottom + n) / 2,
+            };
+            icon(
+                dc,
+                ir,
+                if name.contains("管理员") {
+                    "shield"
+                } else if name.contains("复制") {
+                    "copy"
+                } else if name.contains("清空") {
+                    "clear"
+                } else {
+                    "external"
+                },
+                MUTED,
+            );
+            text_rect.left += n + 8 * dpi / 96;
+        }
+        let mut rr = text_rect;
+        if !key.is_empty() {
+            let kf = CreateFontW(
+                -(11 * dpi / 96),
+                0,
+                0,
+                0,
+                500,
+                0,
+                0,
+                0,
+                DEFAULT_CHARSET as u32,
+                0,
+                0,
+                CLEARTYPE_QUALITY as u32,
+                0,
+                wide(mono()).as_ptr(),
+            );
+            let old = SelectObject(dc, kf);
+            let k = wide(key);
+            let mut size = SIZE::default();
+            GetTextExtentPoint32W(dc, k.as_ptr(), k.len() as i32 - 1, &mut size);
+            SelectObject(dc, old);
+            DeleteObject(kf);
+            rr.right -= size.cx
+                + if primary {
+                    24 * dpi / 96
+                } else {
+                    12 * dpi / 96
+                };
+        }
+        draw_text(
+            dc,
+            wide(name).as_ptr(),
+            -1,
+            &mut rr,
+            DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX,
+        );
+        if !label_font.is_null() {
+            SelectObject(dc, previous_font);
+            DeleteObject(label_font);
+        }
+        if !key.is_empty() {
+            let key_font = CreateFontW(
+                -(11 * dpi / 96),
+                0,
+                0,
+                0,
+                500,
+                0,
+                0,
+                0,
+                DEFAULT_CHARSET as u32,
+                0,
+                0,
+                CLEARTYPE_QUALITY as u32,
+                0,
+                wide(mono()).as_ptr(),
+            );
+            let previous = SelectObject(dc, key_font);
+            SetTextColor(dc, if primary { BACKGROUND } else { MUTED });
+            let mut kr = text_rect;
+            if primary {
+                let k = wide(key);
+                let mut size = SIZE::default();
+                GetTextExtentPoint32W(dc, k.as_ptr(), k.len().saturating_sub(1) as i32, &mut size);
+                kr.left = kr.right - size.cx - 12 * dpi / 96;
+                kr.top = (rect.bottom - 18 * dpi / 96) / 2;
+                kr.bottom = kr.top + 18 * dpi / 96;
+                rounded(dc, kr, 4 * dpi / 96, rgb(51, 141, 233), None);
+            }
+            draw_text(
+                dc,
+                wide(key).as_ptr(),
+                -1,
+                &mut kr,
+                DT_SINGLELINE
+                    | DT_VCENTER
+                    | DT_NOPREFIX
+                    | if primary { DT_CENTER } else { DT_RIGHT },
+            );
+            SelectObject(dc, previous);
+            DeleteObject(key_font);
+        }
+    } else if [ICON_LABEL_PRIMARY, ICON_LABEL_SECONDARY].contains(&role) {
+        let kind = if label_text.contains("贴到") {
+            "pin"
+        } else if label_text.contains("复制") {
+            "copy"
+        } else {
+            "download"
+        };
+        let dpi = GetDpiForWindow(hwnd).max(96) as i32;
+        icon_label(
+            dc,
+            rect,
+            kind,
+            &label_text,
+            16 * dpi / 96,
+            7 * dpi / 96,
+            ink,
+        );
+    } else if role == ICON_BUTTON {
+        let inset = (rect.bottom / 4).max(3);
+        let ir = RECT {
+            left: inset,
+            top: inset,
+            right: rect.right - inset,
+            bottom: rect.bottom - inset,
+        };
+        icon(dc, ir, &label_text, ink);
+    } else {
+        draw_text(
+            dc,
+            label.as_ptr(),
+            -1,
+            &mut text_rect,
+            DT_SINGLELINE
+                | DT_VCENTER
+                | DT_END_ELLIPSIS
+                | DT_NOPREFIX
+                | if check { DT_LEFT } else { DT_CENTER },
+        );
+    }
+    if focused
+        && state & BST_FOCUS != 0
+        && SendMessageW(hwnd, WM_QUERYUISTATE, 0, 0) & UISF_HIDEFOCUS as isize == 0
+    {
+        let f = RECT {
+            left: 2,
+            top: 2,
+            right: rect.right - 2,
+            bottom: rect.bottom - 2,
+        };
+        frame(dc, &f, if primary { BACKGROUND } else { ACCENT });
     }
     RestoreDC(dc, saved);
 }
@@ -503,7 +1184,9 @@ unsafe extern "system" fn button_proc(
             } else {
                 w as HDC
             };
-            paint_button(hwnd, dc, role);
+            let glass = GlassPaint::new(hwnd, dc);
+            paint_button(hwnd, glass.dc(), role);
+            glass.finish();
             if msg == WM_PAINT {
                 EndPaint(hwnd, &ps);
             }
@@ -532,4 +1215,61 @@ unsafe extern "system" fn button_proc(
         _ => {}
     }
     DefSubclassProc(hwnd, msg, w, l)
+}
+
+/// GDI text with an explicit opaque foreground on a translucent material.
+/// # Safety
+/// Arguments have the same requirements as Win32 DrawTextW.
+pub unsafe fn draw_text(
+    dc: HDC,
+    value: *const u16,
+    length: i32,
+    rect: *mut RECT,
+    flags: u32,
+) -> i32 {
+    let _ink = Ink::new(dc, *rect);
+    DrawTextW(dc, value, length, rect, flags)
+}
+/// Center an icon and label as one measured group, at any DPI.
+/// # Safety
+/// The DC and selected font must be live.
+pub unsafe fn icon_label(
+    dc: HDC,
+    rect: RECT,
+    kind: &str,
+    label: &str,
+    icon_size: i32,
+    gap: i32,
+    color: u32,
+) {
+    let value = wide(label);
+    let mut extent = SIZE::default();
+    GetTextExtentPoint32W(dc, value.as_ptr(), value.len() as i32 - 1, &mut extent);
+    let left = rect.left + (rect.right - rect.left - icon_size - gap - extent.cx) / 2;
+    let cy = (rect.top + rect.bottom) / 2;
+    icon(
+        dc,
+        RECT {
+            left,
+            top: cy - icon_size / 2,
+            right: left + icon_size,
+            bottom: cy + (icon_size + 1) / 2,
+        },
+        kind,
+        color,
+    );
+    let mut tr = RECT {
+        left: left + icon_size + gap,
+        right: left + icon_size + gap + extent.cx,
+        ..rect
+    };
+    SetBkMode(dc, TRANSPARENT as i32);
+    SetTextColor(dc, color);
+    draw_text(
+        dc,
+        value.as_ptr(),
+        -1,
+        &mut tr,
+        DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX,
+    );
 }
