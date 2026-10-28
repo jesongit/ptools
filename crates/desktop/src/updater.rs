@@ -299,6 +299,17 @@ fn safe_file(name: &str) -> Result<&Path> {
     Ok(path)
 }
 
+/// Exercise the actual updater's package policy without updating an installation.
+pub fn verify_package(archive: &Path, stage: &Path) -> Result<()> {
+    fs::create_dir(stage).map_err(|e| format!("无法创建独立校验目录：{e}"))?;
+    let result = fs::read(archive)
+        .map_err(|e| e.to_string())
+        .and_then(|bytes| extract(bytes, stage));
+    let cleanup = fs::remove_dir_all(stage).map_err(|e| e.to_string());
+    result?;
+    cleanup
+}
+
 fn extract(bytes: Vec<u8>, stage: &Path) -> Result<Vec<String>> {
     let mut archive =
         zip::ZipArchive::new(std::io::Cursor::new(bytes)).map_err(|_| "更新软件包不是有效 ZIP")?;

@@ -45,6 +45,12 @@ fn run() -> Result<()> {
             Ok(None)
         }
     };
+    if let Some(archive) = value("--verify-update-package")? {
+        let stage = value("--verify-stage")?.ok_or("缺少独立校验目录 --verify-stage")?;
+        updater::verify_package(std::path::Path::new(&archive), std::path::Path::new(&stage))?;
+        println!("更新包路径、清单与完整性检查通过");
+        return Ok(());
+    }
     let exe_dir = std::env::current_exe()
         .map_err(|e| e.to_string())?
         .parent()

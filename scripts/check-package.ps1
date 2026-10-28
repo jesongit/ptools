@@ -18,6 +18,8 @@ function Invoke-Packaged([string[]]$Arguments) {
     if($process.ExitCode -ne 0) { throw "Packaged command failed: $output $errorText" }
     return $output
 }
+$null=Invoke-Packaged @('--verify-update-package',([IO.Path]::GetFullPath($archive)),'--verify-stage',(Join-Path $destination 'updater-policy-check'))
+Write-Output 'PASS: full ZIP is accepted by the real updater extraction policy'
 $doctor=Invoke-Packaged @('--doctor') | ConvertFrom-Json
 if(($doctor.plugins.id | Sort-Object) -join ',' -ne 'applications,capture') { throw 'Bundled plugin initialization failed' }
 if(Test-Path -LiteralPath (Join-Path $destination 'plugins/uninstaller')) { throw 'Archive still contains the retired native uninstaller plugin' }

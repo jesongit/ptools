@@ -2,7 +2,7 @@
 param([string]$PackageRoot='', [switch]$Daily)
 $ErrorActionPreference='Stop'
 $projectRoot=Split-Path -Parent $PSScriptRoot
-if(-not $PackageRoot){$PackageRoot=Join-Path $projectRoot 'dist/release-0.2.0/ptools'}
+if(-not $PackageRoot){$PackageRoot=Join-Path $projectRoot 'dist/ptools'}
 $report=Join-Path $projectRoot ('artifacts/modern-ui-'+(Get-Date -Format 'yyyyMMdd-HHmmss'))
 New-Item -ItemType Directory -Force -Path $report | Out-Null
 Add-Type -AssemblyName System.Windows.Forms,System.Drawing
