@@ -91,6 +91,9 @@ pub struct Cache {
 #[serde(default)]
 pub struct Settings {
     pub hotkey: String,
+    pub command_hotkey: String,
+    pub calculator_history: Vec<String>,
+    pub calculator_grouping: bool,
     pub disabled_plugins: BTreeSet<String>,
     pub usage: BTreeMap<String, Usage>,
     #[serde(default)]
@@ -104,6 +107,9 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             hotkey: "Alt+Space".into(),
+            command_hotkey: String::new(),
+            calculator_history: vec![],
+            calculator_grouping: false,
             disabled_plugins: BTreeSet::new(),
             usage: BTreeMap::new(),
             plugin_hotkeys: BTreeMap::new(),

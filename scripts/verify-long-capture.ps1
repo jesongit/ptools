@@ -1,4 +1,4 @@
-param([string]$Executable='')
+param([string]$Executable='', [switch]$AutoOnly)
 $ErrorActionPreference='Stop'
 $projectRoot=Split-Path -Parent $PSScriptRoot
 if(-not $Executable) { $Executable=Join-Path $projectRoot 'dist/ptools/plugins/capture/ptools-capture.exe' }
@@ -56,6 +56,15 @@ public static class CaptureLongWin {
   [DllImport("user32.dll")] public static extern IntPtr SetThreadDpiAwarenessContext(IntPtr context);
   [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
   [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
+  [DllImport("kernel32.dll")] static extern uint GetCurrentThreadId();
+  [DllImport("user32.dll")] static extern bool AttachThreadInput(uint a,uint b,bool attach);
+  public static bool FocusFixture(IntPtr h) {
+    uint current=GetCurrentThreadId(),foreground=GetWindowThreadProcessId(GetForegroundWindow(),out uint ignored),target=GetWindowThreadProcessId(h,out ignored);
+    bool a=foreground!=0&&foreground!=current&&AttachThreadInput(current,foreground,true);
+    bool b=target!=current&&target!=foreground&&AttachThreadInput(current,target,true);
+    try {SetForegroundWindow(h);return GetForegroundWindow()==h;}
+    finally {if(b)AttachThreadInput(current,target,false);if(a)AttachThreadInput(current,foreground,false);}
+  }
   [DllImport("user32.dll")] public static extern uint GetClipboardSequenceNumber();
   [DllImport("user32.dll")] public static extern short GetAsyncKeyState(int key);
   [DllImport("user32.dll")] private static extern uint SendInput(uint count,INPUT[] input,int size);
@@ -129,6 +138,7 @@ public sealed class CaptureScrollFixture : IDisposable {
     finally {if(pixelHandle.IsAllocated) pixelHandle.Free();CaptureLongWin.UnregisterClass(name,instance);CaptureLongWin.SetThreadDpiAwarenessContext(dpi);}
   }
   private IntPtr OnMessage(IntPtr h,uint m,IntPtr w,IntPtr l) {
+    if(m==0x020a) {int delta=(short)(w.ToInt64()>>16);offset=Math.Clamp(offset-delta/2,0,contentHeight-height);CaptureLongWin.InvalidateRect(h,IntPtr.Zero,false);CaptureLongWin.UpdateWindow(h);return IntPtr.Zero;}
     if(m==0x8001) {offset=w.ToInt32();CaptureLongWin.InvalidateRect(h,IntPtr.Zero,false);CaptureLongWin.UpdateWindow(h);return IntPtr.Zero;}
     if(m==0x000f) {
       IntPtr dc=CaptureLongWin.BeginPaint(h,out var paint);
@@ -141,6 +151,7 @@ public sealed class CaptureScrollFixture : IDisposable {
     return CaptureLongWin.DefWindowProc(h,m,w,l);
   }
   public void SetOffset(int value) {if(value<0 || value+height>contentHeight) throw new ArgumentOutOfRangeException("value");CaptureLongWin.Send(Hwnd,0x8001,value);}
+  public int Offset {get {return System.Threading.Volatile.Read(ref offset);}}
   public static long Mismatches(IntPtr actual,int stride,int width,int height,int cropX,int cropY) {
     long different=0;var row=new int[width];
     for(int y=0;y<height;y++) {Marshal.Copy(IntPtr.Add(actual,y*stride),row,0,width);for(int x=0;x<width;x++) if((unchecked((uint)row[x])&0xffffffu)!=(Color(x+cropX,y+cropY)&0xffffffu)) different++;}
@@ -186,11 +197,11 @@ function UI-Evidence {
         $edgeGraphics.CopyFromScreen($script:region.Left-1,[int](($script:region.Top+$script:region.Bottom)/2),0,0,$edge.Size)
         $edgeColor=$edge.GetPixel(0,0).ToArgb() -band 0xffffff;$ink=@()
         for($row=0;$row -lt 5;$row++) {
-            $pixels=0;$expected=if($row -eq 0) {0x191b1e} else {0xf0eee8}
+            $pixels=0;$expected=if($row -eq 0) {0xffffff} else {0x1d1d1f}
             for($y=$pad+$row*$cell+4;$y -lt $pad+($row+1)*$cell-4;$y++) {for($x=$left+4;$x -lt $left+$cell-4;$x++) {if(($bitmap.GetPixel($x,$y).ToArgb() -band 0xffffff) -eq $expected) {$pixels++}}}
             $ink+=$pixels
         }
-        @{visible=($edgeColor -eq 0xf4a13b -and @($ink | Where-Object {$_ -gt 0}).Count -eq 5);frame_rgb=$edgeColor;icon_ink_pixels=$ink}
+        @{visible=($edgeColor -eq 0x0071e3 -and @($ink | Where-Object {$_ -gt 0}).Count -eq 5);frame_rgb=$edgeColor;icon_ink_pixels=$ink}
     } finally {$graphics.Dispose();$bitmap.Dispose();$edgeGraphics.Dispose();$edge.Dispose()}
 }
 function Check-VisibleUI([string]$Name) {
@@ -260,7 +271,7 @@ function Keyboard-Finish([bool]$Cancel=$false) {
     foreach($modifier in @(0x10,0x11,0x12,0x5b,0x5c)) {if([CaptureLongWin]::GetAsyncKeyState($modifier) -lt 0) {throw 'A modifier is held; stopped the keyboard check to avoid interfering with user input'}}
     $key=if($Cancel) {27} else {13}
     if([CaptureLongWin]::GetAsyncKeyState($key) -lt 0) {throw 'The tested key is held; stopped the keyboard check to avoid interfering with user input'}
-    [void][CaptureLongWin]::SetForegroundWindow($fixture.Hwnd)
+    [void][CaptureLongWin]::FocusFixture($fixture.Hwnd)
     Check ([CaptureLongWin]::GetForegroundWindow() -eq $fixture.Hwnd) 'Keyboard check has focus on our private scrolling window'
     [CaptureLongWin]::Key($key)
 }
@@ -297,6 +308,19 @@ try {
     $fixtureY=$work.Top+80;$fixtureHeight=[Math]::Min(460,$work.Height-160)
     if($work.Width -lt 800 -or $fixtureHeight -lt 240) {throw 'The private long capture fixture requires a work area of at least 800 by 400 physical pixels'}
     $narrow=[Math]::Min(720,[int]($work.Width/3))
+    if($AutoOnly){
+        Start-Long 'auto-scroll' ($work.Left+32) $narrow 'right-outside'
+        [void][CaptureLongWin]::FocusFixture($fixture.Hwnd)
+        [void][CaptureLongWin]::Send($overlay,0x111,207)
+        Wait-For {$fixture.Offset-ge240} 'automatic wheel messages scroll the target window' 6000
+        [void][CaptureLongWin]::Send($overlay,0x111,206)
+        Start-Sleep -Milliseconds 1200
+        $offset=$fixture.Offset
+        Check ($offset-ge240) 'Auto-scroll can be stopped and retains the captured position'
+        Copy-And-Check 'auto-scroll' $offset
+        $results.status='passed'
+        return
+    }
     Start-Long 'paused' ($work.Left+32) $narrow 'right-outside'
     Panel-Click 204;$fixture.SetOffset(120);Start-Sleep -Milliseconds 1200;Snapshot 'paused-after-scroll.png'
     Copy-And-Check 'paused' 0

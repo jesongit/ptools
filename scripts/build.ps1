@@ -49,6 +49,12 @@ try {
     Copy-Item -LiteralPath (Join-Path $projectRoot 'docs/quick-input.md') -Destination $packageRoot -Force
     Copy-Item -LiteralPath (Join-Path $projectRoot 'docs/updating.md') -Destination $packageRoot -Force
     Copy-Item -LiteralPath (Join-Path $projectRoot 'docs/ui-style-guide.md') -Destination $packageRoot -Force
+    foreach($name in @('PRODUCT.md','DESIGN.md')) { Copy-Item -LiteralPath (Join-Path $projectRoot $name) -Destination $packageRoot -Force }
+    Copy-Item -LiteralPath (Join-Path $projectRoot "docs/releases/v$releaseVersion.md") -Destination (Join-Path $packageRoot 'release-notes.md') -Force
+    $readmePath=Join-Path $packageRoot 'README.md'
+    (Get-Content -LiteralPath $readmePath -Raw).Replace("docs/releases/v$releaseVersion.md",'release-notes.md').Replace('docs/','') | Set-Content -LiteralPath $readmePath -Encoding utf8NoBOM
+    $stylePath=Join-Path $packageRoot 'ui-style-guide.md'
+    (Get-Content -LiteralPath $stylePath -Raw).Replace('../PRODUCT.md','PRODUCT.md').Replace("releases/v$releaseVersion.md",'release-notes.md') | Set-Content -LiteralPath $stylePath -Encoding utf8NoBOM
     $verification=Join-Path $projectRoot 'docs/verification.md'
     if(Test-Path -LiteralPath $verification) { Copy-Item -LiteralPath $verification -Destination $packageRoot -Force }
     $archive = Join-Path $distributionRoot "ptools-$releaseVersion-windows-x64.zip"
@@ -56,6 +62,7 @@ try {
     $packageFiles=@((Join-Path $packageRoot 'ptools.exe'), (Join-Path $packageRoot 'plugins'), (Join-Path $packageRoot 'README.md'), (Join-Path $packageRoot 'plugin-development.md'), (Join-Path $packageRoot 'native-tools.md'), (Join-Path $packageRoot 'windows-launcher.md'), (Join-Path $packageRoot 'quick-input.md'), (Join-Path $packageRoot 'ui-style-guide.md'), (Join-Path $packageRoot 'LICENSE'), (Join-Path $packageRoot 'THIRD_PARTY_NOTICES.txt'))
     if(Test-Path -LiteralPath $verification) { $packageFiles+=(Join-Path $packageRoot 'verification.md') }
     $packageFiles+=(Join-Path $packageRoot 'updating.md')
+    $packageFiles+=@('PRODUCT.md','DESIGN.md','release-notes.md') | ForEach-Object {Join-Path $packageRoot $_}
     Compress-Archive -Path $packageFiles -DestinationPath $archive -Force
     $pluginArchive = Join-Path $distributionRoot 'applications.zip'
     Compress-Archive -Path (Join-Path $pluginRoot '*') -DestinationPath $pluginArchive -Force

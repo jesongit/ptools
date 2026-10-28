@@ -350,6 +350,31 @@ fn run_with_limits(
     })
 }
 
+/// Encode a literal command for a separate interactive PowerShell window.
+pub fn encode_text(text: &str) -> String {
+    const DIGITS: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let bytes: Vec<u8> = text.encode_utf16().flat_map(u16::to_le_bytes).collect();
+    let mut result = String::new();
+    for chunk in bytes.chunks(3) {
+        let a = chunk[0] as usize;
+        let b = chunk.get(1).copied().unwrap_or(0) as usize;
+        let c = chunk.get(2).copied().unwrap_or(0) as usize;
+        result.push(DIGITS[a >> 2] as char);
+        result.push(DIGITS[((a & 3) << 4) | (b >> 4)] as char);
+        result.push(if chunk.len() > 1 {
+            DIGITS[((b & 15) << 2) | (c >> 6)] as char
+        } else {
+            '='
+        });
+        result.push(if chunk.len() > 2 {
+            DIGITS[c & 63] as char
+        } else {
+            '='
+        });
+    }
+    result
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

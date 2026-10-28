@@ -28,6 +28,8 @@ use windows_sys::Win32::{
     },
 };
 
+mod modern;
+
 const WM_SHOW: u32 = WM_APP + 1;
 const WM_WORK: u32 = WM_APP + 2;
 const WM_TRAY: u32 = WM_APP + 3;
@@ -92,6 +94,7 @@ enum Action {
     Toggle(String),
     Uninstall(String),
     SetHotkey(String),
+    RecordHotkey(modern::HotkeyTarget),
     OpenData,
     OpenLog,
     ResetHistory,
@@ -127,6 +130,7 @@ struct ResultPanel {
 }
 
 struct State {
+    modern: modern::Modern,
     gesture: Option<crate::gesture::Gesture>,
     sessions: crate::interactive::Sessions,
     plugin_hotkeys: HashMap<i32, (String, String)>,
@@ -273,6 +277,7 @@ pub fn run(
         let (tx, rx) = mpsc::channel();
         let background = CreateSolidBrush(theme::BACKGROUND);
         let mut app = Box::new(State {
+            modern: Default::default(),
             gesture: None,
             sessions: Default::default(),
             plugin_hotkeys: HashMap::new(),
@@ -411,12 +416,9 @@ pub fn run(
 }
 
 unsafe fn register_hotkey(hwnd: HWND, name: &str) -> bool {
-    let modifiers = match name {
-        "Ctrl+Alt+Space" => MOD_CONTROL | MOD_ALT,
-        "Ctrl+Space" => MOD_CONTROL,
-        _ => MOD_ALT,
-    };
-    RegisterHotKey(hwnd, HOTKEY_ID, modifiers | MOD_NOREPEAT, VK_SPACE as u32) != 0
+    crate::interactive::hotkey(name).is_some_and(|(modifiers, key)| {
+        RegisterHotKey(hwnd, HOTKEY_ID, modifiers | MOD_NOREPEAT, key) != 0
+    })
 }
 
 unsafe fn sync_plugin_hotkeys(hwnd: HWND) {
@@ -552,7 +554,7 @@ unsafe fn show(hwnd: HWND) {
     info.cbSize = size_of::<MONITORINFO>() as u32;
     GetMonitorInfoW(monitor, &mut info);
     let work = info.rcWork;
-    let width = px(s, 660).min(work.right - work.left - 20);
+    let width = px(s, 760).min(work.right - work.left - 20);
     let mut rect: RECT = zeroed();
     GetWindowRect(hwnd, &mut rect);
     let height = rect.bottom - rect.top;
@@ -577,6 +579,7 @@ unsafe fn show(hwnd: HWND) {
 }
 
 unsafe fn hide(hwnd: HWND, restore: bool) {
+    modern::cancel_recording(hwnd);
     trace(hwnd, if restore { "hide-restore" } else { "hide" });
     let previous = (*state(hwnd)).previous_window;
     ShowWindow(hwnd, SW_HIDE);
@@ -614,8 +617,13 @@ unsafe fn layout(hwnd: HWND) {
     } else {
         px(s, 58) * count
     };
-    let width = px(s, 660).min(work.right - work.left - 20).max(1);
-    let height = (px(s, 116) + list_height + 2)
+    let width = px(s, 760).min(work.right - work.left - 20).max(1);
+    let minimum = if (*s).panel.as_ref().is_some_and(|p| !p.terminal) {
+        580
+    } else {
+        520
+    };
+    let height = (px(s, minimum).max(px(s, 104) + list_height + 2))
         .min(work.bottom - work.top - 20)
         .max(1);
     SetWindowPos(
@@ -648,55 +656,53 @@ unsafe fn position_children(hwnd: HWND) {
     let mut rect: RECT = zeroed();
     GetClientRect(hwnd, &mut rect);
     let width = rect.right;
-    let list_height = (rect.bottom - px(s, 116)).max(0);
+    let split = width * 60 / 100;
     MoveWindow(
         (*s).edit,
-        px(s, 56),
-        px(s, 24),
-        width - px(s, 116),
+        px(s, 52),
+        px(s, 16),
+        width - px(s, 112),
         px(s, 34),
         1,
     );
     MoveWindow(
         (*s).button,
         width - px(s, 48),
-        px(s, 22),
+        px(s, 16),
         px(s, 32),
-        px(s, 34),
+        px(s, 32),
         1,
     );
     MoveWindow(
         (*s).list,
-        px(s, 10),
-        px(s, 80),
-        width - px(s, 20),
-        list_height,
-        1,
-    );
-    MoveWindow(
-        (*s).copy_button,
-        width - px(s, 126),
-        px(s, 88),
-        px(s, 100),
-        px(s, 32),
+        px(s, 12),
+        px(s, 76),
+        split - px(s, 24),
+        (rect.bottom - px(s, 122)).max(1),
         1,
     );
     MoveWindow(
         (*s).output_status,
-        px(s, 26),
-        px(s, 119),
-        width - px(s, 54),
+        px(s, 24),
+        px(s, 115),
+        split - px(s, 48),
         px(s, 22),
         1,
     );
+    let terminal = (*s).panel.as_ref().is_some_and(|p| p.terminal);
     MoveWindow(
         (*s).output,
-        px(s, 28),
-        px(s, 155),
-        (width - px(s, 58)).max(1),
-        (rect.bottom - px(s, 218)).max(1),
+        px(s, 24),
+        px(s, 149),
+        split - px(s, 48),
+        if terminal {
+            (rect.bottom - px(s, 203)).max(1)
+        } else {
+            px(s, 52)
+        },
         1,
     );
+    modern::sync(hwnd);
     if let Some(panel) = &(*s).panel {
         let mut rect: RECT = zeroed();
         GetClientRect((*s).output, &mut rect);
@@ -752,7 +758,15 @@ fn result_panel(state: &State) -> Option<ResultPanel> {
                 ("例如：(18 + 2) * 3".into(), None, false)
             } else {
                 match crate::calculator::evaluate(expression) {
-                    Ok(value) => (value.clone(), Some(value), false),
+                    Ok(value) => (
+                        if state.settings.calculator_grouping {
+                            modern::grouped(&value)
+                        } else {
+                            value.clone()
+                        },
+                        Some(value),
+                        false,
+                    ),
                     Err(error) => (error, None, true),
                 }
             };
@@ -881,6 +895,7 @@ unsafe fn update_result_panel(hwnd: HWND) {
     (*s).panel = panel;
 }
 
+#[allow(clippy::needless_borrow)]
 unsafe fn rebuild(hwnd: HWND) {
     let s = state(hwnd);
     update_result_panel(hwnd);
@@ -1059,6 +1074,50 @@ unsafe fn rebuild(hwnd: HWND) {
                 },
                 Action::ToggleUpdateCheck,
             ));
+            rows.push(command(
+                "录制搜索快捷键",
+                &(*s).settings.hotkey,
+                "热键",
+                Action::RecordHotkey(modern::HotkeyTarget::Search),
+            ));
+            rows.push(command(
+                "命令模式唤醒",
+                if (&(*s).settings.command_hotkey).is_empty() {
+                    "尚未设置"
+                } else {
+                    &(*s).settings.command_hotkey
+                },
+                "热键",
+                Action::RecordHotkey(modern::HotkeyTarget::Command),
+            ));
+            {
+                let (plugins, _) = discover_plugins(&(*s).paths.plugins);
+                for plugin in plugins {
+                    for action in plugin.manifest.actions {
+                        let key = format!("{}:{}", plugin.manifest.id, action.id);
+                        let current = (*s)
+                            .settings
+                            .plugin_hotkeys
+                            .get(&key)
+                            .cloned()
+                            .or(action.hotkey)
+                            .unwrap_or_default();
+                        rows.push(command(
+                            &format!("快捷键：{}", action.title),
+                            if current.is_empty() {
+                                "未绑定"
+                            } else {
+                                &current
+                            },
+                            "热键",
+                            Action::RecordHotkey(modern::HotkeyTarget::Plugin(
+                                plugin.manifest.id.clone(),
+                                action.id,
+                            )),
+                        ));
+                    }
+                }
+            }
             for hotkey in ["Alt+Space", "Ctrl+Alt+Space", "Ctrl+Space"] {
                 let current = (*s).settings.hotkey == hotkey;
                 rows.push(command(
@@ -1293,6 +1352,7 @@ unsafe fn copy_result(hwnd: HWND) {
     else {
         return;
     };
+    modern::remember_calculation(hwnd);
     let value = wide(&text);
     let memory = GlobalAlloc(GMEM_MOVEABLE, value.len() * size_of::<u16>());
     let error = if memory.is_null() {
@@ -1487,6 +1547,7 @@ unsafe fn act(hwnd: HWND, action: Action) {
                 show(hwnd);
             }
         }
+        Action::RecordHotkey(target) => modern::record(hwnd, target),
         Action::Home => navigate(hwnd, Page::Home),
         Action::Plugins => navigate(hwnd, Page::Plugins),
         Action::Settings => navigate(hwnd, Page::Settings),
@@ -1911,8 +1972,8 @@ unsafe fn draw_row(hwnd: HWND, draw: &DRAWITEMSTRUCT) {
             rect.top + px(s, 2),
             rect.right,
             rect.bottom - px(s, 2),
-            px(s, 3),
-            px(s, 3),
+            px(s, 12),
+            px(s, 12),
         );
         SelectObject(draw.hDC, old_pen);
         SelectObject(draw.hDC, old_brush);
@@ -2006,169 +2067,12 @@ unsafe fn draw_row(hwnd: HWND, draw: &DRAWITEMSTRUCT) {
     }
 }
 
-#[allow(clippy::needless_borrow)]
 unsafe fn paint(hwnd: HWND) {
-    let s = state(hwnd);
-    let mut ps: PAINTSTRUCT = zeroed();
-    let dc = BeginPaint(hwnd, &mut ps);
-    let mut client: RECT = zeroed();
-    GetClientRect(hwnd, &mut client);
-    FillRect(dc, &ps.rcPaint, (*s).background);
-    theme::frame(dc, &client, theme::BORDER);
-    theme::fill(
-        dc,
-        &RECT {
-            left: px(s, 16),
-            top: client.bottom - px(s, 37),
-            right: client.right - px(s, 16),
-            bottom: client.bottom - px(s, 36),
-        },
-        theme::BORDER,
-    );
-    if let Some(panel) = &(*s).panel {
-        draw_text(
-            dc,
-            if panel.terminal { ">" } else { "=" },
-            RECT {
-                left: px(s, 20),
-                top: px(s, 24),
-                right: px(s, 46),
-                bottom: px(s, 58),
-            },
-            (*s).search_font,
-            theme::ACCENT,
-            DT_SINGLELINE | DT_CENTER | DT_VCENTER,
-        );
-    } else {
-        let pen = CreatePen(PS_SOLID, px(s, 2).max(1), theme::ACCENT);
-        let old_pen = SelectObject(dc, pen);
-        let old_brush = SelectObject(dc, GetStockObject(NULL_BRUSH));
-        Ellipse(dc, px(s, 23), px(s, 30), px(s, 39), px(s, 46));
-        MoveToEx(dc, px(s, 37), px(s, 44), null_mut());
-        LineTo(dc, px(s, 44), px(s, 51));
-        SelectObject(dc, old_pen);
-        SelectObject(dc, old_brush);
-        DeleteObject(pen);
-    }
-    let line_brush = CreateSolidBrush(theme::BORDER);
-    let line = RECT {
-        left: px(s, 16),
-        top: px(s, 75),
-        right: client.right - px(s, 16),
-        bottom: px(s, 76),
-    };
-    FillRect(dc, &line, line_brush);
-    DeleteObject(line_brush);
-    if let Some(panel) = &(*s).panel {
-        let rect = RECT {
-            left: px(s, 16),
-            top: px(s, 84),
-            right: client.right - px(s, 16),
-            bottom: client.bottom - px(s, 48),
-        };
-        theme::fill(dc, &rect, theme::SURFACE);
-        theme::frame(dc, &rect, theme::BORDER);
-        draw_text(
-            dc,
-            &panel.title,
-            RECT {
-                left: px(s, 26),
-                top: px(s, 90),
-                right: client.right - px(s, 140),
-                bottom: px(s, 117),
-            },
-            (*s).font,
-            if panel.error {
-                theme::DANGER
-            } else {
-                theme::TEXT
-            },
-            DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS,
-        );
-    } else if (*s).rows.is_empty() {
-        let empty = if !matches!((*s).page, Page::Home) {
-            "这里暂时没有内容"
-        } else if !(&(*s).input.text).is_empty() {
-            "没有找到应用 · 输入“刷新”更新索引"
-        } else if (*s).index.is_empty() {
-            if (*s).busy {
-                "正在发现你的应用…"
-            } else {
-                "还没有启动入口 · 输入“插件”安装插件"
-            }
-        } else {
-            "试试设备管理器、显示设置或应用名称。"
-        };
-        let rect = RECT {
-            left: px(s, 24),
-            top: px(s, 84),
-            right: client.right - px(s, 24),
-            bottom: client.bottom - px(s, 40),
-        };
-        draw_text(
-            dc,
-            empty,
-            rect,
-            (*s).font,
-            theme::MUTED,
-            DT_SINGLELINE | DT_VCENTER,
-        );
-    }
-    let status = if let Some(panel) = &(*s).panel {
-        if panel.terminal {
-            "终端命令".into()
-        } else {
-            "计算器 · 实时计算".into()
-        }
-    } else {
-        (*s).status.clone()
-    };
-    let footer = RECT {
-        left: px(s, 20),
-        top: client.bottom - px(s, 31),
-        right: client.right - px(s, 335),
-        bottom: client.bottom - px(s, 8),
-    };
-    draw_text(
-        dc,
-        &status,
-        footer,
-        (*s).small_font,
-        theme::MUTED,
-        DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS,
-    );
-    let hints = RECT {
-        left: client.right - px(s, 328),
-        right: client.right - px(s, 18),
-        ..footer
-    };
-    draw_text(
-        dc,
-        if let Some(panel) = &(*s).panel {
-            if panel.terminal {
-                "↵ 执行   Ctrl+Shift+C 复制   Esc 返回"
-            } else {
-                "↵ 复制   Ctrl+Shift+C 复制   Esc 返回"
-            }
-        } else {
-            "↑↓ / Ctrl+J/K 选择   ↵ 打开   Ctrl+R 刷新   Esc 返回"
-        },
-        hints,
-        (*s).small_font,
-        theme::MUTED,
-        DT_SINGLELINE | DT_RIGHT | DT_VCENTER,
-    );
-    EndPaint(hwnd, &ps);
+    modern::paint(hwnd, None);
 }
 
 unsafe fn menu(hwnd: HWND) {
-    let s = state(hwnd);
-    let page = if matches!((*s).page, Page::Menu) {
-        Page::Home
-    } else {
-        Page::Menu
-    };
-    navigate(hwnd, page);
+    modern::menu(hwnd);
 }
 
 unsafe fn tray_menu(hwnd: HWND) {
@@ -2199,7 +2103,8 @@ unsafe fn tray_menu(hwnd: HWND) {
         3,
         wide(&update.title).as_ptr(),
     );
-    AppendMenuW(popup, MF_STRING, 1, wide("关闭").as_ptr());
+    AppendMenuW(popup, MF_STRING, 4, wide("设置…").as_ptr());
+    AppendMenuW(popup, MF_STRING, 1, wide("退出 ptools").as_ptr());
     let mut point: POINT = zeroed();
     GetCursorPos(&mut point);
     (*s).dialog = true;
@@ -2218,6 +2123,10 @@ unsafe fn tray_menu(hwnd: HWND) {
     // Let the shell dismiss the menu reliably on subsequent tray clicks.
     PostMessageW(hwnd, WM_NULL, 0, 0);
     match selected {
+        4 => {
+            navigate(hwnd, Page::Settings);
+            show(hwnd);
+        }
         1 => act(hwnd, Action::Exit),
         2 => act(hwnd, Action::Autostart),
         3 => {
@@ -2280,6 +2189,9 @@ unsafe extern "system" fn button_proc(
     _id: usize,
     parent: usize,
 ) -> LRESULT {
+    if modern::key(parent as HWND, msg, w, l) {
+        return 0;
+    }
     if refresh_shortcut(parent as HWND, msg, w, l) {
         return 0;
     }
@@ -2331,6 +2243,9 @@ unsafe extern "system" fn list_proc(
     _id: usize,
     parent: usize,
 ) -> LRESULT {
+    if modern::key(parent as HWND, msg, w, l) {
+        return 0;
+    }
     if refresh_shortcut(parent as HWND, msg, w, l) {
         return 0;
     }
@@ -2357,24 +2272,6 @@ unsafe fn result_copy_shortcut(hwnd: HWND, msg: u32, w: WPARAM) -> bool {
     }
 }
 
-unsafe fn focus_result_control(hwnd: HWND) {
-    let s = state(hwnd);
-    let mut controls = vec![(*s).edit, (*s).output];
-    if IsWindowEnabled((*s).copy_button) != 0 {
-        controls.push((*s).copy_button);
-    }
-    let current = controls
-        .iter()
-        .position(|&control| control == GetFocus())
-        .unwrap_or(0);
-    let next = if GetKeyState(VK_SHIFT as i32) < 0 {
-        (current + controls.len() - 1) % controls.len()
-    } else {
-        (current + 1) % controls.len()
-    };
-    SetFocus(controls[next]);
-}
-
 unsafe extern "system" fn result_control_proc(
     hwnd: HWND,
     msg: u32,
@@ -2385,6 +2282,9 @@ unsafe extern "system" fn result_control_proc(
 ) -> LRESULT {
     let parent = parent as HWND;
     if refresh_shortcut(parent, msg, w, l) {
+        return 0;
+    }
+    if modern::key(parent, msg, w, l) {
         return 0;
     }
     if result_copy_shortcut(parent, msg, w) {
@@ -2398,7 +2298,7 @@ unsafe extern "system" fn result_control_proc(
             return 0;
         }
         WM_KEYDOWN if w == VK_TAB as usize => {
-            focus_result_control(parent);
+            menu(parent);
             return 0;
         }
         WM_KEYDOWN if w == VK_RETURN as usize => {
@@ -2431,6 +2331,9 @@ unsafe extern "system" fn edit_proc(
     let s = state(parent);
     if s.is_null() {
         return DefSubclassProc(hwnd, msg, w, l);
+    }
+    if modern::key(parent, msg, w, l) {
+        return 0;
     }
     if result_copy_shortcut(parent, msg, w) {
         return 0;
@@ -2524,6 +2427,12 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM
     let s = state(hwnd);
     if s.is_null() {
         return DefWindowProcW(hwnd, msg, w, l);
+    }
+    if let Some(result) = modern::message(hwnd, msg, w, l) {
+        return result;
+    }
+    if modern::key(hwnd, msg, w, l) {
+        return 0;
     }
     if refresh_shortcut(hwnd, msg, w, l) {
         return 0;
@@ -2656,6 +2565,7 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM
             theme::control((*s).output);
             theme::button((*s).copy_button, theme::PRIMARY_BUTTON);
             fonts(hwnd);
+            modern::create(hwnd);
             return 0;
         }
         WM_COMMAND => {
@@ -2678,6 +2588,7 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM
             } else if id == LIST_ID && event == LBN_DBLCLK as usize {
                 execute(hwnd);
             } else if id == LIST_ID && event == LBN_SELCHANGE as usize {
+                modern::sync(hwnd);
                 SetFocus((*s).edit);
             } else if id == MENU_ID && event == BN_CLICKED as usize {
                 menu(hwnd);
@@ -2700,6 +2611,7 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM
                             hide(hwnd, true);
                         }
                     }
+                    Page::Menu => menu(hwnd),
                     Page::Plugin(_) => navigate(hwnd, Page::Plugins),
                     _ => navigate(hwnd, Page::Home),
                 },
@@ -2711,14 +2623,11 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM
                             (current + if w as u16 == VK_DOWN { 1 } else { -1 }).rem_euclid(count);
                         SendMessageW((*s).list, LB_SETCURSEL, next as usize, 0);
                         InvalidateRect((*s).list, null(), 0);
+                        modern::sync(hwnd);
                     }
                 }
                 VK_TAB => {
-                    if (*s).panel.is_some() {
-                        focus_result_control(hwnd);
-                    } else {
-                        menu(hwnd);
-                    }
+                    menu(hwnd);
                 }
                 _ => {}
             }
@@ -2828,6 +2737,10 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM
             }
             return 0;
         }
+        WM_PRINTCLIENT => {
+            modern::paint(hwnd, Some(w as HDC));
+            return 0;
+        }
         WM_PAINT => {
             paint(hwnd);
             return 0;
@@ -2862,6 +2775,7 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM
             return 0;
         }
         WM_DESTROY => {
+            modern::cancel_recording(hwnd);
             (*s).gesture = None;
             for (id, _) in (*s).plugin_hotkeys.drain() {
                 UnregisterHotKey(hwnd, id);

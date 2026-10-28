@@ -320,7 +320,7 @@ fn label(id: usize, paused: bool) -> &'static str {
         202 => "贴图 · Ctrl+T",
         203 => "保存 · Ctrl+S",
         204 if paused => "继续",
-        204 => "暂停",
+        204 => "暂停 · 右键设置自动滚动速度",
         205 => "取消 · Esc",
         _ => "",
     }
@@ -605,6 +605,47 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
         if !data_ptr.is_null() && (*data_ptr).long.is_some() {
             let data = &mut *data_ptr;
             match msg {
+                WM_CONTEXTMENU => {
+                    let owner = panel.owner;
+                    let menu = CreatePopupMenu();
+                    let speed = data.long.as_ref().unwrap().auto_speed;
+                    for (i, label) in ["手动滚动", "自动滚动 1×", "自动滚动 2×", "自动滚动 4×"]
+                        .iter()
+                        .enumerate()
+                    {
+                        AppendMenuW(
+                            menu,
+                            MF_STRING
+                                | if [0, 1, 2, 4][i] == speed {
+                                    MF_CHECKED
+                                } else {
+                                    0
+                                },
+                            206 + i,
+                            wide(label).as_ptr(),
+                        );
+                    }
+                    let mut cursor = POINT::default();
+                    GetCursorPos(&mut cursor);
+                    SetForegroundWindow(owner);
+                    let chosen = TrackPopupMenu(
+                        menu,
+                        TPM_RETURNCMD | TPM_RIGHTBUTTON,
+                        cursor.x,
+                        cursor.y,
+                        0,
+                        owner,
+                        null(),
+                    );
+                    DestroyMenu(menu);
+                    if chosen != 0
+                        && IsWindow(owner) != 0
+                        && let Err(e) = command(owner, chosen as usize)
+                    {
+                        alert(owner, &e);
+                    }
+                    return 0;
+                }
                 WM_MOUSEACTIVATE => return MA_NOACTIVATE as isize,
                 WM_ERASEBKGND => return 1,
                 WM_PAINT | WM_PRINTCLIENT => {
@@ -837,6 +878,7 @@ mod tests {
                 paused: false,
                 status: String::new(),
                 hotkeys: vec![],
+                auto_speed: 0,
             });
             let cases = [
                 ("right-outside", area(200, 100, 600, 600)),
@@ -854,7 +896,7 @@ mod tests {
                 paint_native(&mut frame, |dc| draw(dc, &data, &layout, &thumbnail));
                 let r = layout.buttons[0].1;
                 let p = frame.get_pixel((r.left + 3) as u32, (r.top + 3) as u32);
-                assert_eq!([p[0], p[1], p[2]], [244, 161, 59]);
+                assert_eq!([p[0], p[1], p[2]], [0, 113, 227]);
                 if let Some(root) = std::env::var_os("PTOOLS_CAPTURE_EVIDENCE") {
                     let root = PathBuf::from(root);
                     fs::create_dir_all(&root).unwrap();

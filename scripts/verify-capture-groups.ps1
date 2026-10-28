@@ -296,7 +296,7 @@ function Toolbar-Geometry {
     $scale=[Math]::Max(96,[int][CaptureGroupsWin]::GetDpiForWindow($script:toolbar))
     while($true) {
         $cell=[int][Math]::Floor((32*$scale+48)/96); $pad=[int][Math]::Floor((6*$scale+48)/96)
-        $columns=[Math]::Min(11,[Math]::Max(1,[int][Math]::Floor(($r.Right-2*$pad)/$cell)))
+        $columns=[Math]::Min(21,[Math]::Max(1,[int][Math]::Floor(($r.Right-2*$pad)/$cell)))
         $style=[int][Math]::Floor((20*$scale+48)/96); $width=$columns*$cell+2*$pad
         $rows=[int][Math]::Ceiling($toolbarItems.Count/$columns); $styleColumns=[Math]::Max(1,[int][Math]::Floor(($width-2*$pad)/$style))
         $height=if($script:toolbarAnchor) {2*$pad+$rows*$cell+[int][Math]::Floor((28*$scale+48)/96)} else {$r.Bottom}
@@ -438,11 +438,11 @@ function Group-Open([object]$Group,[string]$Name,[bool]$FocusOwner=$true) {
     # TrackPopupMenu owns a nested message loop. Never synchronously SendMessage
     # the toolbar click: its return depends on the later menu choice.
     if($FocusOwner) {
-        [void][CaptureGroupsWin]::PostMessage($script:toolbar,0x0201,[IntPtr]1,[IntPtr](($p[0] -band 0xffff) -bor (($p[1] -band 0xffff) -shl 16)))
+        [void][CaptureGroupsWin]::PostMessage($script:toolbar,0x0205,[IntPtr]0,[IntPtr](($p[0] -band 0xffff) -bor (($p[1] -band 0xffff) -shl 16)))
     } else {
         $toolbarRect=Window-Rect $script:toolbar
-        [CaptureGroupsWin]::Mouse(($toolbarRect.Left+$p[0]),($toolbarRect.Top+$p[1]),2)
-        [CaptureGroupsWin]::Mouse(($toolbarRect.Left+$p[0]),($toolbarRect.Top+$p[1]),4)
+        [CaptureGroupsWin]::Mouse(($toolbarRect.Left+$p[0]),($toolbarRect.Top+$p[1]),8)
+        [CaptureGroupsWin]::Mouse(($toolbarRect.Left+$p[0]),($toolbarRect.Top+$p[1]),16)
     }
     Wait-For { $script:menu=@([CaptureGroupsWin]::Windows($script:activePid,'#32768'))[0]; $null -ne $script:menu } ('native popup: '+$Name) 3000
     $script:menuHandle=[IntPtr][CaptureGroupsWin]::Send($script:menu,0x01e1)
@@ -494,7 +494,7 @@ function Tool-Ink([string]$ImageName,[int]$Id) {
     $bitmap=[Drawing.Bitmap]::new((Join-Path $runRoot $ImageName))
     try {
         $values=[Collections.Generic.List[int]]::new()
-        for($y=3;$y -lt $g.cell-3;$y++) { for($x=3;$x -lt [int]($g.cell*0.65);$x++) { $pixel=$bitmap.GetPixel($left+$x,$top+$y); $values.Add($(if([Math]::Max($pixel.R,[Math]::Max($pixel.G,$pixel.B)) -gt 160) { 1 } else { 0 })) } }
+        for($y=3;$y -lt $g.cell-3;$y++) { for($x=3;$x -lt [int]($g.cell*0.65);$x++) { $pixel=$bitmap.GetPixel($left+$x,$top+$y); $values.Add($(if([Math]::Min($pixel.R,[Math]::Min($pixel.G,$pixel.B)) -lt 160) { 1 } else { 0 })) } }
         $values -join ''
     } finally { $bitmap.Dispose() }
 }
@@ -589,8 +589,8 @@ try {
     Check ((Toolbar-Fill 'pin-toolbar-initial.png' 0) -ne (Toolbar-Fill 'pin-toolbar-initial.png' 1)) 'Pin editing starts with the combined text-selection tool active'
     [void][CaptureGroupsWin]::Send($pin,0x0111,0)
     $compact=Client-Rect $toolbar; $g=Toolbar-Geometry
-    Check ($g.columns -eq 11 -and $g.rows -eq 2) 'Compact pin toolbar keeps all 21 actions in two short rows'
-    Check ($compact.Bottom -eq 2*$g.pad+2*$g.cell) 'Move tool hides color palette, width slider and the former status row'
+    Check ($g.columns -eq 21 -and $g.rows -eq 1) 'Pin toolbar keeps all 21 actions in a single adaptive row'
+    Check ($compact.Bottom -eq 2*$g.pad+$g.rows*$g.cell) 'Move tool hides color palette, width slider and the former status row'
     Snapshot $toolbar 'pin-toolbar-select-compact.png'
     [void][CaptureGroupsWin]::Send($pin,0x0111,0)
     Snapshot $toolbar 'pin-toolbar-text-selection-on.png'
@@ -599,7 +599,7 @@ try {
     $g=Toolbar-Geometry; $styled=Client-Rect $toolbar
     Check ($styled.Bottom -gt $compact.Bottom) 'Brush tool reveals its contextual color palette and slider'
     $scaled={param($v) [int][Math]::Floor(($v*$g.scale+48)/96)}
-    $sliderLeft=$g.left+$g.pad+9*$g.style+(& $scaled 8)
+    $sliderLeft=$g.left+$g.pad+9*$g.style+(& $scaled 80)
     $railLeft=$sliderLeft+(& $scaled 44);$railRight=$g.left+$g.width-$g.pad-(& $scaled 6)
     $sliderY=$g.top+$g.pad+$g.rows*$g.cell+(& $scaled 14)
     Mouse-Point $toolbar 0x0201 ([int](($railLeft+$railRight)/2)) $sliderY 1
@@ -733,7 +733,7 @@ try {
     Toolbar-Click 34
     [void][CaptureGroupsWin]::Send($pin,0x0111,42)
     $savedStyle=Get-Content -LiteralPath (Join-Path $dataRoot 'settings.json') -Raw | ConvertFrom-Json
-    Check ($savedStyle.annotation_color -eq 0xeb8b28 -and $savedStyle.annotation_stroke -eq 6) 'Color and stroke choices are saved before the plugin exits'
+    Check ($savedStyle.annotation_color -eq 0xe37100 -and $savedStyle.annotation_stroke -eq 6) 'Color and stroke choices are saved before the plugin exits'
     [void][CaptureGroupsWin]::PostMessage($originalPin,0x0010,[IntPtr]::Zero,[IntPtr]::Zero); [void][CaptureGroupsWin]::PostMessage($history,0x0010,[IntPtr]::Zero,[IntPtr]::Zero)
     Check ($gui.WaitForExit(5000)) 'Closing private pin and history exits the verification process'
     $gui.Dispose()

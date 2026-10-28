@@ -33,6 +33,12 @@ using System;
 using System.Text;
 using System.Runtime.InteropServices;
 public static class PToolsWin {
+  [DllImport("user32.dll",EntryPoint="SendMessageTimeoutW",CharSet=CharSet.Unicode)] static extern IntPtr ReadList(IntPtr h,uint m,IntPtr w,StringBuilder text,uint flags,uint timeout,out UIntPtr result);
+  public static string ListTitle(IntPtr h,int index) {
+    var text=new StringBuilder(4096);
+    if(ReadList(h,0x189,new IntPtr(index),text,2,1000,out UIntPtr result)==IntPtr.Zero)throw new Exception("Cannot read list title");
+    return text.ToString();
+  }
   [DllImport("user32.dll")] public static extern IntPtr SetThreadDpiAwarenessContext(IntPtr context);
   [DllImport("user32.dll")] public static extern short GetAsyncKeyState(int key);
   [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
@@ -250,7 +256,8 @@ try {
     [void][PToolsWin]::SendMessage($edit,0x000C,[IntPtr]::Zero,'设置')
     [void][PToolsWin]::PostMessage($edit,0x0100,[IntPtr]0x0D,[IntPtr]::Zero)
     Start-Sleep -Milliseconds 150; Capture $window 'settings.png'
-    Check ([PToolsWin]::Send($list,0x018B,[IntPtr]::Zero,[IntPtr]::Zero).ToInt64() -eq 8) 'Settings UI'
+    $settingRows=@(for($i=0;$i-lt[PToolsWin]::Send($list,0x018B,[IntPtr]::Zero,[IntPtr]::Zero).ToInt64();$i++){[PToolsWin]::ListTitle($list,$i)})
+    Check ($settingRows -contains '录制搜索快捷键' -and $settingRows -contains '命令模式唤醒' -and $settingRows -contains '打开数据目录' -and $settingRows -contains '清空使用记录') 'Settings UI preserves utility actions and adds hotkey recording'
     [void][PToolsWin]::PostMessage($edit,0x0100,[IntPtr]0x1B,[IntPtr]::Zero)
     Start-Sleep -Milliseconds 100
     [void][PToolsWin]::PostMessage($edit,0x0100,[IntPtr]0x1B,[IntPtr]::Zero)

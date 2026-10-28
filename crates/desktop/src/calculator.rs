@@ -14,6 +14,17 @@ pub fn evaluate(input: &str) -> Result<String, String> {
         return Err("算式过长，最多支持 4096 字节".into());
     }
 
+    let mut nesting = 0;
+    for c in input.chars() {
+        if c == '(' {
+            nesting += 1;
+            if nesting > MAX_DEPTH {
+                return Err("算式嵌套过深".into());
+            }
+        } else if c == ')' {
+            nesting = nesting.saturating_sub(1);
+        }
+    }
     let mut parser = Parser { input, position: 0 };
     let value = parser.expression(0, 0)?;
     parser.skip_whitespace();
@@ -152,8 +163,41 @@ impl Parser<'_> {
             Ok(std::f64::consts::PI)
         } else if name.eq_ignore_ascii_case("e") {
             Ok(std::f64::consts::E)
+        } else if matches!(
+            name.to_ascii_lowercase().as_str(),
+            "sqrt" | "abs" | "sin" | "cos" | "tan" | "ln" | "log" | "floor" | "ceil" | "round"
+        ) {
+            let function = name.to_ascii_lowercase();
+            self.skip_whitespace();
+            if self.peek() != Some('(') {
+                return Err("函数参数需要括号".into());
+            }
+            self.position += 1;
+            let value = self.expression(0, 1)?;
+            self.skip_whitespace();
+            if self.peek() != Some(')') {
+                return Err("函数缺少右括号".into());
+            }
+            self.position += 1;
+            let result = match function.as_str() {
+                "sqrt" => value.sqrt(),
+                "abs" => value.abs(),
+                "sin" => value.sin(),
+                "cos" => value.cos(),
+                "tan" => value.tan(),
+                "ln" => value.ln(),
+                "log" => value.log10(),
+                "floor" => value.floor(),
+                "ceil" => value.ceil(),
+                _ => value.round(),
+            };
+            if result.is_finite() {
+                Ok(result)
+            } else {
+                Err("函数结果超出实数范围".into())
+            }
         } else {
-            Err(format!("不支持的常量或函数：{name}；可用常量为 pi 和 e"))
+            Err(format!("不支持的常量或函数：{name}"))
         }
     }
 
@@ -263,6 +307,23 @@ mod tests {
     }
 
     #[test]
+    fn evaluates_nested_functions_and_rejects_domains_and_deep_function_calls() {
+        for (input, result) in [
+            ("sqrt(144)+12", "24"),
+            ("abs(-3)+floor(2.9)", "5"),
+            ("sin(pi/2)", "1"),
+            ("log(100)+ln(e)", "3"),
+            ("sqrt(abs(-16))", "4"),
+        ] {
+            assert_eq!(evaluate(input).unwrap(), result);
+        }
+        for input in ["sqrt(-1)", "ln(0)", "sqrt 4", "sqrt(4", "unknown(4)"] {
+            assert!(evaluate(input).is_err());
+        }
+        assert!(evaluate(&format!("{}1{}", "sqrt(".repeat(65), ")".repeat(65))).is_err());
+    }
+
+    #[test]
     fn rejects_incomplete_unsupported_and_invalid_arithmetic() {
         for input in [
             "",
@@ -276,7 +337,7 @@ mod tests {
             "1e",
             "1e+",
             ".",
-            "sqrt(4)",
+            "sqrt(-4)",
             "1;2",
             "中文",
             "1/0",

@@ -95,6 +95,23 @@ impl History {
             thumbnail,
         )
     }
+    /// Delete only selected, validated cache entries. Open pin windows own their pixels.
+    pub fn remove(&self, ids: &[String]) -> Result<()> {
+        if ids.iter().any(|id| !Self::valid(id)) {
+            return Err("无效的图片记录".into());
+        }
+        let mut items = self.list()?;
+        for item in items.iter().filter(|item| ids.contains(&item.id)) {
+            for suffix in [".png", "-thumb.png"] {
+                let path = self.root.join(format!("{}{}", item.id, suffix));
+                if path.is_file() {
+                    fs::remove_file(path).map_err(|e| e.to_string())?;
+                }
+            }
+        }
+        items.retain(|item| !ids.contains(&item.id));
+        write_json(&self.root.join("index.json"), &items)
+    }
     pub fn load_item(&self, item: &HistoryItem, thumbnail: bool) -> Result<RgbaImage> {
         if !Self::valid(&item.id) || item.created < now().saturating_sub(self.days as u64 * 86400) {
             return Err("图片已过期".into());
@@ -112,6 +129,29 @@ impl History {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn removes_only_selected_images_and_preserves_other_cache_content() {
+        let root = std::env::temp_dir().join(format!(
+            "ptools-history-remove-{}-{}",
+            std::process::id(),
+            now()
+        ));
+        let history = History::new(&root, 7).unwrap();
+        let image = RgbaImage::new(10, 10);
+        let first = history.add(&image, "first").unwrap();
+        let second = history.add(&image, "second").unwrap();
+        fs::write(root.join("settings.json"), "preserve").unwrap();
+        assert!(history.remove(&["../settings".into()]).is_err());
+        history.remove(std::slice::from_ref(&first.id)).unwrap();
+        assert_eq!(history.list().unwrap().len(), 1);
+        assert!(history.load(&first.id, false).is_err());
+        assert!(history.load(&second.id, false).is_ok());
+        assert_eq!(
+            fs::read_to_string(root.join("settings.json")).unwrap(),
+            "preserve"
+        );
+        fs::remove_dir_all(root).unwrap();
+    }
     #[test]
     fn persists_prunes_and_rejects_paths_outside_cache() {
         let root = std::env::temp_dir().join(format!(

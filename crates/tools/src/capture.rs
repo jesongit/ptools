@@ -31,6 +31,7 @@ use windows_sys::Win32::{
 const WM_IDLE: u32 = WM_APP + 21;
 const WM_OCR: u32 = WM_APP + 22;
 const WM_COMMIT_TEXT: u32 = WM_APP + 23;
+mod library;
 mod long_panel;
 mod text_editor;
 mod toolbar;
@@ -155,6 +156,8 @@ struct View {
     file: Option<PathBuf>,
     long: Option<LongCapture>,
     history: Vec<crate::history::HistoryItem>,
+    library: Option<library::Library>,
+    locked: bool,
     list: HWND,
     color: u32,
     stroke: i32,
@@ -184,6 +187,7 @@ struct LongCapture {
     paused: bool,
     status: String,
     hotkeys: Vec<i32>,
+    auto_speed: u8,
 }
 
 // GDI surfaces stay on the UI thread and are released with their view.
@@ -721,6 +725,8 @@ fn empty_view(image: RgbaImage) -> Box<View> {
         tooltip_window: null_mut(),
         tooltip_text: String::new(),
         group_tools: [1, 3, 4],
+        library: None,
+        locked: false,
         selection_drag: 0,
         selection_origin: RECT::default(),
         text_editor: None,
@@ -1750,6 +1756,21 @@ unsafe fn sample_long(hwnd: HWND) {
     if long.paused {
         return;
     }
+    if long.auto_speed > 0 {
+        let center = POINT {
+            x: (long.region.left + long.region.right) / 2,
+            y: (long.region.top + long.region.bottom) / 2,
+        };
+        let target = WindowFromPoint(center);
+        if !target.is_null() && target != hwnd && target != data.toolbar_window {
+            PostMessageW(
+                target,
+                WM_MOUSEWHEEL,
+                (((-120i16 * long.auto_speed as i16) as u16 as usize) << 16) as WPARAM,
+                ((center.x as u16 as u32) | ((center.y as u16 as u32) << 16)) as LPARAM,
+            );
+        }
+    }
     let region = long.region;
     let panel = data.toolbar_window;
     let hidden = !panel.is_null() && long_panel::overlaps_capture(hwnd, region);
@@ -1838,6 +1859,7 @@ unsafe fn start_long(hwnd: HWND) -> Result<()> {
         paused: false,
         status: "滚动页面，点击图标完成".into(),
         hotkeys: Vec::new(),
+        auto_speed: 0,
     });
     ShowWindow(hwnd, SW_HIDE);
     windows_sys::Win32::Graphics::Dwm::DwmFlush();
@@ -1999,6 +2021,17 @@ unsafe fn finish_long(hwnd: HWND, id: usize) -> Result<()> {
 unsafe fn command(hwnd: HWND, id: usize) -> Result<()> {
     let data = &mut *view(hwnd);
     tooltip::hide(data);
+    if let Some(long) = data.long.as_mut()
+        && (206..=209).contains(&id)
+    {
+        long.auto_speed = [0, 1, 2, 4][id - 206];
+        long.status = if long.auto_speed == 0 {
+            "手动滚动".into()
+        } else {
+            format!("自动滚动 {}×", long.auto_speed)
+        };
+        return Ok(());
+    }
     if data.long.is_some() {
         return finish_long(
             hwnd,
@@ -2051,6 +2084,33 @@ unsafe fn command(hwnd: HWND, id: usize) -> Result<()> {
                 data.editing = true;
                 toolbar::sync_pin(hwnd);
             }
+        }
+        110 => {
+            data.editing = false;
+            data.tool = Tool::Select;
+            data.text_selection = TextSelection::default();
+            toolbar::sync_pin(hwnd);
+        }
+        111 => {
+            data.locked = !data.locked;
+        }
+        112..=114 => {
+            data.alpha = [255, 217, 160][id - 112];
+            SetLayeredWindowAttributes(hwnd, 0, data.alpha, LWA_ALPHA);
+        }
+        115..=117 => {
+            let percent = [50, 100, 200][id - 115];
+            let mut r = RECT::default();
+            GetWindowRect(hwnd, &mut r);
+            SetWindowPos(
+                hwnd,
+                null_mut(),
+                r.left,
+                r.top,
+                (data.image.width() as i32 * percent / 100 + 4).max(32),
+                (data.image.height() as i32 * percent / 100 + 4).max(32),
+                SWP_NOZORDER | SWP_NOACTIVATE,
+            );
         }
         9 => {
             let image = rendered(data)?;
@@ -2306,57 +2366,7 @@ unsafe fn settings(state: &mut App, parent: HWND) -> Result<()> {
 }
 
 unsafe fn history(state: &mut App) -> Result<()> {
-    let items = History::new(&state.root, state.settings.history_days)?.list()?;
-    let mut data = empty_view(RgbaImage::from_pixel(720, 420, Rgba([25, 27, 30, 255])));
-    data.history = items;
-    let hwnd = create_view(
-        state,
-        data,
-        "图片历史 · 双击贴出 · Enter贴出 · Ctrl+C复制 · Esc关闭",
-        RECT {
-            left: 200,
-            top: 180,
-            right: 920,
-            bottom: 620,
-        },
-        false,
-    );
-    if hwnd.is_null() {
-        return Err("无法打开历史窗口".into());
-    }
-    let data = &mut *view(hwnd);
-    child(
-        hwnd,
-        "STATIC",
-        "图片历史 · 双击 / Enter 贴出 · Ctrl+C 复制 · Esc 关闭",
-        0,
-        221,
-        [12, 8, 640, 28],
-    );
-    child(hwnd, "BUTTON", "×", WS_TABSTOP, 220, [670, 4, 36, 32]);
-    data.list = child(
-        hwnd,
-        "LISTBOX",
-        "",
-        WS_VSCROLL | LBS_NOTIFY as u32 | LBS_OWNERDRAWFIXED as u32 | LBS_HASSTRINGS as u32,
-        1,
-        [0, 42, 720, 398],
-    );
-    for item in &data.history {
-        SendMessageW(
-            data.list,
-            LB_ADDSTRING,
-            0,
-            wide(&format!(
-                "{} · {}×{} · {}",
-                item.source, item.width, item.height, item.created
-            ))
-            .as_ptr() as isize,
-        );
-    }
-    SendMessageW(data.list, LB_SETCURSEL, 0, 0);
-    SetFocus(data.list);
-    Ok(())
+    library::open(state)
 }
 
 pub fn run(initial: Option<Invocation>, smoke: bool) -> Result<()> {
@@ -2974,6 +2984,9 @@ unsafe extern "system" fn view_proc(hwnd: HWND, message: u32, w: WPARAM, l: LPAR
     if ptr.is_null() {
         return DefWindowProcW(hwnd, message, w, l);
     }
+    if let Some(result) = library::message(hwnd, message, w, l) {
+        return result;
+    }
     let data = &mut *ptr;
     let w = if message == WM_KEYDOWN && data.text_editor.is_none() {
         canvas_key(hwnd, w, l)
@@ -3133,7 +3146,9 @@ unsafe extern "system" fn view_proc(hwnd: HWND, message: u32, w: WPARAM, l: LPAR
                 }
             } else {
                 ReleaseCapture();
-                SendMessageW(hwnd, WM_NCLBUTTONDOWN, HTCAPTION as usize, 0);
+                if !data.locked {
+                    SendMessageW(hwnd, WM_NCLBUTTONDOWN, HTCAPTION as usize, 0);
+                }
             }
             InvalidateRect(hwnd, null(), 0);
             return 0;
@@ -3473,11 +3488,40 @@ unsafe extern "system" fn view_proc(hwnd: HWND, message: u32, w: WPARAM, l: LPAR
             return 0;
         }
         WM_CONTEXTMENU => {
+            let mut point = POINT {
+                x: (l as u16 as i16) as i32,
+                y: ((l >> 16) as u16 as i16) as i32,
+            };
+            ScreenToClient(hwnd, &mut point);
+            if data.screen.is_some()
+                && toolbar::visible(data)
+                && contains(toolbar::layout(hwnd, data).bounds, [point.x, point.y])
+            {
+                if let Err(e) = toolbar::context(hwnd, hwnd, [point.x, point.y]) {
+                    alert(hwnd, &e);
+                }
+                return 0;
+            }
             if data.long.is_some() {
                 return 0;
             }
             let popup = CreatePopupMenu();
             for (id, label) in [
+                (110, "完成编辑"),
+                (
+                    111,
+                    if data.locked {
+                        "解锁贴图位置"
+                    } else {
+                        "锁定贴图位置"
+                    },
+                ),
+                (112, "透明度 100%"),
+                (113, "透明度 85%"),
+                (114, "透明度 63%"),
+                (115, "缩放 50%"),
+                (116, "缩放 100%"),
+                (117, "缩放 200%"),
                 (9, "复制图片"),
                 (10, "另建贴图"),
                 (11, "另存为"),
@@ -3545,6 +3589,7 @@ unsafe extern "system" fn view_proc(hwnd: HWND, message: u32, w: WPARAM, l: LPAR
             if w >> 16 == 0
                 && ((0..=25).contains(&(w & 0xffff))
                     || (30..=42).contains(&(w & 0xffff))
+                    || (110..=117).contains(&(w & 0xffff))
                     || w == 100
                     || w == 101) =>
         {
@@ -3886,6 +3931,12 @@ unsafe extern "system" fn view_proc(hwnd: HWND, message: u32, w: WPARAM, l: LPAR
             if data.long.is_some()
                 && let Err(e) = finish_long(hwnd, w & 0xffff)
             {
+                alert(hwnd, &e);
+            }
+            return 0;
+        }
+        WM_COMMAND if (206..=209).contains(&(w & 0xffff)) && data.long.is_some() => {
+            if let Err(e) = command(hwnd, w & 0xffff) {
                 alert(hwnd, &e);
             }
             return 0;
@@ -5314,6 +5365,7 @@ mod tests {
             paused: false,
             status: String::new(),
             hotkeys: vec![],
+            auto_speed: 0,
         };
         append_long_frame(
             &mut long,

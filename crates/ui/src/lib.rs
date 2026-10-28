@@ -1,4 +1,4 @@
-//! Shared native theme for the 02 tactical-terminal visual language.
+//! Shared light native theme for ptools.
 #![allow(unsafe_op_in_unsafe_fn)]
 
 use std::{
@@ -15,18 +15,18 @@ use windows_sys::Win32::{
 pub const fn rgb(r: u8, g: u8, b: u8) -> u32 {
     r as u32 | (g as u32) << 8 | (b as u32) << 16
 }
-pub const BACKGROUND: u32 = rgb(25, 27, 30);
-pub const SURFACE: u32 = rgb(35, 38, 43);
-pub const RAISED: u32 = rgb(44, 48, 54);
-pub const BORDER: u32 = rgb(69, 75, 84);
-pub const TEXT: u32 = rgb(240, 238, 232);
-pub const MUTED: u32 = rgb(173, 179, 189);
-pub const DISABLED: u32 = rgb(119, 126, 137);
-pub const ACCENT: u32 = rgb(244, 161, 59);
-pub const ACCENT_HOVER: u32 = rgb(255, 183, 94);
-pub const SELECTION: u32 = rgb(60, 49, 37);
-pub const SUCCESS: u32 = rgb(145, 180, 157);
-pub const DANGER: u32 = rgb(241, 143, 131);
+pub const BACKGROUND: u32 = rgb(255, 255, 255);
+pub const SURFACE: u32 = rgb(245, 245, 247);
+pub const RAISED: u32 = rgb(235, 237, 241);
+pub const BORDER: u32 = rgb(226, 229, 234);
+pub const TEXT: u32 = rgb(29, 29, 31);
+pub const MUTED: u32 = rgb(110, 110, 115);
+pub const DISABLED: u32 = rgb(145, 148, 154);
+pub const ACCENT: u32 = rgb(0, 113, 227);
+pub const ACCENT_HOVER: u32 = rgb(0, 119, 237);
+pub const SELECTION: u32 = rgb(235, 244, 255);
+pub const SUCCESS: u32 = rgb(32, 136, 72);
+pub const DANGER: u32 = rgb(210, 48, 42);
 pub const SECONDARY_BUTTON: usize = 0;
 pub const PRIMARY_BUTTON: usize = 1;
 pub const DANGER_BUTTON: usize = 2;
@@ -83,7 +83,7 @@ pub unsafe fn window(hwnd: HWND) {
     if hwnd.is_null() {
         return;
     }
-    let enabled: i32 = 1;
+    let enabled: i32 = 0;
     DwmSetWindowAttribute(
         hwnd,
         DWMWA_USE_IMMERSIVE_DARK_MODE as u32,
@@ -101,7 +101,7 @@ pub unsafe fn control(hwnd: HWND) {
         return;
     }
     let name = class(hwnd);
-    SetWindowTheme(hwnd, wide("DarkMode_Explorer").as_ptr(), null());
+    SetWindowTheme(hwnd, wide("Explorer").as_ptr(), null());
     match name.as_str() {
         "Button" | "BUTTON" => button(hwnd, SECONDARY_BUTTON),
         "SysListView32" => {
@@ -389,7 +389,7 @@ unsafe fn paint_button(hwnd: HWND, dc: HDC, role: usize) {
     } else {
         SURFACE
     };
-    fill(dc, &rect, background);
+    fill(dc, &rect, if check { background } else { SURFACE });
     let ink = if !enabled {
         DISABLED
     } else if primary {
@@ -432,29 +432,34 @@ unsafe fn paint_button(hwnd: HWND, dc: HDC, role: usize) {
         }
         text_rect.left = 28;
     } else {
-        frame(dc, &rect, if focused { ACCENT } else { BORDER });
-        if primary {
-            // Small industrial corner cut, without changing the rectangular hit target.
-            let points = [
-                POINT {
-                    x: rect.right - 7,
-                    y: 0,
-                },
-                POINT {
-                    x: rect.right,
-                    y: 0,
-                },
-                POINT {
-                    x: rect.right,
-                    y: 7,
-                },
-            ];
-            let old_brush = SelectObject(dc, background_brush());
-            let old_pen = SelectObject(dc, GetStockObject(NULL_PEN));
-            Polygon(dc, points.as_ptr(), 3);
-            SelectObject(dc, old_pen);
-            SelectObject(dc, old_brush);
-        }
+        let brush = CreateSolidBrush(background);
+        let pen = CreatePen(
+            PS_SOLID,
+            1,
+            if focused {
+                ACCENT
+            } else if primary {
+                background
+            } else {
+                BORDER
+            },
+        );
+        let old_brush = SelectObject(dc, brush);
+        let old_pen = SelectObject(dc, pen);
+        let radius = (rect.bottom - rect.top) / 2;
+        RoundRect(
+            dc,
+            rect.left,
+            rect.top,
+            rect.right,
+            rect.bottom,
+            radius,
+            radius,
+        );
+        SelectObject(dc, old_pen);
+        SelectObject(dc, old_brush);
+        DeleteObject(pen);
+        DeleteObject(brush);
     }
     if pressed {
         OffsetRect(&mut text_rect, 1, 1);

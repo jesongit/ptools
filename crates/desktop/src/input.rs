@@ -8,7 +8,7 @@ pub enum InputMode {
     Terminal,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct InputState {
     pub mode: InputMode,
     pub text: String,

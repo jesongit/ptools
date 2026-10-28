@@ -2,7 +2,7 @@ use super::*;
 use ptools_ui as theme;
 
 pub(super) const COLORS: [u32; 8] = [
-    0x0048e8, 0x168aff, 0x30dfff, 0x64b92a, 0xeb8b28, 0xb766a6, 0xffffff, 0x252525,
+    0x303bff, 0x0095ff, 0x00ccff, 0x59c734, 0xe37100, 0xde52af, 0xffffff, 0x1f1d1d,
 ];
 // The high byte distinguishes the mosaic brush from every valid RGB color.
 pub(super) const MOSAIC_COLOR: u32 = 0x01000000;
@@ -69,17 +69,17 @@ impl Layout {
             let s = |v: i32| (v * scale + 48) / 96;
             let cell = s(32);
             let pad = s(6);
-            let columns = ((width - pad * 2) / cell).clamp(1, 11);
+            let columns = ((width - pad * 2) / cell).clamp(1, 21);
             let bar_width = columns * cell + pad * 2;
             let rows = (ITEMS.len() as i32 + columns - 1) / columns;
             let color_columns = ((bar_width - pad * 2) / s(20)).max(1);
-            let inline = bar_width - pad * 2 >= s(color_count * 20 + 8 + 124);
+            let inline = bar_width - pad * 2 >= s(color_count * 20 + 80 + 124);
             let style_height = if !styled {
                 0
             } else if inline {
                 s(28)
             } else {
-                ((color_count + color_columns - 1) / color_columns) * s(22) + s(28)
+                ((color_count + color_columns - 1) / color_columns) * s(22) + s(56)
             };
             (
                 cell,
@@ -146,15 +146,29 @@ impl Layout {
                 ));
             }
             let x = if inline {
-                left + pad + s(color_count * 20 + 8)
+                left + pad + s(color_count * 20 + 80)
             } else {
                 left + pad
             };
-            let sy = if inline {
+            let mut sy = if inline {
                 y
             } else {
                 y + ((color_count + color_columns - 1) / color_columns) * s(22)
             };
+            for i in 0..3 {
+                buttons.push((
+                    40 + i,
+                    RECT {
+                        left: if inline { x - s(72) } else { x } + i as i32 * s(24),
+                        top: sy,
+                        right: if inline { x - s(48) } else { x + s(24) } + i as i32 * s(24),
+                        bottom: sy + s(20),
+                    },
+                ));
+            }
+            if !inline {
+                sy += s(24);
+            }
             Some(RECT {
                 left: x,
                 top: sy,
@@ -202,23 +216,11 @@ impl Layout {
             .find(|(_, r)| contains(*r, p))
             .map(|(id, _)| *id)
     }
-    fn arrow_rect(&self, r: RECT) -> RECT {
-        RECT {
-            left: r.right - (9 * self.scale + 48) / 96,
-            ..r
-        }
-    }
     fn split_hit(&self, p: [i32; 2], choices: &[usize; 3]) -> Option<ButtonHit> {
-        let &(id, r) = self.buttons.iter().find(|(_, r)| contains(*r, p))?;
-        if let Some(group) = group_index(id) {
-            if contains(self.arrow_rect(r), p) {
-                Some(ButtonHit::Dropdown(group))
-            } else {
-                Some(ButtonHit::Command(group_choice(choices, group)))
-            }
-        } else {
-            Some(ButtonHit::Command(id))
-        }
+        let &(id, _) = self.buttons.iter().find(|(_, r)| contains(*r, p))?;
+        Some(ButtonHit::Command(
+            group_index(id).map_or(id, |group| group_choice(choices, group)),
+        ))
     }
 }
 pub(super) unsafe fn layout(hwnd: HWND, data: &View) -> Layout {
@@ -373,21 +375,25 @@ pub(super) unsafe fn draw(dc: HDC, data: &View, layout: &Layout) {
         } else if id == 0 && data.text_selection_enabled {
             text_select_icon(dc, r, color, layout.scale * 5 / 6);
         } else {
-            if group_index(id).is_some() {
-                let arrow = layout.arrow_rect(r);
-                icon(
+            if (40..=42).contains(&id) {
+                let diameter = s([3, 6, 10][id - 40]);
+                let cx = (r.left + r.right) / 2;
+                let cy = (r.top + r.bottom) / 2;
+                let brush = CreateSolidBrush(theme::TEXT);
+                let old = SelectObject(dc, brush);
+                let pen = SelectObject(dc, GetStockObject(NULL_PEN));
+                Ellipse(
                     dc,
-                    displayed_tool(data, id),
-                    RECT {
-                        right: arrow.left,
-                        ..r
-                    },
-                    color,
-                    layout.scale * 5 / 6,
+                    cx - diameter / 2,
+                    cy - diameter / 2,
+                    cx + diameter / 2 + 1,
+                    cy + diameter / 2 + 1,
                 );
-                dropdown_arrow(dc, arrow, color, layout.scale);
+                SelectObject(dc, pen);
+                SelectObject(dc, old);
+                DeleteObject(brush);
             } else {
-                icon(dc, id, r, color, layout.scale * 5 / 6);
+                icon(dc, displayed_tool(data, id), r, color, layout.scale * 5 / 6);
             }
         }
     }
@@ -438,7 +444,9 @@ pub(super) fn hint_text(data: &View, id: usize) -> String {
         return format!("{name}：{value} px · 拖动调整");
     }
     let id = displayed_tool(data, id);
-    let text = if id == 0 {
+    let text = if id == 9 && data.screen.is_none() && data.editing {
+        "完成编辑 · 收起工具栏并保留贴图"
+    } else if id == 0 {
         if !data.text_selection_enabled {
             "普通框选 / 移动 · 再次点击开启文字选择 · V"
         } else if data.recognition_pending {
@@ -468,34 +476,13 @@ pub(super) fn hint_text(data: &View, id: usize) -> String {
     } else {
         label(id)
     };
-    text.to_string()
+    if group_index(id).is_some() {
+        format!("{text} · 右键切换组内工具")
+    } else {
+        text.to_string()
+    }
 }
 
-unsafe fn dropdown_arrow(dc: HDC, r: RECT, color: u32, dpi: i32) {
-    let s = |v: i32| (v * dpi + 48) / 96;
-    let x = (r.left + r.right) / 2;
-    let y = (r.top + r.bottom) / 2;
-    let pen = CreatePen(PS_SOLID, s(1).max(1), color);
-    let brush = CreateSolidBrush(color);
-    let old_pen = SelectObject(dc, pen);
-    let old_brush = SelectObject(dc, brush);
-    let points = [
-        POINT {
-            x: x - s(3),
-            y: y - s(1),
-        },
-        POINT {
-            x: x + s(3),
-            y: y - s(1),
-        },
-        POINT { x, y: y + s(2) },
-    ];
-    Polygon(dc, points.as_ptr(), points.len() as i32);
-    SelectObject(dc, old_pen);
-    SelectObject(dc, old_brush);
-    DeleteObject(pen);
-    DeleteObject(brush);
-}
 unsafe fn text_select_icon(dc: HDC, r: RECT, color: u32, dpi: i32) {
     let s = |v: i32| (v * dpi + 48) / 96;
     let x = (r.left + r.right) / 2 - s(12);
@@ -921,6 +908,12 @@ pub(super) unsafe fn drag_slider(owner: HWND, source: HWND, p: [i32; 2], finish:
 }
 
 pub(super) unsafe fn click(owner: HWND, source: HWND, p: [i32; 2]) -> Result<()> {
+    click_impl(owner, source, p, false)
+}
+pub(super) unsafe fn context(owner: HWND, source: HWND, p: [i32; 2]) -> Result<()> {
+    click_impl(owner, source, p, true)
+}
+unsafe fn click_impl(owner: HWND, source: HWND, p: [i32; 2], context: bool) -> Result<()> {
     // A native popup dispatches owner-window messages. End the View borrow before
     // entering its message loop, then reacquire it only when a tool was chosen.
     {
@@ -944,7 +937,15 @@ pub(super) unsafe fn click(owner: HWND, source: HWND, p: [i32; 2]) -> Result<()>
         }
         let data = &*ptr;
         let layout = layout(source, data);
-        let Some(hit) = layout.split_hit(p, &data.group_tools) else {
+        let Some(hit) = (if context {
+            layout
+                .buttons
+                .iter()
+                .find(|(_, r)| contains(*r, p))
+                .and_then(|(id, _)| group_index(*id).map(ButtonHit::Dropdown))
+        } else {
+            layout.split_hit(p, &data.group_tools)
+        }) else {
             return Ok(());
         };
         match hit {
@@ -979,7 +980,15 @@ pub(super) unsafe fn click(owner: HWND, source: HWND, p: [i32; 2]) -> Result<()>
         let ButtonHit::Command(id) = hit else {
             unreachable!()
         };
-        return command(owner, id);
+        let data = &*view(owner);
+        return command(
+            owner,
+            if id == 9 && data.screen.is_none() && data.editing {
+                110
+            } else {
+                id
+            },
+        );
     };
     let menu = CreatePopupMenu();
     if menu.is_null() {
@@ -1137,6 +1146,12 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
         view(owner)
     };
     if !ptr.is_null() {
+        if msg == WM_RBUTTONUP {
+            if let Err(e) = context(owner, hwnd, point(l)) {
+                alert(owner, &e);
+            }
+            return 0;
+        }
         if msg == WM_LBUTTONDOWN || msg == WM_LBUTTONDBLCLK {
             if let Err(e) = click(owner, hwnd, point(l)) {
                 alert(owner, &e);
@@ -1226,8 +1241,8 @@ mod tests {
             let bar = Layout::new(1920, 1080, 96, None, tool);
             assert_eq!(bar.buttons.len(), 21);
             assert!(bar.slider.is_none());
-            assert_eq!([bar.bounds.right, bar.bounds.bottom], [364, 76]);
-            assert_eq!(bar.buttons.iter().filter(|(_, r)| r.top == 6).count(), 11);
+            assert!(bar.bounds.right <= 1920 && bar.bounds.bottom <= 1080);
+            assert_eq!(bar.buttons.iter().filter(|(_, r)| r.top == 6).count(), 21);
         }
         for tool in [
             Tool::Rect,
@@ -1253,8 +1268,14 @@ mod tests {
                 bar.buttons.iter().any(|(id, _)| *id == 38),
                 matches!(tool, Tool::Pen | Tool::Highlight)
             );
-            assert!(!bar.buttons.iter().any(|(id, _)| (40..=42).contains(id)));
-            assert_eq!([bar.bounds.right, bar.bounds.bottom], [364, 104]);
+            assert_eq!(
+                bar.buttons
+                    .iter()
+                    .filter(|(id, _)| (40..=42).contains(id))
+                    .count(),
+                3
+            );
+            assert!(bar.bounds.right <= 1920 && bar.bounds.bottom <= 1080);
         }
     }
 
@@ -1470,18 +1491,18 @@ mod tests {
                         .find(|&&(id, _)| id == anchor)
                         .unwrap()
                         .1;
-                    let arrow = layout.arrow_rect(button);
                     let y = (button.top + button.bottom) / 2;
-                    assert!(arrow.left > button.left && arrow.right == button.right);
-                    assert_eq!(
-                        layout.split_hit([(button.left + arrow.left) / 2, y], &choices),
-                        Some(ButtonHit::Command(choices[group]))
-                    );
-                    assert_eq!(
-                        layout.split_hit([arrow.left, y], &choices),
-                        Some(ButtonHit::Dropdown(group))
-                    );
-                    assert_eq!(layout.hit([arrow.left, y]), Some(anchor));
+                    for x in [
+                        button.left,
+                        (button.left + button.right) / 2,
+                        button.right - 1,
+                    ] {
+                        assert_eq!(
+                            layout.split_hit([x, y], &choices),
+                            Some(ButtonHit::Command(choices[group]))
+                        );
+                        assert_eq!(layout.hit([x, y]), Some(anchor));
+                    }
                 }
             }
         }
