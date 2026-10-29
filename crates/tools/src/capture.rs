@@ -1768,7 +1768,7 @@ unsafe fn sample_long(hwnd: HWND) {
             y: (long.region.top + long.region.bottom) / 2,
         };
         let target = WindowFromPoint(center);
-        if !target.is_null() && target != hwnd && target != data.toolbar_window {
+        if !target.is_null() && target != hwnd && !long_panel::owns_window(hwnd, target) {
             PostMessageW(
                 target,
                 WM_MOUSEWHEEL,
@@ -1780,14 +1780,14 @@ unsafe fn sample_long(hwnd: HWND) {
     let region = long.region;
     let panel = data.toolbar_window;
     let hidden = !panel.is_null() && long_panel::overlaps_capture(hwnd, region);
-    long_panel::dismiss_tooltip(hwnd);
     if hidden {
-        ShowWindow(panel, SW_HIDE);
+        long_panel::dismiss_tooltip(hwnd);
+        long_panel::set_visible(hwnd, false);
         windows_sys::Win32::Graphics::Dwm::DwmFlush();
     }
     let result = screenshot(region);
     if hidden {
-        ShowWindow(panel, SW_SHOWNA);
+        long_panel::set_visible(hwnd, true);
     }
     let data = &mut *view(hwnd);
     if let Some(long) = &mut data.long {
@@ -1801,24 +1801,28 @@ unsafe fn sample_long(hwnd: HWND) {
 
 unsafe fn draw_long_frame(dc: HDC, client: RECT, selection: RECT) {
     FillRect(dc, &client, GetStockObject(BLACK_BRUSH) as HBRUSH);
+    draw_capture_outline(dc, selection);
+}
+
+unsafe fn draw_capture_outline(dc: HDC, selection: RECT) {
     let brush = CreateSolidBrush(theme::ACCENT);
     // Every border pixel lies outside the half-open capture rectangle.
     for edge in [
         RECT {
-            left: selection.left - 2,
-            top: selection.top - 2,
+            left: selection.left - toolbar::FRAME_STROKE,
+            top: selection.top - toolbar::FRAME_STROKE,
             right: selection.left,
-            bottom: selection.bottom + 2,
+            bottom: selection.bottom + toolbar::FRAME_STROKE,
         },
         RECT {
             left: selection.right,
-            top: selection.top - 2,
-            right: selection.right + 2,
-            bottom: selection.bottom + 2,
+            top: selection.top - toolbar::FRAME_STROKE,
+            right: selection.right + toolbar::FRAME_STROKE,
+            bottom: selection.bottom + toolbar::FRAME_STROKE,
         },
         RECT {
             left: selection.left,
-            top: selection.top - 2,
+            top: selection.top - toolbar::FRAME_STROKE,
             right: selection.right,
             bottom: selection.top,
         },
@@ -1826,7 +1830,7 @@ unsafe fn draw_long_frame(dc: HDC, client: RECT, selection: RECT) {
             left: selection.left,
             top: selection.bottom,
             right: selection.right,
-            bottom: selection.bottom + 2,
+            bottom: selection.bottom + toolbar::FRAME_STROKE,
         },
     ] {
         FillRect(dc, &edge, brush);
@@ -1971,7 +1975,7 @@ unsafe fn finish_long(hwnd: HWND, id: usize) -> Result<()> {
     unregister_long_keys(hwnd);
     let data = &mut *view(hwnd);
     data.working = true;
-    EnableWindow(data.toolbar_window, 0);
+    long_panel::set_enabled(hwnd, false);
     let image = data.long.as_ref().unwrap().image.clone();
     let result = (|| -> Result<bool> {
         match id {
@@ -2013,7 +2017,7 @@ unsafe fn finish_long(hwnd: HWND, id: usize) -> Result<()> {
         }
         let data = &mut *view(hwnd);
         data.working = false;
-        EnableWindow(data.toolbar_window, 1);
+        long_panel::set_enabled(hwnd, true);
         register_long_keys(hwnd);
         SetTimer(hwnd, 3, 500, None);
         if IsWindow(foreground) != 0 {
@@ -3013,19 +3017,6 @@ unsafe fn paint_view(hwnd: HWND, data: &mut View, target_dc: HDC, update: Option
                 shade_rect(dc, r);
             }
         }
-        let pen = CreatePen(PS_SOLID, 2, theme::ACCENT);
-        let old_pen = SelectObject(dc, pen);
-        let old_brush = SelectObject(dc, GetStockObject(NULL_BRUSH));
-        Rectangle(
-            dc,
-            selection.left,
-            selection.top,
-            selection.right,
-            selection.bottom,
-        );
-        SelectObject(dc, old_brush);
-        SelectObject(dc, old_pen);
-        DeleteObject(pen);
         if !data.marks.is_empty()
             && let Ok(image) = render_image(data, false)
         {
@@ -3042,7 +3033,7 @@ unsafe fn paint_view(hwnd: HWND, data: &mut View, target_dc: HDC, update: Option
         }
         if data.selection.right > data.selection.left {
             let brush = CreateSolidBrush(theme::ACCENT);
-            FrameRect(dc, &selection, brush);
+            draw_capture_outline(dc, selection);
             let mid_x = (selection.left + selection.right) / 2;
             let mid_y = (selection.top + selection.bottom) / 2;
             for [x, y] in [

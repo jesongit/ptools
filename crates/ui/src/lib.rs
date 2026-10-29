@@ -117,7 +117,7 @@ pub unsafe fn floating(hwnd: HWND, radius: i32) {
     {
         acrylic(hwnd);
     }
-    if class(hwnd) == "#32768" {
+    if matches!(class(hwnd).as_str(), "#32768" | "ptools.capture.long-panel") {
         // Let DWM clip the backdrop itself. A USER window region clips GDI
         // content but does not clip the compositor's Acrylic plate.
         let corner = DWMWCP_ROUND;
@@ -127,6 +127,12 @@ pub unsafe fn floating(hwnd: HWND, radius: i32) {
             (&corner as *const i32).cast(),
             4,
         );
+        if class(hwnd) == "ptools.capture.long-panel" {
+            // The painted hairline already matches the capture toolbar. Avoid
+            // adding a second, darker native frame around this small surface.
+            let border = 0xffff_fffeu32; // DWMWA_COLOR_NONE
+            DwmSetWindowAttribute(hwnd, 34, (&border as *const u32).cast(), 4);
+        }
         SetWindowRgn(hwnd, null_mut(), 1);
         return;
     }

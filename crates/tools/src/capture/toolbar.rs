@@ -6,9 +6,14 @@ pub(super) const COLORS: [u32; 8] = [
 ];
 // The high byte distinguishes the mosaic brush from every valid RGB color.
 pub(super) const MOSAIC_COLOR: u32 = 0x01000000;
+pub(super) const BUTTON_SIZE: i32 = 32;
+pub(super) const SURFACE_RADIUS: i32 = 12;
+pub(super) const BUTTON_RADIUS: i32 = 6;
+pub(super) const SURFACE_GAP: i32 = 8;
+pub(super) const FRAME_STROKE: i32 = 2;
 const TOOLS: [usize; 10] = [0, 1, 3, 4, 38, 6, 7, 24, 21, 22];
-const CAPTURE_ACTIONS: [usize; 12] = [25, 13, 14, 15, 19, 20, 16, 10, 11, 118, 100, 9];
-const PIN_ACTIONS: [usize; 11] = [25, 13, 14, 26, 16, 101, 10, 11, 118, 100, 9];
+const CAPTURE_ACTIONS: [usize; 11] = [25, 13, 14, 15, 19, 20, 16, 10, 11, 100, 9];
+const PIN_ACTIONS: [usize; 10] = [25, 13, 14, 26, 16, 101, 10, 11, 100, 9];
 pub(super) const SLIDER: usize = 43;
 const MAX_STROKE: i32 = 32;
 const GROUPS: [&[usize]; 3] = [&[1, 2], &[17, 18, 3], &[4, 5]];
@@ -68,6 +73,7 @@ impl Layout {
         } else {
             &PIN_ACTIONS
         };
+        // The menu is an overflow fallback, not a permanent toolbar action.
         let items: Vec<_> = TOOLS.iter().chain(actions).copied().collect();
         let desired_width = |scale| {
             items
@@ -76,7 +82,7 @@ impl Layout {
                     let logical = match id {
                         0 => 90,
                         9 => 76,
-                        _ => 32,
+                        _ => BUTTON_SIZE,
                     };
                     (logical * scale + 48) / 96
                 })
@@ -105,10 +111,13 @@ impl Layout {
             _ => s(32),
         };
         let desired = items.iter().map(|&id| button_width(id)).sum::<i32>() + s(16);
-        let bar_width = desired.min(width).max(1);
+        let overflow = desired > width;
+        let bar_width = (desired + if overflow { button_width(118) } else { 0 })
+            .min(width)
+            .max(1);
         let mut visible = vec![];
         let mut used = s(16);
-        let tail = [118, 100, 9];
+        let tail: &[usize] = if overflow { &[118, 100, 9] } else { &[100, 9] };
         let reserved = tail.iter().map(|&id| button_width(id)).sum::<i32>();
         for &id in items.iter().filter(|&&id| !tail.contains(&id)) {
             let w = button_width(id);
@@ -117,7 +126,7 @@ impl Layout {
                 used += w;
             }
         }
-        visible.extend(tail);
+        visible.extend_from_slice(tail);
         let mut raw = vec![];
         let mut x = s(8);
         let y = s(6);
@@ -129,7 +138,7 @@ impl Layout {
                     left: x,
                     top: y,
                     right: x + w,
-                    bottom: y + s(32),
+                    bottom: y + s(BUTTON_SIZE),
                 },
             ));
             x += w;
@@ -408,7 +417,13 @@ pub(super) unsafe fn draw(dc: HDC, data: &View, layout: &Layout) {
         }),
         ..layout.bounds
     };
-    material(dc, data, main, (12 * layout.scale + 48) / 96, layout.scale);
+    material(
+        dc,
+        data,
+        main,
+        (SURFACE_RADIUS * layout.scale + 48) / 96,
+        layout.scale,
+    );
     if let Some(r) = layout.style {
         material(dc, data, r, (10 * layout.scale + 48) / 96, layout.scale);
     }
@@ -456,7 +471,7 @@ pub(super) unsafe fn draw(dc: HDC, data: &View, layout: &Layout) {
                     right: r.right - s(2),
                     bottom: r.bottom - s(2),
                 },
-                s(6),
+                s(BUTTON_RADIUS),
                 if id == 9 {
                     theme::ACCENT
                 } else if active {
@@ -729,7 +744,7 @@ unsafe fn mosaic_swatch(dc: HDC, r: RECT, active: bool, dpi: i32) {
     FrameRect(dc, &r, border);
     DeleteObject(border);
 }
-unsafe fn icon(dc: HDC, id: usize, r: RECT, color: u32, dpi: i32) {
+pub(super) unsafe fn icon(dc: HDC, id: usize, r: RECT, color: u32, dpi: i32) {
     let _ink = theme::Ink::new(dc, r);
     let s = |v: i32| (v * dpi + 48) / 96;
     let x = (r.left + r.right) / 2 - s(12);
@@ -1958,6 +1973,47 @@ mod tests {
         unrelated.itemData = MENU_DATA_TAG | (96 << 8) | 1;
         unrelated.CtlType = ODT_LISTBOX;
         assert!(!measure_menu(&mut unrelated));
+    }
+
+    #[test]
+    fn overflow_menu_is_present_exactly_when_main_actions_are_omitted() {
+        let selection = RECT {
+            left: 10,
+            top: 10,
+            right: 200,
+            bottom: 180,
+        };
+        for dpi in [96, 120, 144, 168, 192, 288] {
+            for anchor in [None, Some(selection)] {
+                let expected: Vec<_> = TOOLS
+                    .iter()
+                    .chain(if anchor.is_some() {
+                        &CAPTURE_ACTIONS[..]
+                    } else {
+                        &PIN_ACTIONS[..]
+                    })
+                    .copied()
+                    .collect();
+                for width in 300..=2200 {
+                    let layout = Layout::new(width, 1080, dpi, anchor, Tool::Select);
+                    let omitted = expected
+                        .iter()
+                        .any(|id| !layout.buttons.iter().any(|(shown, _)| shown == id));
+                    assert_eq!(
+                        layout.buttons.iter().any(|&(id, _)| id == 118),
+                        omitted,
+                        "width={width}, dpi={dpi}, capture={}",
+                        anchor.is_some()
+                    );
+                    for id in [9, 100] {
+                        assert!(layout.buttons.iter().any(|&(shown, _)| shown == id));
+                    }
+                    assert!(layout.buttons.iter().all(
+                        |(_, r)| r.left >= layout.bounds.left && r.right <= layout.bounds.right
+                    ));
+                }
+            }
+        }
     }
 
     #[test]

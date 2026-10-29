@@ -1,4 +1,4 @@
-param([string]$Executable='', [switch]$AutoOnly)
+param([string]$Executable='', [switch]$AutoOnly,[switch]$CompareOnly,[switch]$KeyboardMenu,[switch]$NarrowToolbar)
 $ErrorActionPreference='Stop'
 $projectRoot=Split-Path -Parent $PSScriptRoot
 if(-not $Executable) { $Executable=Join-Path $projectRoot 'dist/ptools/plugins/capture/ptools-capture.exe' }
@@ -6,7 +6,7 @@ $Executable=(Resolve-Path -LiteralPath $Executable).Path
 $runRoot=Join-Path $projectRoot ('artifacts/long-capture-' + (Get-Date -Format 'yyyyMMdd-HHmmss') + '-' + [Guid]::NewGuid().ToString('N').Substring(0,8))
 New-Item -ItemType Directory -Path $runRoot -Force | Out-Null
 $results=[ordered]@{timestamp=(Get-Date).ToString('o');executable=$Executable;status='running';checks=@();clipboard_restored=$null;input='Native mouse messages to our capture windows; private scrolling texture fixture';placement_note='Single-monitor UI exercises right outside, left outside and right inside. Left inside is reachable for a selection crossing a monitor edge and is covered by layout unit tests.'}
-$gui=$null; $fixture=$null; $clipboardReady=$false; $clipboardTouched=$false
+$gui=$null; $fixture=$null; $backdrop=$null; $clipboardReady=$false; $clipboardTouched=$false
 $originalForeground=[IntPtr]::Zero; $originalDpi=[IntPtr]::Zero
 $clipboardCopies=[Collections.Generic.List[IDisposable]]::new()
 function Check([bool]$Ok,[string]$Name,[object]$Evidence=$null) {
@@ -45,11 +45,21 @@ public static class CaptureLongWin {
   [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h,out uint pid);
   [DllImport("user32.dll",CharSet=CharSet.Unicode)] public static extern int GetClassName(IntPtr h,StringBuilder name,int max);
   [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
+  [DllImport("user32.dll",CharSet=CharSet.Unicode)] public static extern int GetWindowText(IntPtr h,StringBuilder text,int size);
+  public static string Text(IntPtr h) {var text=new StringBuilder(2048);GetWindowText(h,text,text.Capacity);return text.ToString();}
+  public static string[] Texts(IntPtr h) {var result=new List<string>{Text(h)};EnumChildWindows(h,(c,l)=>{result.Add(Text(c));return true;},IntPtr.Zero);return result.ToArray();}
   [DllImport("user32.dll")] public static extern bool IsWindow(IntPtr h);
   [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h,out RECT r);
   [DllImport("user32.dll")] public static extern bool GetClientRect(IntPtr h,out RECT r);
+  [DllImport("user32.dll")] public static extern bool GetMenuItemRect(IntPtr owner,IntPtr menu,uint item,out RECT r);
+  [DllImport("user32.dll")] public static extern uint GetMenuState(IntPtr menu,uint item,uint flags);
+  [DllImport("user32.dll")] public static extern int GetMenuItemCount(IntPtr menu);
+  [DllImport("user32.dll")] public static extern uint GetMenuItemID(IntPtr menu,int item);
+  [DllImport("user32.dll")] public static extern IntPtr GetSubMenu(IntPtr menu,int item);
+  [DllImport("user32.dll")] public static extern IntPtr WindowFromPoint(System.Drawing.Point point);
   [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h,IntPtr after,int x,int y,int width,int height,uint flags);
   [DllImport("user32.dll")] public static extern uint GetDpiForWindow(IntPtr h);
+  [DllImport("user32.dll")] public static extern bool SetCursorPos(int x,int y);
   [DllImport("user32.dll",EntryPoint="GetWindowLongPtrW")] public static extern IntPtr GetWindowLongPtr(IntPtr h,int index);
   [DllImport("user32.dll",EntryPoint="SendMessageTimeoutW")] private static extern IntPtr SendRaw(IntPtr h,uint msg,IntPtr w,IntPtr l,uint flags,uint timeout,out UIntPtr result);
   [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h,uint msg,IntPtr w,IntPtr l);
@@ -83,6 +93,7 @@ public static class CaptureLongWin {
   [DllImport("user32.dll")] public static extern bool EndPaint(IntPtr h,ref PAINTSTRUCT p);
   [DllImport("user32.dll")] public static extern bool InvalidateRect(IntPtr h,IntPtr r,bool erase);
   [DllImport("user32.dll")] public static extern bool UpdateWindow(IntPtr h);
+  [DllImport("dwmapi.dll")] public static extern int DwmFlush();
   [DllImport("user32.dll")] public static extern void PostQuitMessage(int code);
   [DllImport("gdi32.dll")] public static extern int StretchDIBits(IntPtr dc,int dx,int dy,int dw,int dh,int sx,int sy,int sw,int sh,IntPtr pixels,ref BITMAPINFO info,uint colors,uint rop);
   public static IntPtr[] Windows(uint pid,string match) {
@@ -102,8 +113,13 @@ public static class CaptureLongWin {
     if(!RegisterHotKey(IntPtr.Zero,0x61f1,modifiers,key)) return false;
     UnregisterHotKey(IntPtr.Zero,0x61f1);return true;
   }
+  public static void Mouse(int x,int y,uint flags) {
+    SetCursorPos(x,y);var input=new[]{new INPUT{Type=0,Data=new UNION{Mouse=new MOUSE{Flags=flags}}}};
+    if(SendInput(1,input,Marshal.SizeOf<INPUT>())!=1) throw new Exception("SendInput mouse failed");
+  }
   public static void Key(ushort vk) {
-    var input=new[]{new INPUT{Type=1,Data=new UNION{Key=new KEY{Vk=vk}}},new INPUT{Type=1,Data=new UNION{Key=new KEY{Vk=vk,Flags=2}}}};
+    uint extended=(vk>=0x21&&vk<=0x28)?1u:0u;
+    var input=new[]{new INPUT{Type=1,Data=new UNION{Key=new KEY{Vk=vk,Flags=extended}}},new INPUT{Type=1,Data=new UNION{Key=new KEY{Vk=vk,Flags=extended|2}}}};
     if(SendInput(2,input,Marshal.SizeOf<INPUT>())!=2) {SendInput(1,new[]{input[1]},Marshal.SizeOf<INPUT>());throw new Exception("SendInput key failed");}
   }
 }
@@ -111,12 +127,13 @@ public static class CaptureLongWin {
 // unrelated app. A unique pixel texture gives every stitched row an exact oracle.
 public sealed class CaptureScrollFixture : IDisposable {
   private readonly Thread thread; private readonly ManualResetEvent ready=new ManualResetEvent(false);
-  private readonly int x,y,width,height; private const int contentHeight=1800;
+  private readonly int x,y,width,height,contentHeight; private readonly bool backdrop;
   private readonly CaptureLongWin.WindowProc proc; private Exception failure;
   private uint[] pixels; private GCHandle pixelHandle; private int offset;
   public IntPtr Hwnd {get;private set;}
-  public CaptureScrollFixture(int x,int y,int width,int height) {
-    this.x=x;this.y=y;this.width=width;this.height=height;proc=OnMessage;
+  public CaptureScrollFixture(int x,int y,int width,int height) : this(x,y,width,height,false) {}
+  public CaptureScrollFixture(int x,int y,int width,int height,bool backdrop) {
+    this.x=x;this.y=y;this.width=width;this.height=height;this.backdrop=backdrop;contentHeight=Math.Max(1800,height);proc=OnMessage;
     thread=new Thread(Run);thread.SetApartmentState(ApartmentState.STA);thread.IsBackground=true;thread.Start();
     if(!ready.WaitOne(10000)) throw new Exception("Fixture thread did not start");if(failure!=null) throw failure;
   }
@@ -127,7 +144,7 @@ public sealed class CaptureScrollFixture : IDisposable {
   private void Run() {
     IntPtr dpi=CaptureLongWin.SetThreadDpiAwarenessContext(new IntPtr(-4));string name="ptools.long.fixture."+Guid.NewGuid().ToString("N");IntPtr instance=CaptureLongWin.GetModuleHandle(null);
     try {
-      pixels=new uint[width*contentHeight];for(int row=0;row<contentHeight;row++) for(int col=0;col<width;col++) pixels[row*width+col]=Color(col,row);
+      pixels=new uint[width*contentHeight];for(int row=0;row<contentHeight;row++) for(int col=0;col<width;col++) pixels[row*width+col]=backdrop ? (((row/24+col/24)&1)==0 ? 0xffe8edf2u : 0xffdce4ecu) : Color(col,row);
       pixelHandle=GCHandle.Alloc(pixels,GCHandleType.Pinned);
       var c=new CaptureLongWin.WNDCLASS{Proc=proc,Instance=instance,ClassName=name};
       if(CaptureLongWin.RegisterClass(ref c)==0) throw new Exception("Fixture class registration failed");
@@ -170,25 +187,58 @@ function Mouse-Point([IntPtr]$Window,[uint32]$Message,[int]$X,[int]$Y,[long]$Fla
     [void][CaptureLongWin]::Send($Window,$Message,$Flags,($X -band 0xffff) -bor (($Y -band 0xffff) -shl 16))
 }
 function Snapshot([string]$Name) {
-    $r=Window-Rect $script:panel; $f=Window-Rect $script:fixture.Hwnd
+    $t=Window-Rect $script:panel; $p=Window-Rect $script:preview; $f=Window-Rect $script:fixture.Hwnd
+    $r=[Drawing.Rectangle]::FromLTRB([Math]::Min($t.Left,$p.Left),[Math]::Min($t.Top,$p.Top),[Math]::Max($t.Right,$p.Right),[Math]::Max($t.Bottom,$p.Bottom))
     $left=[Math]::Min($r.Left,$f.Left)-8; $top=[Math]::Min($r.Top,$f.Top)-8
     $right=[Math]::Max($r.Right,$f.Right)+8; $bottom=[Math]::Max($r.Bottom,$f.Bottom)+8
     $bitmap=[Drawing.Bitmap]::new($right-$left,$bottom-$top);$graphics=[Drawing.Graphics]::FromImage($bitmap)
-    try { $graphics.CopyFromScreen($left,$top,0,0,$bitmap.Size);$bitmap.Save((Join-Path $runRoot $Name),[Drawing.Imaging.ImageFormat]::Png) }
-    finally { $graphics.Dispose();$bitmap.Dispose() }
+    try {
+        $graphics.CopyFromScreen($left,$top,0,0,$bitmap.Size);$bitmap.Save((Join-Path $runRoot $Name),[Drawing.Imaging.ImageFormat]::Png)
+        foreach($entry in @(@{suffix='panel';rect=$r},@{suffix='toolbar';rect=$t},@{suffix='preview';rect=$p})) {
+            $c=$entry.rect;$crop=$bitmap.Clone([Drawing.Rectangle]::new($c.Left-$left,$c.Top-$top,$c.Right-$c.Left,$c.Bottom-$c.Top),$bitmap.PixelFormat)
+            try {$crop.Save((Join-Path $runRoot ($Name-replace'\.png$',('-'+$entry.suffix+'.png'))),[Drawing.Imaging.ImageFormat]::Png)} finally {$crop.Dispose()}
+        }
+    } finally {$graphics.Dispose();$bitmap.Dispose()}
+}
+function Check-PreviewFootprint([string]$Name) {
+    $t=Window-Rect $script:panel;$p=Window-Rect $script:preview
+    Check ($script:preview-ne$script:panel -and ($p.Right-le$t.Left -or $p.Left-ge$t.Right)) ($Name+': image preview and acrylic toolbar occupy separate nonoverlapping windows') @{toolbar=Rect-Array $t;preview=Rect-Array $p}
+    Check ($p.Left-ge$script:work.Left -and $p.Right-le$script:work.Right -and $p.Top-ge$script:work.Top -and $p.Bottom-le$script:work.Bottom) ($Name+': image preview fits the work area')
+    if($p.Bottom+32-lt$t.Bottom) {
+        $x=[int](($p.Left+$p.Right)/2);$y=$p.Bottom+32;$point=[Drawing.Point]::new($x,$y)
+        $hit=[CaptureLongWin]::WindowFromPoint($point)
+        Check ($hit-ne$script:panel -and $hit-ne$script:preview) ($Name+': area below the image has no capture window or empty backing rectangle')
+        $f=Window-Rect $script:fixture.Hwnd
+        $expected=if($x-ge$f.Left -and $x-lt$f.Right -and $y-ge$f.Top -and $y-lt$f.Bottom) {[CaptureScrollFixture]::Color($x-$f.Left,$y-$f.Top+$script:fixture.Offset) -band 0xffffff} elseif(([int][Math]::Floor(($x-$work.Left)/24)+[int][Math]::Floor(($y-$work.Top)/24))%2-eq0) {0xe8edf2} else {0xdce4ec}
+        $pixel=[Drawing.Bitmap]::new(1,1);$g=[Drawing.Graphics]::FromImage($pixel)
+        try {$g.CopyFromScreen($x,$y,0,0,$pixel.Size);$actual=$pixel.GetPixel(0,0).ToArgb()-band0xffffff} finally {$g.Dispose();$pixel.Dispose()}
+        Check ($actual-eq$expected) ($Name+': desktop pixels below the thumbnail remain the original background instead of white') @{actual=$actual;expected=$expected;point=@($x,$y)}
+    }
 }
 function Panel-Click([int]$Id) {
     $r=Window-Rect $script:panel; $scale=[int][CaptureLongWin]::GetDpiForWindow($script:panel)
-    $cell=[int][Math]::Floor((36*$scale+48)/96);$pad=[int][Math]::Floor((4*$scale+48)/96)
+    $cell=[int][Math]::Floor((32*$scale+48)/96);$pad=[int][Math]::Floor((6*$scale+48)/96)
     $onLeft=$script:placement -in @('right-outside','left-inside')
     $x=if($onLeft) {$pad+[int]($cell/2)} else {$r.Right-$r.Left-$pad-[int]($cell/2)}
     $y=$pad+($Id-201)*$cell+[int]($cell/2)
     Mouse-Point $script:panel 0x0201 $x $y 1
     if([CaptureLongWin]::IsWindow($script:panel)) { Mouse-Point $script:panel 0x0202 $x $y }
 }
+function Open-SpeedMenu([switch]$Native) {
+    [void][CaptureLongWin]::SetCursorPos($script:region.Left+24,$script:region.Top+24)
+    if($Native) {
+        if([CaptureLongWin]::GetAsyncKeyState(2)-lt0){throw 'Right mouse button is held; stop native menu check'}
+        $t=Window-Rect $script:panel;$x=[int](($t.Left+$t.Right)/2);$y=[int](($t.Top+$t.Bottom)/2)
+        [CaptureLongWin]::Mouse($x,$y,8);[CaptureLongWin]::Mouse($x,$y,16)
+    } else {[void][CaptureLongWin]::PostMessage($script:panel,0x007b,[IntPtr]::Zero,[IntPtr](-1))}
+    Wait-For {$script:speedMenu=@([CaptureLongWin]::Windows($script:gui.Id,'#32768'))[0];$null-ne$script:speedMenu} 'native scroll speed menu'
+    Start-Sleep -Milliseconds 150
+    $r=Window-Rect $script:speedMenu;$bitmap=[Drawing.Bitmap]::new($r.Right-$r.Left,$r.Bottom-$r.Top);$graphics=[Drawing.Graphics]::FromImage($bitmap)
+    try {$graphics.CopyFromScreen($r.Left,$r.Top,0,0,$bitmap.Size);$bitmap.Save((Join-Path $runRoot 'scroll-speed-menu.png'),[Drawing.Imaging.ImageFormat]::Png)} finally {$graphics.Dispose();$bitmap.Dispose()}
+}
 function UI-Evidence {
     $r=Window-Rect $script:panel;$scale=[int][CaptureLongWin]::GetDpiForWindow($script:panel)
-    $cell=[int][Math]::Floor((36*$scale+48)/96);$pad=[int][Math]::Floor((4*$scale+48)/96)
+    $cell=[int][Math]::Floor((32*$scale+48)/96);$pad=[int][Math]::Floor((6*$scale+48)/96)
     $left=if($script:placement -in @('right-outside','left-inside')) {$pad} else {$r.Right-$r.Left-$pad-$cell}
     $bitmap=[Drawing.Bitmap]::new($r.Right-$r.Left,$r.Bottom-$r.Top);$graphics=[Drawing.Graphics]::FromImage($bitmap)
     $edge=[Drawing.Bitmap]::new(1,1);$edgeGraphics=[Drawing.Graphics]::FromImage($edge)
@@ -205,7 +255,7 @@ function UI-Evidence {
     } finally {$graphics.Dispose();$bitmap.Dispose();$edgeGraphics.Dispose();$edge.Dispose()}
 }
 function Check-VisibleUI([string]$Name) {
-    Wait-For {$script:visibleEvidence=UI-Evidence;$script:visibleEvidence.visible} 'our frame and all icons remain visible above our topmost fixture' 4000
+    try {Wait-For {$script:visibleEvidence=UI-Evidence;$script:visibleEvidence.visible} 'our frame and all icons remain visible above our topmost fixture' 4000} catch {$script:results.last_visibility=$script:visibleEvidence;Snapshot ($Name+'-visibility-failure.png');throw}
     Check $true ($Name+': screenshot border and all five icons stay visible above the topmost target') $script:visibleEvidence
 }
 function Start-Long([string]$Name,[int]$X,[int]$Width,[string]$ExpectedPlacement) {
@@ -217,13 +267,57 @@ function Start-Long([string]$Name,[int]$X,[int]$Width,[string]$ExpectedPlacement
     @{include_cursor=$false;detect_ui=$false} | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $dataRoot 'settings.json') -Encoding utf8NoBOM
     $script:gui=Start-Process -FilePath $Executable -ArgumentList @('--action','capture','--data-dir',('"'+$dataRoot+'"')) -WindowStyle Hidden -PassThru
     Wait-For { $script:overlay=@([CaptureLongWin]::Windows($script:gui.Id,'ptools.capture.view'))[0];$null -ne $script:overlay } 'our capture overlay'
+    if($NarrowToolbar) {
+        $native=Window-Rect $script:overlay
+        [void][CaptureLongWin]::SetWindowPos($script:overlay,[IntPtr](-1),0,0,620,$native.Bottom-$native.Top,0x12)
+    }
     $screen=Window-Rect $script:overlay;$script:overlayBefore=Rect-Array $screen
     $f=Window-Rect $script:fixture.Hwnd
     $script:region=[CaptureLongWin+RECT]::new();$script:region.Left=$f.Left+8;$script:region.Top=$f.Top+8;$script:region.Right=$f.Right-8;$script:region.Bottom=$f.Bottom-8
     $x1=$script:region.Left-$screen.Left;$y1=$script:region.Top-$screen.Top;$x2=$script:region.Right-$screen.Left;$y2=$script:region.Bottom-$screen.Top
     Mouse-Point $script:overlay 0x0201 $x1 $y1 1;Mouse-Point $script:overlay 0x0200 $x2 $y2 1;Mouse-Point $script:overlay 0x0202 $x2 $y2
+    if($Name-eq'right-outside') {
+        [void][CaptureLongWin]::UpdateWindow($script:overlay);[void][CaptureLongWin]::DwmFlush();Start-Sleep -Milliseconds 120
+        # Same private fixture and DPI for a real ordinary-vs-long toolbar comparison.
+        $dpi=if($NarrowToolbar){96}else{[CaptureLongWin]::GetDpiForWindow($script:overlay)};$sc={param($n)[int][Math]::Floor(($n*$dpi+48)/96)}
+        $bw=if($NarrowToolbar){620}else{(& $sc 90)+(& $sc 76)+19*(& $sc 32)+(& $sc 16)};$bh=& $sc 44
+        $bx=[Math]::Max($screen.Left,$script:region.Right-$bw);$by=$script:region.Bottom+(& $sc 8)
+        $bitmap=[Drawing.Bitmap]::new($bw,$bh);$g=[Drawing.Graphics]::FromImage($bitmap)
+        try {
+            $g.CopyFromScreen($bx,$by,0,0,$bitmap.Size);$bitmap.Save((Join-Path $runRoot 'ordinary-toolbar.png'),[Drawing.Imaging.ImageFormat]::Png)
+            if($NarrowToolbar) {
+                # Locate the real painted primary button, then click its adjacent overflow control.
+                $columns=@(for($px=0;$px-lt$bitmap.Width;$px++){$n=0;for($py=0;$py-lt$bitmap.Height;$py++){if(($bitmap.GetPixel($px,$py).ToArgb()-band0xffffff)-eq0x0071e3){$n++}};$n})
+                $end=$bitmap.Width-1;while($end-ge0 -and $columns[$end]-eq0){$end--};$start=$end;while($start-gt0 -and $columns[$start-1]-gt0){$start--}
+                Check ($end-$start-ge40) 'Constrained native toolbar keeps its complete primary button visible'
+                $menuX=$bx+$start-2-32-16;$menuY=$by+22
+            }
+        } finally {$g.Dispose();$bitmap.Dispose()}
+        if($NarrowToolbar) {
+            [void][CaptureLongWin]::FocusFixture($script:overlay)
+            [CaptureLongWin]::Mouse($menuX,$menuY,2);[CaptureLongWin]::Mouse($menuX,$menuY,4)
+            Wait-For {$script:overflowMenu=@([CaptureLongWin]::Windows($script:gui.Id,'#32768'))[0];$null-ne$script:overflowMenu} 'Constrained capture toolbar overflow opens a real menu'
+            $handle=[IntPtr][CaptureLongWin]::Send($overflowMenu,0x1e1);$found=$false
+            for($i=0;$i-lt[CaptureLongWin]::GetMenuItemCount($handle);$i++){
+                $sub=[CaptureLongWin]::GetSubMenu($handle,$i)
+                if($sub-ne[IntPtr]::Zero){for($j=0;$j-lt[CaptureLongWin]::GetMenuItemCount($sub);$j++){if([CaptureLongWin]::GetMenuItemID($sub,$j)-eq16){$found=$true}}}
+            }
+            Check $found 'Overflow menu keeps the omitted settings action reachable'
+            Start-Sleep -Milliseconds 350;[void][CaptureLongWin]::UpdateWindow($overflowMenu);[void][CaptureLongWin]::DwmFlush()
+            $mr=Window-Rect $overflowMenu;$menuImage=[Drawing.Bitmap]::new($mr.Right-$mr.Left,$mr.Bottom-$mr.Top);$mg=[Drawing.Graphics]::FromImage($menuImage)
+            try {$mg.CopyFromScreen($mr.Left,$mr.Top,0,0,$menuImage.Size);$menuImage.Save((Join-Path $runRoot 'overflow-menu.png'),[Drawing.Imaging.ImageFormat]::Png)} finally {$mg.Dispose();$menuImage.Dispose()}
+            [void][CaptureLongWin]::PostMessage($overflowMenu,0x100,[IntPtr]27,[IntPtr]::Zero)
+            Wait-For {@([CaptureLongWin]::Windows($script:gui.Id,'#32768')).Count-eq0} 'Overflow menu dismisses without ending capture'
+        }
+        $sx=[Math]::Max($script:work.Left,[Math]::Min($bx,$script:region.Left)-8);$sy=[Math]::Max($script:work.Top,$script:region.Top-24)
+        $sw=[Math]::Max($bx+$bw,$script:region.Right)+8-$sx;$sh=$by+$bh+8-$sy
+        $scene=[Drawing.Bitmap]::new($sw,$sh);$sg=[Drawing.Graphics]::FromImage($scene)
+        try {$sg.CopyFromScreen($sx,$sy,0,0,$scene.Size);$scene.Save((Join-Path $runRoot 'ordinary-scene.png'),[Drawing.Imaging.ImageFormat]::Png)} finally {$sg.Dispose();$scene.Dispose()}
+
+    }
     [void][CaptureLongWin]::Send($script:overlay,0x0111,15)
     Wait-For { $script:panel=@([CaptureLongWin]::Windows($script:gui.Id,'ptools.capture.long-panel'))[0];$null -ne $script:panel } 'compact long capture icon panel'
+    Wait-For {$script:preview=@([CaptureLongWin]::Windows($script:gui.Id,'ptools.capture.long-preview'))[0];$null-ne$script:preview} 'separate image-sized preview window'
     Start-Sleep -Milliseconds 200
     Check ([CaptureLongWin]::IsWindow($script:overlay) -and @([CaptureLongWin]::Windows($script:gui.Id,'ptools.capture.view')).Count -eq 1) ($Name+': entering long capture keeps the same screenshot window')
     Check (((Rect-Array (Window-Rect $script:overlay)) -join ',') -eq ($script:overlayBefore -join ',')) ($Name+': screenshot window bounds stay unchanged') $script:overlayBefore
@@ -235,11 +329,12 @@ function Start-Long([string]$Name,[int]$X,[int]$Width,[string]$ExpectedPlacement
     Check ($script:placement -eq $ExpectedPlacement) ($Name+': panel chooses '+$ExpectedPlacement) @{region=Rect-Array $script:region;panel=Rect-Array $r}
     Check ($r.Left -ge $script:work.Left -and $r.Right -le $script:work.Right -and $r.Top -ge $script:work.Top -and $r.Bottom -le $script:work.Bottom) ($Name+': complete panel fits the monitor work area')
     Check-VisibleUI $Name
+    Check-PreviewFootprint $Name
     Snapshot ($Name+'-initial.png')
 }
 function Finish-PrivateProcess([string]$Name) {
     Check ($script:gui.WaitForExit(5000)) ($Name+': finishing exits the private capture process')
-    Check (-not [CaptureLongWin]::IsWindow($script:overlay) -and -not [CaptureLongWin]::IsWindow($script:panel)) ($Name+': original frame and icon panel are both destroyed')
+    Check (-not [CaptureLongWin]::IsWindow($script:overlay) -and -not [CaptureLongWin]::IsWindow($script:panel) -and -not [CaptureLongWin]::IsWindow($script:preview)) ($Name+': frame, toolbar and preview are destroyed')
     Check ([CaptureLongWin]::HotkeyFree(0,13) -and [CaptureLongWin]::HotkeyFree(0,27) -and [CaptureLongWin]::HotkeyFree(2,0x43) -and [CaptureLongWin]::HotkeyFree(2,0x54) -and [CaptureLongWin]::HotkeyFree(2,0x53)) ($Name+': long capture keyboard registrations are released')
     $script:gui.Dispose();$script:gui=$null;$script:fixture.Dispose();$script:fixture=$null
 }
@@ -247,8 +342,10 @@ function Copy-And-Check([string]$Name,[int]$ExpectedExtraHeight,[scriptblock]$Ac
     if($script:clipboardReady) {
         $script:clipboardTouched=$true;Invoke-ClipboardWrite { [Windows.Forms.Clipboard]::SetText('private long capture sentinel '+[Guid]::NewGuid().ToString('N')) }
         if($Action) {& $Action} else {Panel-Click 201}
-        Wait-For { [Windows.Forms.Clipboard]::ContainsImage() } 'our long capture image copied' 5000
-        $image=[Windows.Forms.Clipboard]::GetImage();$bitmap=[Drawing.Bitmap]::new($image);$image.Dispose()
+        $script:copiedImage=$null
+        try {Wait-For {try {$script:copiedImage=[Windows.Forms.Clipboard]::GetImage();$null-ne$script:copiedImage} catch {$false}} 'copied bitmap materializes from the native clipboard' 10000}
+        catch {$script:results.copy_failure_windows=@([CaptureLongWin]::Windows($script:gui.Id,'')|ForEach-Object {@{handle=$_.ToInt64();texts=[CaptureLongWin]::Texts($_)}});throw}
+        $bitmap=[Drawing.Bitmap]::new($script:copiedImage);$script:copiedImage.Dispose();$script:copiedImage=$null
     } else {
         Panel-Click 202
         Wait-For { $script:exportPath=@(Get-ChildItem -LiteralPath (Join-Path $script:currentDataRoot 'images') -Filter '*.png' -ErrorAction SilentlyContinue | Where-Object { $_.Name -notlike '*-thumb.png' })[0];$null -ne $script:exportPath } 'our long capture stored in private history' 5000
@@ -278,6 +375,7 @@ function Keyboard-Finish([bool]$Cancel=$false) {
 try {
     if([Threading.Thread]::CurrentThread.GetApartmentState() -ne 'STA') { throw 'Run with pwsh -STA -File scripts/verify-long-capture.ps1; no clipboard was changed' }
     $originalForeground=[CaptureLongWin]::GetForegroundWindow();$originalDpi=[CaptureLongWin]::SetThreadDpiAwarenessContext([IntPtr](-4))
+    $originalCursor=[Windows.Forms.Cursor]::Position
     $sequence=[CaptureLongWin]::GetClipboardSequenceNumber()
     try {
         $source=[Windows.Forms.Clipboard]::GetDataObject()
@@ -305,13 +403,33 @@ try {
         Write-Output ('INFO: '+$results.clipboard_skip_reason+'; using private history export without changing clipboard')
     }
     $work=[Windows.Forms.Screen]::PrimaryScreen.WorkingArea;$results.work_area=@($work.Left,$work.Top,$work.Right,$work.Bottom)
+    $backdrop=[CaptureScrollFixture]::new($work.Left,$work.Top,$work.Width,$work.Height,$true)
     $fixtureY=$work.Top+80;$fixtureHeight=[Math]::Min(460,$work.Height-160)
     if($work.Width -lt 800 -or $fixtureHeight -lt 240) {throw 'The private long capture fixture requires a work area of at least 800 by 400 physical pixels'}
     $narrow=[Math]::Min(720,[int]($work.Width/3))
+    if($CompareOnly){
+        Start-Long 'right-outside' ($work.Left+32) $(if($NarrowToolbar){360}else{$narrow}) 'right-outside'
+        Panel-Click 205;Finish-PrivateProcess 'comparison';$results.status='passed';return
+    }
     if($AutoOnly){
         Start-Long 'auto-scroll' ($work.Left+32) $narrow 'right-outside'
         [void][CaptureLongWin]::FocusFixture($fixture.Hwnd)
-        [void][CaptureLongWin]::Send($overlay,0x111,207)
+        Open-SpeedMenu -Native
+        Check ([CaptureLongWin]::GetForegroundWindow()-eq$overlay) 'Scroll speed menu has our private capture owner in foreground'
+        $menuHandle=[IntPtr][CaptureLongWin]::Send($speedMenu,0x1e1);$item=[CaptureLongWin+RECT]::new()
+        Check ([CaptureLongWin]::GetMenuItemRect([IntPtr]::Zero,$menuHandle,1,[ref]$item)) 'Native speed menu exposes the 1x item bounds'
+        $mx=[int](($item.Left+$item.Right)/2);$my=[int](($item.Top+$item.Bottom)/2)
+        if($KeyboardMenu) {
+            foreach($modifier in @(0x10,0x11,0x12,0x5b,0x5c)){if([CaptureLongWin]::GetAsyncKeyState($modifier)-lt0){throw 'Modifier held; stop native menu keyboard check'}}
+            $results.menu_keyboard_states=@()
+            foreach($key in @(0x28,0x28,13)){
+                [CaptureLongWin]::Key($key);Start-Sleep -Milliseconds 120
+                if($key-ne13){$results.menu_keyboard_states+=@{key=$key;states=@(0..3|ForEach-Object{[CaptureLongWin]::GetMenuState($menuHandle,$_,0x400)})}}
+            }
+        } else {[CaptureLongWin]::Mouse($mx,$my,2);[CaptureLongWin]::Mouse($mx,$my,4)}
+        Wait-For {@([CaptureLongWin]::Windows($gui.Id,'#32768')).Count-eq0} 'native selection closes the speed menu'
+        $center=[Drawing.Point]::new([int](($region.Left+$region.Right)/2),[int](($region.Top+$region.Bottom)/2));$hit=[CaptureLongWin]::WindowFromPoint($center)
+        $results.auto_target=@{hit=$hit.ToInt64();fixture=$fixture.Hwnd.ToInt64();overlay=$overlay.ToInt64()}
         Wait-For {$fixture.Offset-ge240} 'automatic wheel messages scroll the target window' 6000
         [void][CaptureLongWin]::Send($overlay,0x111,206)
         Start-Sleep -Milliseconds 1200
@@ -321,6 +439,13 @@ try {
         $results.status='passed'
         return
     }
+    Start-Long 'speed-menu' ($work.Left+32) $narrow 'right-outside'
+    Open-SpeedMenu
+    $fixture.SetOffset(120);Start-Sleep -Milliseconds 1200
+    $fixture.SetOffset(0);Start-Sleep -Milliseconds 150
+    [void][CaptureLongWin]::PostMessage($speedMenu,0x100,[IntPtr]27,[IntPtr]::Zero)
+    Wait-For {@([CaptureLongWin]::Windows($gui.Id,'#32768')).Count-eq0} 'speed menu cancelled'
+    Copy-And-Check 'speed-menu' 0
     Start-Long 'paused' ($work.Left+32) $narrow 'right-outside'
     Panel-Click 204;$fixture.SetOffset(120);Start-Sleep -Milliseconds 1200;Snapshot 'paused-after-scroll.png'
     Copy-And-Check 'paused' 0
@@ -329,6 +454,9 @@ try {
     foreach($offset in @(120,240,360)) {$fixture.SetOffset($offset);Start-Sleep -Milliseconds 1200}
     Check ([CaptureLongWin]::IsWindow($overlay) -and (((Rect-Array (Window-Rect $overlay)) -join ',') -eq ($overlayBefore -join ','))) 'Scrolling keeps the original frame and its screen bounds'
     Snapshot 'right-outside-stitched.png';Copy-And-Check 'right-outside' 360
+    Start-Long 'tall-preview' ($work.Left+32) 360 'right-outside'
+    foreach($offset in @(120,240,360)) {$fixture.SetOffset($offset);Start-Sleep -Milliseconds 1200}
+    Snapshot 'tall-preview-stitched.png';Check-PreviewFootprint 'tall-preview stitched';Copy-And-Check 'tall-preview' 360
     Start-Long 'left-outside' ($work.Right-$narrow-32) $narrow 'left-outside'
     $fixture.SetOffset(120);Start-Sleep -Milliseconds 1200;Snapshot 'left-outside-stitched.png';Copy-And-Check 'left-outside' 120
     Start-Long 'right-inside' ($work.Left+8) ($work.Width-16) 'right-inside'
@@ -356,12 +484,14 @@ try {
 finally {
     if($gui) {$gui.Refresh();if(-not $gui.HasExited) {$gui.Kill($true);$gui.WaitForExit()};$gui.Dispose()}
     if($fixture) {$fixture.Dispose()}
+    if($backdrop) {$backdrop.Dispose()}
     if($clipboardReady -and $clipboardTouched) {
         try {Invoke-ClipboardWrite {if($clipboardWasEmpty) {[Windows.Forms.Clipboard]::Clear()} else {[Windows.Forms.Clipboard]::SetDataObject($clipboardSnapshot,$true)}};$results.clipboard_restored=$true}
         catch {$results.clipboard_restored=$false;$results.clipboard_restore_error=$_.Exception.Message;$results.status='failed'}
     }
     foreach($copy in $clipboardCopies) {$copy.Dispose()}
     if($originalForeground -ne [IntPtr]::Zero -and [CaptureLongWin]::IsWindow($originalForeground)) {[void][CaptureLongWin]::SetForegroundWindow($originalForeground)}
+    if($null-ne$originalCursor){[Windows.Forms.Cursor]::Position=$originalCursor}
     if($originalDpi -ne [IntPtr]::Zero) {[void][CaptureLongWin]::SetThreadDpiAwarenessContext($originalDpi)}
     $results | ConvertTo-Json -Depth 12 | Set-Content -LiteralPath (Join-Path $runRoot 'results.json') -Encoding utf8NoBOM
     Write-Output "Evidence: $runRoot"

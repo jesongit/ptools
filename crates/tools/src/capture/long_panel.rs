@@ -1,6 +1,6 @@
 use super::*;
 
-const ACTIONS: [usize; 8] = [201, 202, 203, 204, 205, 207, 208, 209];
+const ACTIONS: [usize; 5] = [201, 202, 203, 204, 205];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Side {
@@ -15,8 +15,7 @@ pub(super) struct Layout {
     pub bounds: RECT,
     pub buttons: Vec<(usize, RECT)>,
     pub preview: RECT,
-    pub side: Side,
-    status: RECT,
+    toolbar: RECT,
     scale: i32,
 }
 
@@ -33,111 +32,31 @@ fn fit_image(image: [u32; 2], width: i32, height: i32) -> [i32; 2] {
 
 impl Layout {
     pub(super) fn new(work: RECT, region: RECT, dpi: u32, image: [u32; 2]) -> Self {
-        let ww = work.right - work.left;
-        let wh = work.bottom - work.top;
-        if ww >= 640 && wh >= 500 {
-            let scale = (dpi.max(96) as i32)
-                .min(ww * 96 / 900)
-                .min(wh * 96 / 500)
-                .max(96);
-            let s = |v: i32| (v * scale + 48) / 96;
-            let width = s(880).min(ww - 16);
-            let thumb = fit_image(image, width - s(24), s(360).min(wh - s(148)).max(1));
-            let height = s(116) + thumb[1];
-            let left = (region.left + (region.right - region.left - width) / 2)
-                .clamp(work.left, work.right - width);
-            let top = if region.top - height - s(8) >= work.top {
-                region.top - height - s(8)
-            } else if region.bottom + height + s(8) <= work.bottom {
-                region.bottom + s(8)
-            } else {
-                region.top.clamp(work.top, work.bottom - height)
-            };
-            let mut buttons = vec![];
-            let right = width - s(if width > s(800) { 62 } else { 12 });
-            buttons.push((
-                201,
-                RECT {
-                    left: right - s(108),
-                    top: s(12),
-                    right,
-                    bottom: s(44),
-                },
-            ));
-            buttons.push((
-                205,
-                RECT {
-                    left: right - s(148),
-                    top: s(12),
-                    right: right - s(116),
-                    bottom: s(44),
-                },
-            ));
-            let x = right - s(362);
-            for (i, id) in [204, 202, 203, 207, 208, 209].iter().enumerate() {
-                let a = x + i as i32 * s(32);
-                buttons.push((
-                    *id,
-                    RECT {
-                        left: a,
-                        top: s(12),
-                        right: a + s(30),
-                        bottom: s(44),
-                    },
-                ));
-            }
-            return Self {
-                bounds: RECT {
-                    left,
-                    top,
-                    right: left + width,
-                    bottom: top + height,
-                },
-                buttons,
-                preview: RECT {
-                    left: (width - thumb[0]) / 2,
-                    top: s(80),
-                    right: (width + thumb[0]) / 2,
-                    bottom: s(80) + thumb[1],
-                },
-                status: RECT {
-                    left: s(16),
-                    top: height - s(31),
-                    right: width - s(16),
-                    bottom: height - s(8),
-                },
-                scale,
-                side: Side::RightInside,
-            };
-        }
-        Self::compact(work, region, dpi, image)
-    }
-    fn compact(work: RECT, region: RECT, dpi: u32, image: [u32; 2]) -> Self {
         let work_width = (work.right - work.left).max(1);
         let work_height = (work.bottom - work.top).max(1);
         // Reduce the presentation scale only when the monitor itself cannot hold
         // the complete icon column. The screenshot region never changes.
         let mut scale = (dpi.max(96) as i32)
             .min(work_width * 96 / 68)
-            .min(work_height * 96 / 208)
+            .min(work_height * 96 / 172)
             .max(1);
         loop {
             let s = |v: i32| ((v * scale + 48) / 96).max(1);
             if scale == 1
-                || s(4) * 2 + s(36) * 5 + s(20) <= work_height
-                    && s(4) * 3 + s(36) + s(16) <= work_width
+                || s(6) * 2 + s(toolbar::BUTTON_SIZE) * 5 <= work_height
+                    && s(6) * 2 + s(toolbar::BUTTON_SIZE) + s(toolbar::SURFACE_GAP) + s(16)
+                        <= work_width
             {
                 break;
             }
             scale -= 1;
         }
         let s = |v: i32| ((v * scale + 48) / 96).max(1);
-        let pad = s(4);
-        let gap = s(4);
-        let cell = s(36);
-        let footer = s(20);
+        let pad = s(6);
+        let gap = s(toolbar::SURFACE_GAP);
+        let cell = s(toolbar::BUTTON_SIZE);
         let icon_height = cell * 5;
-        let maximum_height = (work_height - pad * 2 - footer).max(1);
+        let maximum_height = work_height;
         let maximum_preview_height = s(320).min(maximum_height);
         let desired_preview = fit_image(image, s(96), maximum_preview_height);
         let desired_width = pad * 2 + cell + gap + desired_preview[0];
@@ -196,7 +115,8 @@ impl Layout {
             (width - pad * 2 - cell - gap).max(1),
             maximum_preview_height,
         );
-        let height = (pad * 2 + icon_height.max(thumbnail[1]) + footer).min(work_height);
+        let toolbar_height = pad * 2 + icon_height;
+        let height = toolbar_height.max(thumbnail[1]).min(work_height);
         let left = left_at(side, width).clamp(work.left, (work.right - width).max(work.left));
         let top = region
             .top
@@ -207,9 +127,9 @@ impl Layout {
             Side::LeftOutside | Side::RightInside => width - pad - cell,
         };
         let preview_left = if icons_left == pad {
-            icons_left + cell + gap
+            icons_left + cell + pad + gap
         } else {
-            icons_left - gap - thumbnail[0]
+            icons_left - pad - gap - thumbnail[0]
         };
         Self {
             bounds: RECT {
@@ -218,7 +138,7 @@ impl Layout {
                 right: left + width,
                 bottom: top + height,
             },
-            buttons: ACTIONS[..5]
+            buttons: ACTIONS
                 .iter()
                 .enumerate()
                 .map(|(row, &id)| {
@@ -236,19 +156,29 @@ impl Layout {
                 .collect(),
             preview: RECT {
                 left: preview_left,
-                top: pad,
+                top: 0,
                 right: preview_left + thumbnail[0],
-                bottom: pad + thumbnail[1],
+                bottom: thumbnail[1],
             },
-            side,
-            status: RECT {
-                left: pad,
-                top: height - footer - pad,
-                right: width - pad,
-                bottom: height - pad,
+            toolbar: RECT {
+                left: icons_left - pad,
+                top: 0,
+                right: icons_left + cell + pad,
+                bottom: toolbar_height,
             },
             scale,
         }
+    }
+
+    fn local_button(&self, mut r: RECT) -> RECT {
+        r.left -= self.toolbar.left;
+        r.right -= self.toolbar.left;
+        r.top -= self.toolbar.top;
+        r.bottom -= self.toolbar.top;
+        r
+    }
+    fn toolbar_hit(&self, p: [i32; 2]) -> Option<usize> {
+        self.hit([p[0] + self.toolbar.left, p[1] + self.toolbar.top])
     }
 
     pub(super) fn hit(&self, p: [i32; 2]) -> Option<usize> {
@@ -261,6 +191,7 @@ impl Layout {
 
 struct Panel {
     owner: HWND,
+    preview_window: HWND,
     layout: Layout,
     thumbnail: RgbaImage,
     thumbnail_key: [u32; 4],
@@ -343,38 +274,157 @@ pub(super) unsafe fn sync(owner: HWND) {
         panel.thumbnail = thumbnail(image, &panel.layout);
         panel.thumbnail_key = key;
     }
-    sync_tooltips(data.toolbar_window, panel, data.long.as_ref().unwrap());
-    let bounds = panel.layout.bounds;
-    SetWindowPos(
-        data.toolbar_window,
-        HWND_TOPMOST,
-        bounds.left,
-        bounds.top,
-        bounds.right - bounds.left,
-        bounds.bottom - bounds.top,
-        SWP_NOACTIVATE
-            | if IsWindowVisible(owner) != 0 {
-                SWP_SHOWWINDOW
-            } else {
-                0
-            },
-    );
-    let sw = |v: i32| (v * panel.layout.scale + 48) / 96;
-    let width = bounds.right - bounds.left;
-    let height = bounds.bottom - bounds.top;
-    if width > sw(800) {
-        let region = CreateRoundRectRgn(sw(50), 0, width - sw(50) + 1, sw(56) + 1, sw(56), sw(56));
-        let body = CreateRoundRectRgn(0, sw(68), width + 1, height + 1, sw(24), sw(24));
-        CombineRgn(region, region, body, RGN_OR);
-        DeleteObject(body);
-        if SetWindowRgn(data.toolbar_window, region, 1) == 0 {
-            DeleteObject(region);
+    if panel.preview_window.is_null() {
+        let class = wide("ptools.capture.long-preview");
+        let module = GetModuleHandleW(null());
+        let wc = WNDCLASSW {
+            lpfnWndProc: Some(preview_proc),
+            hInstance: module,
+            lpszClassName: class.as_ptr(),
+            hCursor: LoadCursorW(null_mut(), IDC_ARROW),
+            ..zeroed()
+        };
+        RegisterClassW(&wc);
+        panel.preview_window = CreateWindowExW(
+            WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE,
+            class.as_ptr(),
+            wide("长截图预览").as_ptr(),
+            WS_POPUP,
+            0,
+            0,
+            1,
+            1,
+            data.toolbar_window,
+            null_mut(),
+            module,
+            data.toolbar_window.cast(),
+        );
+        if panel.preview_window.is_null() {
+            DestroyWindow(data.toolbar_window);
+            data.toolbar_window = null_mut();
+            return;
         }
-    } else {
-        theme::floating(data.toolbar_window, sw(12));
     }
+    sync_tooltips(data.toolbar_window, panel, data.long.as_ref().unwrap());
+    for (window, r) in [
+        (data.toolbar_window, panel.layout.toolbar),
+        (panel.preview_window, panel.layout.preview),
+    ] {
+        SetWindowPos(
+            window,
+            HWND_TOPMOST,
+            panel.layout.bounds.left + r.left,
+            panel.layout.bounds.top + r.top,
+            r.right - r.left,
+            r.bottom - r.top,
+            SWP_NOACTIVATE
+                | if IsWindowVisible(owner) != 0 {
+                    SWP_SHOWWINDOW
+                } else {
+                    0
+                },
+        );
+        InvalidateRect(window, null(), 0);
+    }
+    theme::floating(
+        data.toolbar_window,
+        (toolbar::SURFACE_RADIUS * panel.layout.scale + 48) / 96,
+    );
     theme::acrylic(data.toolbar_window);
-    InvalidateRect(data.toolbar_window, null(), 0);
+}
+
+pub(super) unsafe fn owns_window(owner: HWND, window: HWND) -> bool {
+    let toolbar = (*view(owner)).toolbar_window;
+    if toolbar.is_null() {
+        return false;
+    }
+    let panel = GetWindowLongPtrW(toolbar, GWLP_USERDATA) as *mut Panel;
+    window == toolbar || !panel.is_null() && window == (*panel).preview_window
+}
+pub(super) unsafe fn set_visible(owner: HWND, visible: bool) {
+    let toolbar = (*view(owner)).toolbar_window;
+    if toolbar.is_null() {
+        return;
+    }
+    let panel = GetWindowLongPtrW(toolbar, GWLP_USERDATA) as *mut Panel;
+    ShowWindow(toolbar, if visible { SW_SHOWNA } else { SW_HIDE });
+    if !panel.is_null() {
+        ShowWindow(
+            (*panel).preview_window,
+            if visible { SW_SHOWNA } else { SW_HIDE },
+        );
+    }
+}
+pub(super) unsafe fn set_enabled(owner: HWND, enabled: bool) {
+    let toolbar = (*view(owner)).toolbar_window;
+    if toolbar.is_null() {
+        return;
+    }
+    let panel = GetWindowLongPtrW(toolbar, GWLP_USERDATA) as *mut Panel;
+    EnableWindow(toolbar, enabled as i32);
+    if !panel.is_null() {
+        EnableWindow((*panel).preview_window, enabled as i32);
+    }
+}
+unsafe fn draw_preview(dc: HDC, image: &RgbaImage) {
+    draw_pixels(
+        dc,
+        image,
+        [0, 0, image.width() as i32, image.height() as i32],
+    );
+    theme::frame(
+        dc,
+        &RECT {
+            left: 0,
+            top: 0,
+            right: image.width() as i32,
+            bottom: image.height() as i32,
+        },
+        theme::BORDER,
+    );
+}
+unsafe extern "system" fn preview_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+    if msg == WM_NCCREATE {
+        SetWindowLongPtrW(
+            hwnd,
+            GWLP_USERDATA,
+            (*(l as *const CREATESTRUCTW)).lpCreateParams as isize,
+        );
+    }
+    if msg == WM_NCDESTROY {
+        SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
+        return DefWindowProcW(hwnd, msg, w, l);
+    }
+    let toolbar = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as HWND;
+    if !toolbar.is_null() && IsWindow(toolbar) != 0 {
+        let panel = GetWindowLongPtrW(toolbar, GWLP_USERDATA) as *const Panel;
+        if !panel.is_null() {
+            match msg {
+                WM_MOUSEACTIVATE => return MA_NOACTIVATE as isize,
+                WM_ERASEBKGND => return 1,
+                WM_PAINT | WM_PRINTCLIENT => {
+                    let mut paint: PAINTSTRUCT = zeroed();
+                    let dc = if msg == WM_PRINTCLIENT {
+                        w as HDC
+                    } else {
+                        BeginPaint(hwnd, &mut paint)
+                    };
+                    draw_preview(dc, &(*panel).thumbnail);
+                    if msg == WM_PAINT {
+                        EndPaint(hwnd, &paint);
+                    }
+                    return 0;
+                }
+                WM_CONTEXTMENU => return SendMessageW(toolbar, msg, w, l),
+                WM_CLOSE => {
+                    let _ = command((*panel).owner, 205);
+                    return 0;
+                }
+                _ => {}
+            }
+        }
+    }
+    DefWindowProcW(hwnd, msg, w, l)
 }
 
 /// Include tooltip bounds so an exterior panel cannot leak its popup into the
@@ -390,13 +440,21 @@ pub(super) unsafe fn overlaps_capture(owner: HWND, region: RECT) -> bool {
         !window.is_null()
             && IsWindowVisible(window) != 0
             && GetWindowRect(window, &mut bounds) != 0
-            && IntersectRect(&mut overlap, &bounds, &region) != 0
+            && {
+                // Native rounded acrylic has a compositor shadow outside its
+                // HWND. Exclude that shadow from sampled image pixels too.
+                if window == hwnd {
+                    let shadow = (48 * GetDpiForWindow(hwnd).max(96) / 96) as i32;
+                    InflateRect(&mut bounds, shadow, shadow);
+                }
+                IntersectRect(&mut overlap, &bounds, &region) != 0
+            }
     };
     if intersects(hwnd) {
         return true;
     }
     let panel = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut Panel;
-    !panel.is_null() && intersects((*panel).tooltip)
+    !panel.is_null() && (intersects((*panel).preview_window) || intersects((*panel).tooltip))
 }
 
 pub(super) unsafe fn dismiss_tooltip(owner: HWND) {
@@ -455,13 +513,33 @@ unsafe fn sync_tooltips(hwnd: HWND, panel: &mut Panel, long: &LongCapture) {
         );
         SendMessageW(panel.tooltip, TTM_SETDELAYTIME, TTDT_INITIAL as usize, 250);
     }
+    SendMessageW(
+        panel.tooltip,
+        WM_SETFONT,
+        (*view(panel.owner)).font as usize,
+        0,
+    );
     let descriptions: Vec<_> = ACTIONS
         .iter()
-        .map(|&id| wide(label(id, long.paused)))
+        .map(|&id| {
+            let text = if id == 204 && status_warning(long) {
+                format!("{}\n{}", label(id, long.paused), long.status)
+            } else {
+                label(id, long.paused).into()
+            };
+            wide(&text)
+        })
         .chain(Some(wide(&format!(
-            "累计 {} × {} · {}",
+            "累计 {} × {}\n{}\n{}",
             long.image.width(),
             long.image.height(),
+            if long.paused {
+                "已暂停".into()
+            } else if long.auto_speed == 0 {
+                "手动滚动".into()
+            } else {
+                format!("自动滚动 {}×", long.auto_speed)
+            },
             long.status
         ))))
         .collect();
@@ -472,13 +550,28 @@ unsafe fn sync_tooltips(hwnd: HWND, panel: &mut Panel, long: &LongCapture) {
         .layout
         .buttons
         .iter()
-        .chain(std::iter::once(&(206, panel.layout.status)))
+        .chain(std::iter::once(&(206, panel.layout.preview)))
         .enumerate()
     {
+        let tip_owner = if id == 206 {
+            panel.preview_window
+        } else {
+            hwnd
+        };
+        let rect = if id == 206 {
+            RECT {
+                left: 0,
+                top: 0,
+                right: rect.right - rect.left,
+                bottom: rect.bottom - rect.top,
+            }
+        } else {
+            panel.layout.local_button(rect)
+        };
         let tool = TTTOOLINFOW {
             cbSize: size_of::<TTTOOLINFOW>() as u32,
             uFlags: TTF_SUBCLASS,
-            hwnd,
+            hwnd: tip_owner,
             uId: id,
             rect,
             lpszText: panel.tooltip_texts[index].as_mut_ptr(),
@@ -495,10 +588,11 @@ unsafe fn sync_tooltips(hwnd: HWND, panel: &mut Panel, long: &LongCapture) {
 }
 
 unsafe fn icon(dc: HDC, id: usize, r: RECT, color: u32, dpi: i32, paused: bool) {
+    let _ink = theme::Ink::new(dc, r);
     let s = |v: i32| (v * dpi + 48) / 96;
     let x = (r.left + r.right) / 2 - s(12);
     let y = (r.top + r.bottom) / 2 - s(12);
-    let pen = CreatePen(PS_SOLID, s(2).max(1), color);
+    let pen = CreatePen(PS_SOLID, ((dpi * 3 + 96) / 192).max(1), color);
     let old = SelectObject(dc, pen);
     let old_brush = SelectObject(dc, GetStockObject(NULL_BRUSH));
     let path = |points: &[[i32; 2]]| {
@@ -508,22 +602,6 @@ unsafe fn icon(dc: HDC, id: usize, r: RECT, color: u32, dpi: i32, paused: bool) 
         }
     };
     match id {
-        201 => {
-            path(&[[8, 3], [21, 3], [21, 17]]);
-            Rectangle(dc, x + s(3), y + s(7), x + s(17), y + s(22));
-        }
-        202 => {
-            path(&[
-                [7, 3],
-                [18, 3],
-                [16, 10],
-                [20, 14],
-                [5, 14],
-                [9, 10],
-                [7, 3],
-            ]);
-            path(&[[12, 14], [12, 23]]);
-        }
         203 => {
             path(&[[4, 3], [18, 3], [22, 7], [22, 22], [4, 22], [4, 3]]);
             path(&[[8, 3], [8, 10], [17, 10], [17, 3]]);
@@ -534,10 +612,6 @@ unsafe fn icon(dc: HDC, id: usize, r: RECT, color: u32, dpi: i32, paused: bool) 
             path(&[[7, 4], [7, 21]]);
             path(&[[17, 4], [17, 21]]);
         }
-        205 => {
-            path(&[[6, 6], [19, 19]]);
-            path(&[[19, 6], [6, 19]]);
-        }
         _ => {}
     }
     SelectObject(dc, old);
@@ -545,69 +619,29 @@ unsafe fn icon(dc: HDC, id: usize, r: RECT, color: u32, dpi: i32, paused: bool) 
     DeleteObject(pen);
 }
 
-unsafe fn draw(dc: HDC, data: &View, layout: &Layout, thumbnail: &RgbaImage) {
+fn status_warning(long: &LongCapture) -> bool {
+    !matches!(
+        long.status.as_str(),
+        "" | "已暂停" | "手动滚动" | "滚动页面，点击图标完成"
+    ) && !long.status.starts_with("自动滚动 ")
+}
+
+unsafe fn draw(dc: HDC, data: &View, layout: &Layout) {
     let saved = SaveDC(dc);
     let long = data.long.as_ref().unwrap();
-    let width = layout.bounds.right - layout.bounds.left;
-    let height = layout.bounds.bottom - layout.bounds.top;
-    let bounds = RECT {
-        left: 0,
-        top: 0,
-        right: width,
-        bottom: height,
-    };
     let s = |v: i32| (v * layout.scale + 48) / 96;
-    theme::fill(dc, &bounds, theme::BACKGROUND);
-    if width > s(800) {
-        theme::rounded(
-            dc,
-            RECT {
-                left: s(50),
-                top: 0,
-                right: width - s(50),
-                bottom: s(56),
-            },
-            s(28),
-            theme::BACKGROUND,
-            Some(theme::BORDER),
-        );
-        theme::rounded(
-            dc,
-            RECT {
-                left: 0,
-                top: s(68),
-                right: width,
-                bottom: height,
-            },
-            s(12),
-            theme::BACKGROUND,
-            Some(theme::BORDER),
-        );
-    } else {
-        theme::rounded(dc, bounds, s(12), theme::BACKGROUND, Some(theme::BORDER));
-    }
-    if let (Some((_, first)), Some((_, last))) = (
-        layout.buttons.iter().find(|(id, _)| *id == 207),
-        layout.buttons.iter().find(|(id, _)| *id == 209),
-    ) {
-        theme::rounded(
-            dc,
-            RECT {
-                left: first.left - s(3),
-                top: first.top - s(1),
-                right: last.right + s(3),
-                bottom: last.bottom + s(1),
-            },
-            s(16),
-            theme::SURFACE,
-            None,
-        );
-    }
+    theme::rounded(
+        dc,
+        layout.local_button(layout.toolbar),
+        s(toolbar::SURFACE_RADIUS),
+        theme::BACKGROUND,
+        Some(theme::BORDER),
+    );
     for &(id, r) in &layout.buttons {
+        let r = layout.local_button(r);
         let hovered = data.hover_button == Some(id);
         let primary = id == 201;
-        let active =
-            id == 204 && long.paused || id >= 207 && [1, 2, 4][id - 207] == long.auto_speed;
+        let active = id == 204 && long.paused;
         if primary || hovered || active {
             let inner = RECT {
                 left: r.left + s(2),
@@ -618,7 +652,7 @@ unsafe fn draw(dc: HDC, data: &View, layout: &Layout, thumbnail: &RgbaImage) {
             theme::rounded(
                 dc,
                 inner,
-                s(10),
+                s(toolbar::BUTTON_RADIUS),
                 if primary {
                     theme::ACCENT
                 } else if active {
@@ -633,86 +667,10 @@ unsafe fn draw(dc: HDC, data: &View, layout: &Layout, thumbnail: &RgbaImage) {
             theme::BACKGROUND
         } else if active {
             theme::ACCENT
-        } else if id == 205 && hovered {
-            theme::DANGER
         } else {
             theme::TEXT
         };
-        if id >= 207 {
-            let mut rr = r;
-            SetBkMode(dc, TRANSPARENT as i32);
-            SetTextColor(dc, color);
-            let f = CreateFontW(
-                -s(theme::CAPTION_SIZE),
-                0,
-                0,
-                0,
-                400,
-                0,
-                0,
-                0,
-                DEFAULT_CHARSET as u32,
-                0,
-                0,
-                theme::TEXT_QUALITY,
-                0,
-                wide("Microsoft YaHei UI").as_ptr(),
-            );
-            let old = SelectObject(dc, f);
-            theme::draw_text(
-                dc,
-                wide(["1×", "2×", "4×"][id - 207]).as_ptr(),
-                -1,
-                &mut rr,
-                DT_SINGLELINE | DT_CENTER | DT_VCENTER,
-            );
-            SelectObject(dc, old);
-            DeleteObject(f);
-        } else if id == 201 && r.right - r.left > s(60) {
-            icon(
-                dc,
-                id,
-                RECT {
-                    right: r.left + s(32),
-                    ..r
-                },
-                color,
-                layout.scale * 3 / 4,
-                long.paused,
-            );
-            let f = CreateFontW(
-                -s(13),
-                0,
-                0,
-                0,
-                400,
-                0,
-                0,
-                0,
-                DEFAULT_CHARSET as u32,
-                0,
-                0,
-                theme::TEXT_QUALITY,
-                0,
-                wide("Microsoft YaHei UI").as_ptr(),
-            );
-            let old = SelectObject(dc, f);
-            SetBkMode(dc, TRANSPARENT as i32);
-            SetTextColor(dc, color);
-            let mut rr = RECT {
-                left: r.left + s(30),
-                ..r
-            };
-            theme::draw_text(
-                dc,
-                wide("完成截图").as_ptr(),
-                -1,
-                &mut rr,
-                DT_SINGLELINE | DT_VCENTER,
-            );
-            SelectObject(dc, old);
-            DeleteObject(f);
-        } else if id == 203 {
+        if id == 203 {
             theme::icon(
                 dc,
                 RECT {
@@ -724,165 +682,40 @@ unsafe fn draw(dc: HDC, data: &View, layout: &Layout, thumbnail: &RgbaImage) {
                 "download",
                 color,
             );
+        } else if matches!(id, 201 | 202 | 205) {
+            toolbar::icon(
+                dc,
+                match id {
+                    201 => 9,
+                    202 => 10,
+                    _ => 100,
+                },
+                r,
+                color,
+                layout.scale * 3 / 4,
+            );
         } else {
             icon(dc, id, r, color, layout.scale * 3 / 4, long.paused);
         }
     }
-    if width > s(500) {
-        let f = CreateFontW(
-            -s(14),
-            0,
-            0,
-            0,
-            600,
-            0,
-            0,
-            0,
-            DEFAULT_CHARSET as u32,
-            0,
-            0,
-            theme::TEXT_QUALITY,
-            0,
-            wide("Microsoft YaHei UI").as_ptr(),
-        );
-        let old = SelectObject(dc, f);
-        SetBkMode(dc, TRANSPARENT as i32);
-        SetTextColor(dc, theme::TEXT);
-        let mut rr = RECT {
-            left: s(if width > s(800) { 74 } else { 24 }),
-            top: s(12),
-            right: s(if width > s(800) { 280 } else { 230 }),
-            bottom: s(44),
-        };
-        theme::draw_text(
+    if status_warning(long)
+        && let Some((_, r)) = layout.buttons.iter().find(|(id, _)| *id == 204)
+    {
+        let r = layout.local_button(*r);
+        theme::rounded(
             dc,
-            wide(if long.paused {
-                "长截图已暂停"
-            } else {
-                "长截图捕捉中"
-            })
-            .as_ptr(),
-            -1,
-            &mut rr,
-            DT_SINGLELINE | DT_VCENTER,
+            RECT {
+                left: r.right - s(9),
+                top: r.top + s(3),
+                right: r.right - s(3),
+                bottom: r.top + s(9),
+            },
+            s(3),
+            theme::DANGER,
+            None,
         );
-        SelectObject(dc, old);
-        DeleteObject(f);
     }
-    if width > s(700) {
-        let inset = if width > s(800) { 50 } else { 0 };
-        let mut ff: LOGFONTW = zeroed();
-        GetObjectW(
-            data.font,
-            size_of::<LOGFONTW>() as i32,
-            (&mut ff as *mut LOGFONTW).cast(),
-        );
-        ff.lfHeight = -s(11);
-        let f = CreateFontIndirectW(&ff);
-        let old = SelectObject(dc, f);
-        SetBkMode(dc, TRANSPARENT as i32);
-        SetTextColor(dc, theme::MUTED);
-        let mut rr = RECT {
-            left: s(156 + inset),
-            top: s(13),
-            right: s(380 + inset),
-            bottom: s(44),
-        };
-        theme::draw_text(
-            dc,
-            wide(&format!(
-                "{} px · {:.1} 屏 · {}",
-                long.image.height(),
-                long.image.height() as f64 / (long.region.bottom - long.region.top).max(1) as f64,
-                if long.auto_speed == 0 {
-                    "手动"
-                } else {
-                    "自动"
-                }
-            ))
-            .as_ptr(),
-            -1,
-            &mut rr,
-            DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS,
-        );
-        SelectObject(dc, old);
-        DeleteObject(f);
-    }
-    draw_pixels(
-        dc,
-        thumbnail,
-        [
-            layout.preview.left,
-            layout.preview.top,
-            layout.preview.right - layout.preview.left,
-            layout.preview.bottom - layout.preview.top,
-        ],
-    );
-    theme::frame(dc, &layout.preview, theme::BORDER);
-    let mut font_spec: LOGFONTW = zeroed();
-    if !data.font.is_null() {
-        GetObjectW(
-            data.font,
-            size_of::<LOGFONTW>() as i32,
-            (&mut font_spec as *mut LOGFONTW).cast(),
-        );
-    } else {
-        for (slot, ch) in font_spec
-            .lfFaceName
-            .iter_mut()
-            .zip("Microsoft YaHei UI".encode_utf16())
-        {
-            *slot = ch;
-        }
-    }
-    font_spec.lfHeight = -s(12).max(1);
-    let font = CreateFontIndirectW(&font_spec);
-    if !font.is_null() {
-        SelectObject(dc, font);
-    }
-    SetBkMode(dc, TRANSPARENT as i32);
-    let warning = !matches!(
-        long.status.as_str(),
-        "" | "已暂停" | "滚动页面，点击图标完成"
-    );
-    SetTextColor(
-        dc,
-        if warning && data.hover_button.is_none() {
-            theme::DANGER
-        } else {
-            theme::MUTED
-        },
-    );
-    let text = if let Some(id) = data.hover_button {
-        label(id, long.paused).to_string()
-    } else if warning {
-        long.status.clone()
-    } else {
-        format!(
-            "{}×{} · {}",
-            long.image.width(),
-            long.image.height(),
-            if long.paused { "暂停" } else { "滚动" }
-        )
-    };
-    let mut status = layout.status;
-    theme::draw_text(
-        dc,
-        wide(&text).as_ptr(),
-        -1,
-        &mut status,
-        match layout.side {
-            Side::RightOutside | Side::LeftInside => DT_LEFT,
-            Side::LeftOutside | Side::RightInside => DT_RIGHT,
-        } | DT_SINGLELINE
-            | DT_VCENTER
-            | DT_END_ELLIPSIS
-            | DT_NOPREFIX,
-    );
     RestoreDC(dc, saved);
-    if !font.is_null() {
-        DeleteObject(font);
-    }
 }
 
 unsafe extern "system" fn proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
@@ -892,6 +725,7 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
         let layout = layout(owner, data);
         let panel = Box::new(Panel {
             owner,
+            preview_window: null_mut(),
             thumbnail: thumbnail(&data.long.as_ref().unwrap().image, &layout),
             thumbnail_key: [0; 4],
             tooltip: null_mut(),
@@ -905,6 +739,9 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
         SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
         if !ptr.is_null() {
             let panel = Box::from_raw(ptr);
+            if !panel.preview_window.is_null() && IsWindow(panel.preview_window) != 0 {
+                DestroyWindow(panel.preview_window);
+            }
             if !panel.tooltip.is_null() {
                 DestroyWindow(panel.tooltip);
             }
@@ -926,20 +763,23 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
                         .iter()
                         .enumerate()
                     {
-                        AppendMenuW(
+                        theme::menu_item(
                             menu,
-                            MF_STRING
-                                | if [0, 1, 2, 4][i] == speed {
-                                    MF_CHECKED
-                                } else {
-                                    0
-                                },
                             206 + i,
-                            wide(label).as_ptr(),
+                            label,
+                            if i == 0 { "settings" } else { "play" },
+                            [0, 1, 2, 4][i] == speed,
+                            true,
+                            false,
+                            GetDpiForWindow(hwnd).max(96),
+                            false,
                         );
                     }
                     let mut cursor = POINT::default();
                     GetCursorPos(&mut cursor);
+                    let was_working = data.working;
+                    data.working = true;
+                    unregister_long_keys(owner);
                     SetForegroundWindow(owner);
                     let chosen = TrackPopupMenu(
                         menu,
@@ -951,6 +791,11 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
                         null(),
                     );
                     DestroyMenu(menu);
+                    theme::menu_clear();
+                    if IsWindow(owner) != 0 {
+                        (*view(owner)).working = was_working;
+                        register_long_keys(owner);
+                    }
                     if chosen != 0
                         && IsWindow(owner) != 0
                         && let Err(e) = command(owner, chosen as usize)
@@ -969,7 +814,7 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
                         BeginPaint(hwnd, &mut paint)
                     };
                     let glass = theme::GlassPaint::new(hwnd, dc);
-                    draw(glass.dc(), data, &panel.layout, &panel.thumbnail);
+                    draw(glass.dc(), data, &panel.layout);
                     glass.finish();
                     if msg == WM_PAINT {
                         EndPaint(hwnd, &paint);
@@ -977,7 +822,7 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
                     return 0;
                 }
                 WM_LBUTTONDOWN => {
-                    if let Some(id) = panel.layout.hit(point(l))
+                    if let Some(id) = panel.layout.toolbar_hit(point(l))
                         && let Err(e) = command(panel.owner, id)
                     {
                         alert(panel.owner, &e);
@@ -990,14 +835,16 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
                     }
                     return 0;
                 }
-                WM_COMMAND if ACTIONS.contains(&(w & 0xffff)) => {
+                WM_COMMAND
+                    if ACTIONS.contains(&(w & 0xffff)) || (206..=209).contains(&(w & 0xffff)) =>
+                {
                     if let Err(e) = command(panel.owner, w & 0xffff) {
                         alert(panel.owner, &e);
                     }
                     return 0;
                 }
                 WM_MOUSEMOVE => {
-                    let hovered = panel.layout.hit(point(l));
+                    let hovered = panel.layout.toolbar_hit(point(l));
                     if data.hover_button != hovered {
                         data.hover_button = hovered;
                         InvalidateRect(hwnd, null(), 0);
@@ -1047,14 +894,14 @@ mod tests {
         let height = layout.bounds.bottom - layout.bounds.top;
         for &(id, r) in &layout.buttons {
             assert!(r.left >= 0 && r.top >= 0 && r.right <= width && r.bottom <= height);
-            assert!(r.bottom <= layout.status.top);
+            assert!(r.bottom <= height);
             assert_eq!(
                 layout.hit([(r.left + r.right) / 2, (r.top + r.bottom) / 2]),
                 Some(id)
             );
         }
         assert!(layout.preview.left >= 0 && layout.preview.right <= width);
-        assert!(layout.preview.top >= 0 && layout.preview.bottom <= layout.status.top);
+        assert!(layout.preview.top >= 0 && layout.preview.bottom <= height);
     }
 
     #[test]
@@ -1066,10 +913,9 @@ mod tests {
             (area(5, 100, 995, 600), Side::RightInside),
             (area(5, 100, 1100, 600), Side::LeftInside),
         ] {
-            let layout = Layout::compact(work, region, 96, [450, 1200]);
-            assert_eq!(layout.side, side);
+            let layout = Layout::new(work, region, 96, [450, 1200]);
             assert_inside(&layout, work);
-            let gap = 4;
+            let gap = toolbar::SURFACE_GAP;
             match side {
                 Side::RightOutside => assert_eq!(layout.bounds.left, region.right + gap),
                 Side::LeftOutside => assert_eq!(layout.bounds.right, region.left - gap),
@@ -1082,7 +928,7 @@ mod tests {
     #[test]
     fn keeps_a_vertical_icon_column_and_adjacent_proportional_thumbnail() {
         for dpi in [96, 144, 192, 288] {
-            let layout = Layout::compact(
+            let layout = Layout::new(
                 area(0, 0, 1920, 1080),
                 area(300, 100, 1200, 900),
                 dpi,
@@ -1101,13 +947,13 @@ mod tests {
             let preview_width = layout.preview.right - layout.preview.left;
             let preview_height = layout.preview.bottom - layout.preview.top;
             assert!((preview_width as f64 / preview_height as f64 - 900.0 / 4200.0).abs() < 0.01);
-            let cell = layout.buttons[0].1;
-            let separation = if layout.preview.left >= cell.right {
-                layout.preview.left - cell.right
+            let card = layout.toolbar;
+            let separation = if layout.preview.left >= card.right {
+                layout.preview.left - card.right
             } else {
-                cell.left - layout.preview.right
+                card.left - layout.preview.right
             };
-            assert_eq!(separation, (4 * layout.scale + 48) / 96);
+            assert_eq!(separation, (toolbar::SURFACE_GAP * layout.scale + 48) / 96);
         }
     }
 
@@ -1140,6 +986,70 @@ mod tests {
                 layout.preview.right > layout.preview.left
                     && layout.preview.bottom > layout.preview.top
             );
+        }
+    }
+
+    #[test]
+    fn preview_uses_a_separate_image_sized_window_without_acrylic_background() {
+        unsafe {
+            let mut state = App {
+                hwnd: null_mut(),
+                root: PathBuf::new(),
+                settings: Settings::default(),
+                windows: HashSet::new(),
+                busy: false,
+                delayed: false,
+            };
+            let owner = pin(
+                &mut state,
+                RgbaImage::new(320, 200),
+                None,
+                false,
+                Some([300, 300]),
+            )
+            .unwrap();
+            ShowWindow(owner, SW_HIDE);
+            (*view(owner)).long = Some(LongCapture {
+                region: area(300, 100, 900, 600),
+                previous: RgbaImage::new(320, 200),
+                image: RgbaImage::new(320, 200),
+                paused: false,
+                status: String::new(),
+                hotkeys: vec![],
+                auto_speed: 0,
+            });
+            for size in [[320, 200], [320, 1200]] {
+                (*view(owner)).long.as_mut().unwrap().image = RgbaImage::new(size[0], size[1]);
+                sync(owner);
+                let toolbar = (*view(owner)).toolbar_window;
+                let panel = &*(GetWindowLongPtrW(toolbar, GWLP_USERDATA) as *const Panel);
+                assert_ne!(toolbar, panel.preview_window);
+                let mut rect = RECT::default();
+                GetClientRect(panel.preview_window, &mut rect);
+                assert_eq!(
+                    [rect.right, rect.bottom],
+                    [
+                        panel.thumbnail.width() as i32,
+                        panel.thumbnail.height() as i32
+                    ]
+                );
+                assert!(GetPropW(panel.preview_window, wide("ptools.acrylic").as_ptr()).is_null());
+                GetClientRect(toolbar, &mut rect);
+                assert_eq!(
+                    [rect.right, rect.bottom],
+                    [
+                        panel.layout.toolbar.right - panel.layout.toolbar.left,
+                        panel.layout.toolbar.bottom - panel.layout.toolbar.top
+                    ]
+                );
+            }
+            let toolbar = (*view(owner)).toolbar_window;
+            let preview =
+                (*(GetWindowLongPtrW(toolbar, GWLP_USERDATA) as *const Panel)).preview_window;
+            DestroyWindow(owner);
+            assert_eq!(IsWindow(toolbar), 0);
+            assert_eq!(IsWindow(preview), 0);
+            assert!(state.windows.is_empty());
         }
     }
 
@@ -1177,7 +1087,16 @@ mod tests {
                     (layout.bounds.right - layout.bounds.left) as u32,
                     (layout.bounds.bottom - layout.bounds.top) as u32,
                 );
-                paint_native(&mut frame, |dc| draw(dc, &data, &layout, &thumbnail));
+                paint_native(&mut frame, |dc| {
+                    let saved = SaveDC(dc);
+                    SetViewportOrgEx(dc, layout.toolbar.left, layout.toolbar.top, null_mut());
+                    draw(dc, &data, &layout);
+                    RestoreDC(dc, saved);
+                    let saved = SaveDC(dc);
+                    SetViewportOrgEx(dc, layout.preview.left, layout.preview.top, null_mut());
+                    draw_preview(dc, &thumbnail);
+                    RestoreDC(dc, saved);
+                });
                 let r = layout.buttons[0].1;
                 let p = frame.get_pixel((r.left + 16) as u32, (r.top + 5) as u32);
                 assert_eq!([p[0], p[1], p[2]], [0, 113, 227]);
@@ -1202,7 +1121,16 @@ mod tests {
                 (layout.bounds.right - layout.bounds.left) as u32,
                 (layout.bounds.bottom - layout.bounds.top) as u32,
             );
-            paint_native(&mut frame, |dc| draw(dc, &data, &layout, &thumbnail));
+            paint_native(&mut frame, |dc| {
+                let saved = SaveDC(dc);
+                SetViewportOrgEx(dc, layout.toolbar.left, layout.toolbar.top, null_mut());
+                draw(dc, &data, &layout);
+                RestoreDC(dc, saved);
+                let saved = SaveDC(dc);
+                SetViewportOrgEx(dc, layout.preview.left, layout.preview.top, null_mut());
+                draw_preview(dc, &thumbnail);
+                RestoreDC(dc, saved);
+            });
             assert_eq!(label(204, true), "继续");
             if let Some(root) = std::env::var_os("PTOOLS_CAPTURE_EVIDENCE") {
                 frame
