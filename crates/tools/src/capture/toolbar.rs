@@ -404,7 +404,8 @@ pub(super) unsafe fn draw(dc: HDC, data: &View, layout: &Layout) {
         size_of::<LOGFONTW>() as i32,
         (&mut font_spec as *mut LOGFONTW).cast(),
     );
-    font_spec.lfHeight = -s(12);
+    font_spec.lfHeight = -s(theme::ACTION_SIZE);
+    font_spec.lfQuality = theme::TEXT_QUALITY as u8;
     let font = CreateFontIndirectW(&font_spec);
     SelectObject(dc, if font.is_null() { data.font } else { font });
     for &(id, r) in &layout.buttons {
@@ -902,6 +903,7 @@ unsafe fn menu_font(data: &View, height: i32) -> HFONT {
         (&mut spec as *mut LOGFONTW).cast(),
     );
     spec.lfHeight = -height;
+    spec.lfQuality = theme::TEXT_QUALITY as u8;
     CreateFontIndirectW(&spec)
 }
 pub(super) unsafe fn draw_menu(data: &View, item: &DRAWITEMSTRUCT) -> bool {

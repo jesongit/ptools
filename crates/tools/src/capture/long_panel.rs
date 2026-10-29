@@ -643,7 +643,7 @@ unsafe fn draw(dc: HDC, data: &View, layout: &Layout, thumbnail: &RgbaImage) {
             SetBkMode(dc, TRANSPARENT as i32);
             SetTextColor(dc, color);
             let f = CreateFontW(
-                -s(11),
+                -s(theme::CAPTION_SIZE),
                 0,
                 0,
                 0,
@@ -654,7 +654,7 @@ unsafe fn draw(dc: HDC, data: &View, layout: &Layout, thumbnail: &RgbaImage) {
                 DEFAULT_CHARSET as u32,
                 0,
                 0,
-                CLEARTYPE_QUALITY as u32,
+                theme::TEXT_QUALITY,
                 0,
                 wide("Microsoft YaHei UI").as_ptr(),
             );
@@ -692,7 +692,7 @@ unsafe fn draw(dc: HDC, data: &View, layout: &Layout, thumbnail: &RgbaImage) {
                 DEFAULT_CHARSET as u32,
                 0,
                 0,
-                CLEARTYPE_QUALITY as u32,
+                theme::TEXT_QUALITY,
                 0,
                 wide("Microsoft YaHei UI").as_ptr(),
             );
@@ -741,7 +741,7 @@ unsafe fn draw(dc: HDC, data: &View, layout: &Layout, thumbnail: &RgbaImage) {
             DEFAULT_CHARSET as u32,
             0,
             0,
-            CLEARTYPE_QUALITY as u32,
+            theme::TEXT_QUALITY,
             0,
             wide("Microsoft YaHei UI").as_ptr(),
         );

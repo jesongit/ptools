@@ -479,10 +479,20 @@ unsafe fn fonts(hwnd: HWND) {
     let s = state(hwnd);
     let mut old = Vec::new();
     for (slot, size, weight, family) in [
-        (&raw mut (*s).font, 13, 400, theme::sans()),
-        (&raw mut (*s).small_font, 11, 400, theme::sans()),
+        (&raw mut (*s).font, theme::BODY_SIZE, 400, theme::sans()),
+        (
+            &raw mut (*s).small_font,
+            theme::CAPTION_SIZE,
+            400,
+            theme::sans(),
+        ),
         (&raw mut (*s).search_font, 17, 400, theme::sans()),
-        (&raw mut (*s).output_font, 12, 400, theme::mono()),
+        (
+            &raw mut (*s).output_font,
+            theme::CODE_SIZE,
+            400,
+            theme::mono(),
+        ),
     ] {
         old.push(*slot);
         *slot = CreateFontW(
@@ -497,7 +507,7 @@ unsafe fn fonts(hwnd: HWND) {
             DEFAULT_CHARSET as u32,
             OUT_DEFAULT_PRECIS as u32,
             CLIP_DEFAULT_PRECIS as u32,
-            CLEARTYPE_QUALITY as u32,
+            theme::TEXT_QUALITY,
             DEFAULT_PITCH as u32,
             wide(family).as_ptr(),
         );
@@ -2094,6 +2104,26 @@ unsafe fn draw_row(hwnd: HWND, draw: &DRAWITEMSTRUCT) {
         );
     }
     let is_setting = matches!((*s).page, Page::Settings);
+    let setting_key = row.subtitle.split('·').next().unwrap_or("").trim();
+    let binding_width =
+        if is_setting && matches!(row.action, Action::RecordHotkey(_)) && setting_key.contains('+')
+        {
+            let font = modern::font(hwnd, theme::KEY_SIZE, 500, true);
+            let previous = SelectObject(draw.hDC, font);
+            let value = wide(setting_key);
+            let mut extent = SIZE::default();
+            GetTextExtentPoint32W(
+                draw.hDC,
+                value.as_ptr(),
+                value.len() as i32 - 1,
+                &mut extent,
+            );
+            SelectObject(draw.hDC, previous);
+            DeleteObject(font);
+            Some(extent.cx + px(s, 26))
+        } else {
+            None
+        };
     let display = row_display_title(&row);
     let title_rect = RECT {
         left: rect.left + px(s, if is_setting { 24 } else { 58 }),
@@ -2102,7 +2132,8 @@ unsafe fn draw_row(hwnd: HWND, draw: &DRAWITEMSTRUCT) {
         } else {
             rect.top + px(s, 5)
         },
-        right: rect.right - px(s, if is_setting { 118 } else { 20 }),
+        right: rect.right
+            - binding_width.unwrap_or_else(|| px(s, if is_setting { 118 } else { 20 })),
         bottom: if is_setting {
             rect.bottom
         } else {
@@ -2146,14 +2177,14 @@ unsafe fn draw_row(hwnd: HWND, draw: &DRAWITEMSTRUCT) {
             bottom: rect.bottom,
         };
         if bound {
-            let f = modern::font(hwnd, 11, 500, true);
+            let f = modern::font(hwnd, theme::KEY_SIZE, 500, true);
             let old = SelectObject(draw.hDC, f);
             let value = wide(key);
             let mut size = SIZE::default();
             GetTextExtentPoint32W(draw.hDC, value.as_ptr(), value.len() as i32 - 1, &mut size);
             SelectObject(draw.hDC, old);
             let cap = RECT {
-                left: rr.right - size.cx - px(s, 12),
+                left: rr.right - size.cx - px(s, 16),
                 top: rr.top + px(s, 8),
                 right: rr.right,
                 bottom: rr.bottom - px(s, 8),

@@ -396,6 +396,114 @@ pub unsafe fn opaque(dc: HDC, r: RECT) {
     alpha_rect(dc, r, |_, _, a| *a = 255);
 }
 
+fn text_pixel(background: u32, alpha: u8, ink: u32, coverage: u32) -> (u32, u8) {
+    let remaining = alpha as u32 * (255 - coverage);
+    let total = coverage * 255 + remaining;
+    if total == 0 {
+        return (background, alpha);
+    }
+    let mut color = 0;
+    for shift in [0, 8, 16] {
+        let channel = (((ink >> shift) & 255) * coverage * 255
+            + ((background >> shift) & 255) * remaining
+            + total / 2)
+            / total;
+        color |= channel << shift;
+    }
+    (color, ((total + 127) / 255) as u8)
+}
+
+/// Preserve grayscale glyph coverage independently of the translucent backing.
+/// Opaque antialiased edges would bake a pale material-colored fringe into text.
+pub(super) unsafe fn text(
+    dc: HDC,
+    value: *const u16,
+    length: i32,
+    rect: *mut RECT,
+    flags: u32,
+) -> i32 {
+    if flags & DT_CALCRECT != 0 || NATIVE_PASS.get().is_some() {
+        return DrawTextW(dc, value, length, rect, flags);
+    }
+    CANVASES.with_borrow_mut(|canvases| {
+        let Some(canvas) = canvases.iter_mut().rev().find(|c| c.dc == dc) else {
+            return DrawTextW(dc, value, length, rect, flags);
+        };
+        let mut clip = *rect;
+        let mut current_clip = RECT::default();
+        GetClipBox(dc, &mut current_clip);
+        clip.left = clip.left.max(0).max(current_clip.left);
+        clip.top = clip.top.max(0).max(current_clip.top);
+        clip.right = clip.right.min(canvas.width).min(current_clip.right);
+        clip.bottom = clip.bottom.min(canvas.height).min(current_clip.bottom);
+        let width = clip.right - clip.left;
+        let height = clip.bottom - clip.top;
+        if width <= 0 || height <= 0 {
+            return 0;
+        }
+        // Solid primary buttons and keycaps need no alpha recovery. Rendering
+        // on their actual color also preserves GDI's white-on-blue contrast.
+        if (clip.top..clip.bottom).all(|y| {
+            (clip.left..clip.right).all(|x| canvas.alpha[(y * canvas.width + x) as usize] == 255)
+        }) {
+            return DrawTextW(dc, value, length, rect, flags);
+        }
+        let info = BITMAPINFO {
+            bmiHeader: BITMAPINFOHEADER {
+                biSize: size_of::<BITMAPINFOHEADER>() as u32,
+                biWidth: width,
+                biHeight: -height,
+                biPlanes: 1,
+                biBitCount: 32,
+                biCompression: BI_RGB,
+                ..zeroed()
+            },
+            ..zeroed()
+        };
+        let mask_dc = CreateCompatibleDC(dc);
+        let mut mask_bits = null_mut();
+        let bitmap = CreateDIBSection(dc, &info, DIB_RGB_COLORS, &mut mask_bits, null_mut(), 0);
+        if mask_dc.is_null() || bitmap.is_null() {
+            if !bitmap.is_null() {
+                DeleteObject(bitmap);
+            }
+            if !mask_dc.is_null() {
+                DeleteDC(mask_dc);
+            }
+            return DrawTextW(dc, value, length, rect, flags);
+        }
+        let old_bitmap = SelectObject(mask_dc, bitmap);
+        SelectObject(mask_dc, GetCurrentObject(dc, OBJ_FONT as u32));
+        SetBkMode(mask_dc, TRANSPARENT as i32);
+        SetTextColor(mask_dc, BACKGROUND);
+        std::ptr::write_bytes(mask_bits, 0, (width * height) as usize * 4);
+        let mut layout = *rect;
+        OffsetRect(&mut layout, -clip.left, -clip.top);
+        let result = DrawTextW(mask_dc, value, length, &mut layout, flags);
+        GdiFlush();
+        let color = GetTextColor(dc);
+        let ink = (color & 255) << 16 | color & 0xff00 | (color >> 16) & 255;
+        let mask = std::slice::from_raw_parts(mask_bits.cast::<u32>(), (width * height) as usize);
+        for y in 0..height {
+            for x in 0..width {
+                let coverage = mask[(y * width + x) as usize] & 255;
+                if coverage == 0 {
+                    continue;
+                }
+                let i = ((y + clip.top) * canvas.width + x + clip.left) as usize;
+                let (pixel, alpha) =
+                    text_pixel(*canvas.bits.add(i), canvas.alpha[i], ink, coverage);
+                *canvas.bits.add(i) = pixel;
+                canvas.alpha[i] = alpha;
+            }
+        }
+        SelectObject(mask_dc, old_bitmap);
+        DeleteObject(bitmap);
+        DeleteDC(mask_dc);
+        result
+    })
+}
+
 /// Records only pixels changed by a GDI foreground primitive, keeping its ink opaque.
 pub struct Ink {
     dc: HDC,
@@ -436,6 +544,116 @@ impl Drop for Ink {
                     }
                 }
             });
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn glyph_edges_keep_coverage_instead_of_baking_in_opaque_material() {
+        let (color, alpha) = text_pixel(0x00ffffff, 112, 0, 128);
+        assert_eq!(alpha, 184);
+        assert!(((color & 255) * alpha as u32 / 255).abs_diff(56) <= 1);
+        assert!(alpha < 255);
+    }
+    #[test]
+    fn text_compositing_preserves_empty_pixels_solid_ink_and_opaque_buttons() {
+        assert_eq!(text_pixel(0x123456, 112, 0, 0), (0x123456, 112));
+        assert_eq!(text_pixel(0xffffff, 112, 0x123456, 255), (0x123456, 255));
+        assert_eq!(text_pixel(0xffffff, 255, 0, 128), (0x7f7f7f, 255));
+        assert_eq!(text_pixel(0, 0, 0x123456, 128), (0x123456, 128));
+    }
+
+    #[test]
+    fn real_chinese_and_latin_glyph_edges_keep_grayscale_alpha() {
+        unsafe {
+            let width = 400;
+            let height = 52;
+            let info = BITMAPINFO {
+                bmiHeader: BITMAPINFOHEADER {
+                    biSize: size_of::<BITMAPINFOHEADER>() as u32,
+                    biWidth: width,
+                    biHeight: -height,
+                    biPlanes: 1,
+                    biBitCount: 32,
+                    biCompression: BI_RGB,
+                    ..zeroed()
+                },
+                ..zeroed()
+            };
+            let dc = CreateCompatibleDC(null_mut());
+            let mut raw = null_mut();
+            let bitmap = CreateDIBSection(dc, &info, DIB_RGB_COLORS, &mut raw, null_mut(), 0);
+            assert!(!dc.is_null() && !bitmap.is_null());
+            let previous = SelectObject(dc, bitmap);
+            let bits = raw.cast::<u32>();
+            for i in 0..(width * height) as usize {
+                *bits.add(i) = 0xffffff;
+            }
+            let font = CreateFontW(
+                -24,
+                0,
+                0,
+                0,
+                400,
+                0,
+                0,
+                0,
+                DEFAULT_CHARSET as u32,
+                0,
+                0,
+                TEXT_QUALITY,
+                0,
+                wide(sans()).as_ptr(),
+            );
+            let old_font = SelectObject(dc, font);
+            SetTextColor(dc, 0);
+            CANVASES.with_borrow_mut(|v| {
+                v.push(Canvas {
+                    prepared: false,
+                    dc,
+                    bits,
+                    width,
+                    height,
+                    alpha: vec![112; (width * height) as usize],
+                })
+            });
+            let mut rect = RECT {
+                left: 5,
+                top: 5,
+                right: width - 5,
+                bottom: height - 5,
+            };
+            text(
+                dc,
+                wide("计算历史 Ctrl+Enter 128.06").as_ptr(),
+                -1,
+                &mut rect,
+                DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX,
+            );
+            let canvas = CANVASES.with_borrow_mut(|v| v.pop().unwrap());
+            let mut edges = 0;
+            let mut cores = 0;
+            for (i, alpha) in canvas.alpha.into_iter().enumerate() {
+                let color = *bits.add(i);
+                assert_eq!(color & 255, (color >> 8) & 255, "colored text fringe");
+                assert_eq!(color & 255, (color >> 16) & 255, "colored text fringe");
+                if alpha > 112 && alpha < 255 {
+                    edges += 1;
+                }
+                if alpha == 255 && color & 0xffffff == 0 {
+                    cores += 1;
+                }
+            }
+            SelectObject(dc, old_font);
+            DeleteObject(font);
+            SelectObject(dc, previous);
+            DeleteObject(bitmap);
+            DeleteDC(dc);
+            assert!(edges > 50, "grayscale edges must retain partial coverage");
+            assert!(cores > 50, "text must retain solid readable stroke cores");
         }
     }
 }

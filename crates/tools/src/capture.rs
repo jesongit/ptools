@@ -2807,7 +2807,7 @@ unsafe fn paint_view(hwnd: HWND, data: &mut View, target_dc: HDC, update: Option
             };
             theme::rounded(dc, caption, scale(4), theme::BACKGROUND, None);
             let f = CreateFontW(
-                -scale(11),
+                -scale(theme::CAPTION_SIZE),
                 0,
                 0,
                 0,
@@ -2818,7 +2818,7 @@ unsafe fn paint_view(hwnd: HWND, data: &mut View, target_dc: HDC, update: Option
                 DEFAULT_CHARSET as u32,
                 0,
                 0,
-                CLEARTYPE_QUALITY as u32,
+                theme::TEXT_QUALITY,
                 0,
                 wide("Microsoft YaHei UI").as_ptr(),
             );

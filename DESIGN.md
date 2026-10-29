@@ -7,7 +7,7 @@ colors:
   raised: "#EBEDF1"
   border: "#E2E5EA"
   text: "#1D1D1F"
-  muted: "#6E6E73"
+  muted: "#60656F"
   disabled: "#91949A"
   accent: "#0071E3"
   accent-hover: "#0077ED"
@@ -21,19 +21,19 @@ typography:
     fontWeight: 400
   body:
     fontFamily: "Microsoft YaHei UI"
-    fontSize: "13px"
+    fontSize: "14px"
     fontWeight: 400
   label:
     fontFamily: "Microsoft YaHei UI"
-    fontSize: "11px"
+    fontSize: "12px"
     fontWeight: 400
   action:
     fontFamily: "Microsoft YaHei UI"
-    fontSize: "12px"
+    fontSize: "13px"
     fontWeight: 400
   code:
     fontFamily: "JetBrains Mono"
-    fontSize: "12px"
+    fontSize: "13px"
     fontWeight: 400
   result:
     fontFamily: "Plus Jakarta Sans"
@@ -41,7 +41,7 @@ typography:
     fontWeight: 600
   keycap:
     fontFamily: "JetBrains Mono"
-    fontSize: "11px"
+    fontSize: "12px"
     fontWeight: 500
 rounded:
   list-row: "6px"
@@ -88,13 +88,17 @@ components:
 
 # Design System: ptools
 
+## 0.2.3 可读性细化（2026-10-29 已确认）
+
+用户反馈新字体难辨认，前一轮确认不作为本轮通过证据。当前字号令牌已调整为正文 14px、说明/路径/键帽 12px、动作/命令 13px；小号说明统一可读下限，不再使用禁用色表示有效说明。原生透明 UI 改为灰度抗锯齿，自绘文字通过独立字形覆盖率与磨砂层合成，保留抗锯齿边缘 alpha；实心按钮直接在实际底色上绘字。长组合键徽标预留字形余量，计算值与 DEC 标签缩紧为同一结果组。大号结果保留 Plus Jakarta Sans，中文保留 Microsoft YaHei UI，代码与快捷键保留 JetBrains Mono。原十屏仍是方向，Stitch 新生成的两屏仅作辅助，详见 `design/stitch/legibility-refinement.md`。本轮先展示真实原生逐屏预览，确认后才发布。
+
 ## Overview
 
 **Creative North Star: "浅色原生工具界面"**
 
 用户提供的十屏 Stitch 设计是视觉权威，见 [原始设计与完整渲染](design/stitch/README.md)。白色工作面、浅灰辅助区域、蓝色主操作、紧凑双栏和就近浮动工具共同构成这一方向。逐屏构图、密度、字体层级、按钮角色和留白应向原稿靠拢；不能只提取颜色，再把现有原生控件排布称为设计完成。
 
-本文合并保留该方向，并记录当前原生实现的可核查令牌和尺寸。前置令牌用于实现一致性，不代表用户已接受实现与设计的差异；原稿、用户已确认的交互与本轮视觉审核优先。主程序 0.2.2 / capture 插件 0.2.1 已完成逐屏对照，用户于 2026-10-29 确认本版视觉；发布与 run 更新验收按 AGENTS.md 单独记录。
+本文合并保留该方向，并记录当前原生实现的可核查令牌和尺寸。前置令牌用于实现一致性，不代表用户已接受实现与设计的差异；原稿、用户已确认的交互与本轮视觉审核优先。主程序 0.2.3 / capture 插件 0.2.2 已完成逐屏对照，用户于 2026-10-29 确认本版视觉；发布与 run 更新验收按 AGENTS.md 单独记录。
 
 **Key Characteristics:**
 - 十屏设计逐屏对照，白色主区、浅灰辅区与蓝色主操作保持清楚层级。
@@ -132,8 +136,8 @@ components:
 
 - **Search / Body / Label / Action**：分别对应前置令牌的输入、列表与正文、说明、动作行。字号是 `CreateFontW` 的逻辑像素高度，经 DPI 缩放，不是印刷点数。
 - **Result**：有效计算值使用大号半粗体；错误或无法复制的结果改为较小半粗体（16px）。命令正文使用 Code，保持原生选区与滚动。
-- **Keycap**：启动器动作中已有的快捷键提示（11px / 500）；热键录制卡片中的实际按键为（13px / 500），逐键测量并居中。中文状态不套用等宽键帽。截图鼠标工具栏不常驻键帽。
-- 历史窗口正文及截图工具栏文字为 Microsoft YaHei UI（12px）；截图画布基础字体为 Microsoft YaHei（15px）。分组菜单标题及说明分别使用（15px / 12px）。
+- **Keycap**：启动器动作中已有的快捷键提示（12px / 500）；热键录制卡片中的实际按键为（13px / 500），逐键测量并居中。中文状态不套用等宽键帽。截图鼠标工具栏不常驻键帽。
+- 历史窗口正文及截图工具栏文字为 Microsoft YaHei UI（13px）；截图画布基础字体为 Microsoft YaHei（15px）。分组菜单标题及说明分别使用（15px / 12px）。
 
 不规定尚未实现的浏览器行高、字距或动画。逐屏检查中文字重、基线、截断和 DPI 后的可读性。
 
@@ -215,3 +219,6 @@ components:
 - **Don't** 用虚构 HTML/CSS 组件预览冒充原生 GDI 控件的实际外观。
 
 贴图编辑中 Enter 与鼠标“完成”使用同一收起动作，主栏和选色/粗细副栏一同隐藏，贴图和历史保留；Ctrl+C 继续复制。原生文字输入、OCR 选中文字、折线提交的 Enter 上下文优先处理。“贴图编辑”对照页提供两种入口完成后的实际截图。
+
+
+用户于 2026-10-29 确认本轮可读性优化的实际逐屏预览，授权按项目流程发布 0.2.3（截图插件 0.2.2）、通过更新器更新 run 并实测验收。发布与日常实例验收结果另行记录。

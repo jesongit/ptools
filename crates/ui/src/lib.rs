@@ -2,7 +2,9 @@
 #![allow(unsafe_op_in_unsafe_fn)]
 
 mod fonts;
-pub use fonts::{latin, mono, sans};
+pub use fonts::{
+    ACTION_SIZE, BODY_SIZE, CAPTION_SIZE, CODE_SIZE, KEY_SIZE, TEXT_QUALITY, latin, mono, sans,
+};
 mod glass;
 pub use glass::{GlassPaint, Ink, acrylic, material_brush, native_control, opaque};
 
@@ -25,7 +27,7 @@ pub const SURFACE: u32 = rgb(245, 245, 247);
 pub const RAISED: u32 = rgb(235, 237, 241);
 pub const BORDER: u32 = rgb(226, 229, 234);
 pub const TEXT: u32 = rgb(29, 29, 31);
-pub const MUTED: u32 = rgb(110, 110, 115);
+pub const MUTED: u32 = rgb(96, 101, 111);
 pub const DISABLED: u32 = rgb(145, 148, 154);
 pub const ACCENT: u32 = rgb(0, 113, 227);
 pub const ACCENT_HOVER: u32 = rgb(0, 119, 237);
@@ -495,7 +497,7 @@ pub unsafe fn menu_draw(item: &DRAWITEMSTRUCT) -> bool {
         DEFAULT_CHARSET as u32,
         0,
         0,
-        CLEARTYPE_QUALITY as u32,
+        TEXT_QUALITY,
         0,
         wide(sans()).as_ptr(),
     );
@@ -980,9 +982,9 @@ unsafe fn paint_button(hwnd: HWND, dc: HDC, role: usize) {
             text_rect.left += n + inset / 2;
         }
         let dpi = GetDpiForWindow(hwnd).max(96) as i32;
-        let label_font = if plain {
+        let label_font = if plain || primary {
             CreateFontW(
-                -(12 * dpi / 96),
+                -(ACTION_SIZE * dpi / 96),
                 0,
                 0,
                 0,
@@ -993,7 +995,7 @@ unsafe fn paint_button(hwnd: HWND, dc: HDC, role: usize) {
                 DEFAULT_CHARSET as u32,
                 0,
                 0,
-                CLEARTYPE_QUALITY as u32,
+                TEXT_QUALITY,
                 0,
                 wide(sans()).as_ptr(),
             )
@@ -1032,7 +1034,7 @@ unsafe fn paint_button(hwnd: HWND, dc: HDC, role: usize) {
         let mut rr = text_rect;
         if !key.is_empty() {
             let kf = CreateFontW(
-                -(11 * dpi / 96),
+                -(KEY_SIZE * dpi / 96),
                 0,
                 0,
                 0,
@@ -1043,7 +1045,7 @@ unsafe fn paint_button(hwnd: HWND, dc: HDC, role: usize) {
                 DEFAULT_CHARSET as u32,
                 0,
                 0,
-                CLEARTYPE_QUALITY as u32,
+                TEXT_QUALITY,
                 0,
                 wide(mono()).as_ptr(),
             );
@@ -1073,7 +1075,7 @@ unsafe fn paint_button(hwnd: HWND, dc: HDC, role: usize) {
         }
         if !key.is_empty() {
             let key_font = CreateFontW(
-                -(11 * dpi / 96),
+                -(KEY_SIZE * dpi / 96),
                 0,
                 0,
                 0,
@@ -1084,7 +1086,7 @@ unsafe fn paint_button(hwnd: HWND, dc: HDC, role: usize) {
                 DEFAULT_CHARSET as u32,
                 0,
                 0,
-                CLEARTYPE_QUALITY as u32,
+                TEXT_QUALITY,
                 0,
                 wide(mono()).as_ptr(),
             );
@@ -1217,7 +1219,7 @@ unsafe extern "system" fn button_proc(
     DefSubclassProc(hwnd, msg, w, l)
 }
 
-/// GDI text with an explicit opaque foreground on a translucent material.
+/// GDI text with grayscale coverage preserved on a translucent material.
 /// # Safety
 /// Arguments have the same requirements as Win32 DrawTextW.
 pub unsafe fn draw_text(
@@ -1227,8 +1229,7 @@ pub unsafe fn draw_text(
     rect: *mut RECT,
     flags: u32,
 ) -> i32 {
-    let _ink = Ink::new(dc, *rect);
-    DrawTextW(dc, value, length, rect, flags)
+    glass::text(dc, value, length, rect, flags)
 }
 /// Center an icon and label as one measured group, at any DPI.
 /// # Safety

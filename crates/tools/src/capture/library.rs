@@ -148,7 +148,7 @@ pub(super) unsafe fn open(state: &mut App) -> Result<()> {
     );
     let old = data.font;
     data.font = CreateFontW(
-        -unit(hwnd, 12),
+        -unit(hwnd, theme::ACTION_SIZE),
         0,
         0,
         0,
@@ -159,7 +159,7 @@ pub(super) unsafe fn open(state: &mut App) -> Result<()> {
         DEFAULT_CHARSET as u32,
         0,
         0,
-        CLEARTYPE_QUALITY as u32,
+        theme::TEXT_QUALITY,
         0,
         wide(theme::sans()).as_ptr(),
     );
@@ -626,7 +626,7 @@ pub(super) unsafe fn message(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> Opti
                 DEFAULT_CHARSET as u32,
                 0,
                 0,
-                CLEARTYPE_QUALITY as u32,
+                theme::TEXT_QUALITY,
                 0,
                 wide(theme::sans()).as_ptr(),
             );

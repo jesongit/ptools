@@ -190,7 +190,7 @@ pub(super) unsafe fn split(hwnd: HWND, width: i32) -> i32 {
 pub(super) unsafe fn font(hwnd: HWND, size: i32, weight: i32, mono: bool) -> HFONT {
     let s = state(hwnd);
     CreateFontW(
-        -px(s, size),
+        -px(s, size.max(theme::CAPTION_SIZE)),
         0,
         0,
         0,
@@ -201,7 +201,7 @@ pub(super) unsafe fn font(hwnd: HWND, size: i32, weight: i32, mono: bool) -> HFO
         DEFAULT_CHARSET as u32,
         0,
         0,
-        CLEARTYPE_QUALITY as u32,
+        theme::TEXT_QUALITY,
         0,
         wide(if mono {
             theme::mono()
@@ -416,7 +416,7 @@ pub(super) unsafe fn sync(hwnd: HWND) {
         );
         SelectObject(dc, old);
         ReleaseDC(hwnd, dc);
-        let width = (extent.cx + px(s, 28)).min(sp - px(s, 50));
+        let width = (extent.cx + px(s, 8)).min(sp - px(s, 50));
         MoveWindow((*s).output, px(s, 25), px(s, 103), width, px(s, 58), 1);
         let format = RECT {
             left: px(s, 3),
@@ -795,7 +795,7 @@ pub(super) unsafe fn paint(hwnd: HWND, printed: Option<HDC>) {
             r(25, 84, sx - 50, 17),
             11,
             600,
-            theme::DISABLED,
+            theme::MUTED,
             DT_SINGLELINE,
         );
         if let Some(panel) = &(*s).panel {
@@ -809,7 +809,7 @@ pub(super) unsafe fn paint(hwnd: HWND, printed: Option<HDC>) {
                 &mut extent,
             );
             SelectObject(dc, old);
-            let left = px(s, 25) + extent.cx + px(s, 36);
+            let left = px(s, 25) + extent.cx + px(s, 16);
             if left + px(s, 36) < sp - px(s, 20) {
                 let badge = RECT {
                     left,
@@ -848,7 +848,7 @@ pub(super) unsafe fn paint(hwnd: HWND, printed: Option<HDC>) {
             r(sx - 173, 205, 148, 20),
             11,
             400,
-            theme::DISABLED,
+            theme::MUTED,
             DT_RIGHT | DT_SINGLELINE,
         );
         text(
@@ -1005,7 +1005,7 @@ pub(super) unsafe fn paint(hwnd: HWND, printed: Option<HDC>) {
                 r(20, 76, sx - 40, 18),
                 11,
                 500,
-                theme::DISABLED,
+                theme::MUTED,
                 DT_SINGLELINE,
             );
             text(
@@ -1015,7 +1015,7 @@ pub(super) unsafe fn paint(hwnd: HWND, printed: Option<HDC>) {
                 r(sx + 24, 138, sw as i32 - 48, 20),
                 11,
                 400,
-                theme::DISABLED,
+                theme::MUTED,
                 DT_SINGLELINE,
             );
         }

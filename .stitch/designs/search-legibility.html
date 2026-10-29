@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+
+<html lang="zh-CN"><head>
+<meta charset="utf-8"/>
+<meta content="width=device-width, initial-scale=1.0" name="viewport"/>
+<title>Spotlight Search Launcher</title>
+<link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500;600&amp;display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/>
+<style>
+    @layer base {
+      html, body {
+        margin: 0;
+        padding: 0;
+      }
+      body {
+        overscroll-behavior: none;
+      }
+    }
+    ::-webkit-scrollbar {
+      display: none;
+    }
+  </style>
+<script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+<script id="tailwind-config">
+    tailwind.config = {
+      darkMode: "class",
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['"Plus Jakarta Sans"', '-apple-system', 'BlinkMacSystemFont', 'system-ui', 'sans-serif'],
+            mono: ['"JetBrains Mono"', 'ui-monospace', 'monospace']
+          },
+          colors: {
+            brand: {
+              50: '#f0f7ff',
+              100: '#e0effe',
+              500: '#0071e3',
+              600: '#0062cc',
+              700: '#0051a8'
+            }
+          }
+        }
+      }
+    };
+  </script>
+</head>
+<body class="bg-[#eef2f6] font-sans text-slate-800 min-h-screen flex flex-col justify-center items-center p-4 antialiased select-none">
+<!-- Floating Launcher Window -->
+<main class="w-full max-w-[760px] bg-white rounded-2xl shadow-[0_20px_50px_rgba(15,23,42,0.12)] border border-slate-200/80 overflow-hidden flex flex-col">
+<!-- 1. Top Search Header -->
+<header class="h-14 px-5 flex items-center justify-between border-b border-slate-100 bg-white">
+<div class="flex items-center flex-1 min-w-0 mr-4">
+<span class="material-symbols-outlined text-slate-400 text-[20px] mr-3.5 flex-shrink-0">search</span>
+<div class="flex items-center text-[17px] tracking-tight leading-none">
+<span class="text-slate-900 font-medium">w</span>
+<span class="inline-block w-[1.5px] h-[18px] bg-blue-600 mx-[2px] animate-pulse"></span>
+<span class="text-slate-400 font-normal pointer-events-none">ork WeChat / 微信</span>
+</div>
+</div>
+<!-- Right Controls -->
+<div class="flex items-center space-x-2 flex-shrink-0"><div class="flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-slate-100/80 text-slate-500 text-xs font-medium"><span class="w-1.5 h-1.5 rounded-full bg-blue-500"></span><span>应用搜索</span></div><button class="w-7 h-7 flex items-center justify-center rounded-md text-slate-400 hover:text-slate-600 hover:bg-slate-50 transition-colors" title="更多操作" type="button"><span class="material-symbols-outlined text-[18px]">more_horiz</span></button><button class="w-7 h-7 flex items-center justify-center rounded-md text-slate-400 hover:text-slate-600 hover:bg-slate-50 transition-colors" title="关闭 (Esc)" type="button"><span class="material-symbols-outlined text-[16px]">close</span></button></div>
+</header>
+<!-- 2. Main Dual-Column Content -->
+<div class="flex h-[360px]">
+<!-- Left Column: Search Results -->
+<section class="w-[52%] border-r border-slate-100 flex flex-col p-3 overflow-y-auto"><div class="px-2 pt-1 pb-2 text-[11px] font-medium text-slate-400 tracking-wider">最佳匹配</div><div class="space-y-1"><div class="group flex items-center px-3 py-2 rounded-xl bg-blue-50/70 text-slate-900 cursor-pointer transition-colors"><div class="w-8 h-8 rounded-lg bg-slate-100 text-slate-600 flex items-center justify-center mr-3 flex-shrink-0 group-hover:bg-slate-200/80 transition-colors"><span class="material-symbols-outlined text-[18px]">chat_bubble</span></div><div class="flex-1 min-w-0"><div class="font-medium text-[14px] text-[#1d1d1f] truncate leading-tight">微信 (WeChat)</div><div class="text-[12px] text-[#6e6e73] font-mono truncate leading-tight mt-0.5">C:\Program Files\Tencent\WeChat\WeChat.exe</div></div></div><div class="group flex items-center px-3 py-2 rounded-xl hover:bg-slate-50 text-slate-700 cursor-pointer transition-colors"><div class="w-8 h-8 rounded-lg bg-slate-100 text-slate-500 flex items-center justify-center mr-3 flex-shrink-0 group-hover:text-slate-700 transition-colors"><span class="material-symbols-outlined text-[18px]">code</span></div><div class="flex-1 min-w-0"><div class="font-medium text-[14px] text-[#1d1d1f] truncate leading-tight">Visual Studio Code</div><div class="text-[12px] text-[#6e6e73] font-mono truncate leading-tight mt-0.5">C:\Users\User\AppData\Local\Programs\Microsoft VS Code\Code.exe</div></div></div><div class="group flex items-center px-3 py-2 rounded-xl hover:bg-slate-50 text-slate-700 cursor-pointer transition-colors"><div class="w-8 h-8 rounded-lg bg-slate-100 text-slate-500 flex items-center justify-center mr-3 flex-shrink-0 group-hover:text-slate-700 transition-colors"><span class="material-symbols-outlined text-[18px]">tune</span></div><div class="flex-1 min-w-0"><div class="font-medium text-[14px] text-[#1d1d1f] truncate leading-tight">设备管理器</div><div class="text-[12px] text-[#6e6e73] font-mono truncate leading-tight mt-0.5">C:\Windows\System32\devmgmt.msc</div></div></div><div class="group flex items-center px-3 py-2 rounded-xl hover:bg-slate-50 text-slate-700 cursor-pointer transition-colors"><div class="w-8 h-8 rounded-lg bg-slate-100 text-slate-500 flex items-center justify-center mr-3 flex-shrink-0 group-hover:text-slate-700 transition-colors"><span class="material-symbols-outlined text-[18px]">insert_chart</span></div><div class="flex-1 min-w-0"><div class="font-medium text-[14px] text-[#1d1d1f] truncate leading-tight">任务管理器</div><div class="text-[12px] text-[#6e6e73] font-mono truncate leading-tight mt-0.5">C:\Windows\System32\Taskmgr.exe</div></div></div><div class="group flex items-center px-3 py-2 rounded-xl hover:bg-slate-50 text-slate-700 cursor-pointer transition-colors"><div class="w-8 h-8 rounded-lg bg-slate-100 text-slate-500 flex items-center justify-center mr-3 flex-shrink-0 group-hover:text-slate-700 transition-colors"><span class="material-symbols-outlined text-[18px]">terminal</span></div><div class="flex-1 min-w-0"><div class="font-medium text-[14px] text-[#1d1d1f] truncate leading-tight">微信开发者工具</div><div class="text-[12px] text-[#6e6e73] font-mono truncate leading-tight mt-0.5">C:\Program Files\Tencent\微信web开发者工具\cli.bat</div></div></div></div></section>
+<!-- Right Column: Details & Actions -->
+<section class="w-[48%] p-6 flex flex-col justify-between bg-white"><div class="flex flex-col h-full"><button class="w-full bg-[#0071e3] hover:bg-[#0077ed] text-white rounded-[10px] h-[36px] px-3.5 flex items-center justify-between font-medium transition active:scale-[0.99]" type="button"><div class="flex items-center gap-2"><span class="material-symbols-outlined text-[17px]">play_arrow</span><span class="text-[13px] font-medium tracking-tight text-white">启动应用</span></div><span class="px-1.5 py-0.5 bg-white/20 text-white rounded text-[11px] font-mono font-medium leading-none">Enter</span></button><div class="mt-6 flex-1"><div class="text-[11px] font-medium text-slate-400 mb-3 tracking-wider">快捷操作</div><div class="space-y-3"><div class="flex items-center justify-between text-[13px] cursor-pointer group py-1"><span class="text-[#1d1d1f] group-hover:text-slate-900 transition-colors">以管理员身份运行</span><span class="text-[12px] text-[#86868b] font-mono tracking-normal">Ctrl + Shift + Enter</span></div><div class="flex items-center justify-between text-[13px] cursor-pointer group py-1"><span class="text-[#1d1d1f] group-hover:text-slate-900 transition-colors">打开所在目录</span><span class="text-[12px] text-[#86868b] font-mono tracking-normal">Ctrl + O</span></div><div class="flex items-center justify-between text-[13px] cursor-pointer group py-1"><span class="text-[#1d1d1f] group-hover:text-slate-900 transition-colors">复制文件路径</span><span class="text-[12px] text-[#86868b] font-mono tracking-normal">Ctrl + Shift + C</span></div></div></div></div></section>
+</div>
+<!-- 3. Bottom Global Status Bar -->
+<footer class="h-9 px-5 border-t border-slate-100 bg-white flex items-center justify-between text-[11.5px] text-slate-400"><div class="flex items-center space-x-1.5 text-[12px]"><span class="material-symbols-outlined text-[14px] text-[#86868b]">search</span><span class="font-medium text-[#6e6e73]">应用搜索</span></div><div class="flex items-center gap-4 text-[12px] text-[#86868b]"><span><span class="font-mono text-[#1d1d1f]">↑↓</span> 选择</span><span>·</span><span><span class="font-mono text-[#1d1d1f]">Tab</span> 菜单</span><span>·</span><span><span class="font-mono text-[#1d1d1f]">Ctrl+R</span> 刷新</span><span>·</span><span><span class="font-mono text-[#1d1d1f]">Esc</span> 退出</span></div></footer>
+</main>
+</body></html>
