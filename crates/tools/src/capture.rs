@@ -2024,6 +2024,150 @@ unsafe fn finish_long(hwnd: HWND, id: usize) -> Result<()> {
     Ok(())
 }
 
+unsafe fn context_menu(hwnd: HWND, data: &View) -> HMENU {
+    let popup = CreatePopupMenu();
+    let dpi = GetDpiForWindow(hwnd).max(96);
+    let add = |menu, id, label, icon| {
+        theme::menu_item(
+            menu,
+            id,
+            label,
+            icon,
+            id == 111 && data.locked,
+            toolbar::enabled(data, id),
+            id == 100,
+            dpi,
+            false,
+        )
+    };
+    if data.screen.is_some() {
+        add(popup, 9, "复制图片并完成", "copy");
+        add(popup, 10, "贴出当前截图", "pin");
+        add(popup, 11, "另存为图片…", "download");
+        AppendMenuW(popup, MF_SEPARATOR, 0, null());
+        add(popup, 15, "长截图", "external");
+        add(popup, 19, "精确尺寸", "settings");
+        add(popup, 20, "全部屏幕", "app");
+        AppendMenuW(popup, MF_SEPARATOR, 0, null());
+    } else {
+        add(
+            popup,
+            if data.editing { 110 } else { 1 },
+            if data.editing {
+                "完成编辑"
+            } else {
+                "二次编辑 / 重新标注"
+            },
+            "edit",
+        );
+        add(popup, 12, "文字选择 / OCR 识别", "copy");
+        add(popup, 9, "复制图片到剪贴板", "copy");
+        let zoom = CreatePopupMenu();
+        for (id, label) in [(115, "50%"), (116, "100%"), (117, "200%")] {
+            add(zoom, id, label, "search");
+        }
+        theme::menu_item(
+            popup,
+            zoom as usize,
+            &format!("贴图缩放  {}%", {
+                let mut r = RECT::default();
+                GetWindowRect(hwnd, &mut r);
+                (r.right - r.left - 4) * 100 / data.image.width().max(1) as i32
+            }),
+            "search",
+            false,
+            true,
+            false,
+            dpi,
+            true,
+        );
+        let alpha = CreatePopupMenu();
+        for (id, label) in [(112, "100%"), (113, "85%"), (114, "63%")] {
+            add(alpha, id, label, "app");
+        }
+        theme::menu_item(
+            popup,
+            alpha as usize,
+            &format!("透明度  {}%", (data.alpha as u32 * 100 + 127) / 255),
+            "opacity",
+            false,
+            true,
+            false,
+            dpi,
+            true,
+        );
+        add(
+            popup,
+            111,
+            if data.locked {
+                "解锁贴图位置"
+            } else {
+                "锁定贴图位置"
+            },
+            "pin",
+        );
+    }
+    let tools = CreatePopupMenu();
+    for (id, label) in [
+        (0, "框选 / 文字选择"),
+        (1, "矩形"),
+        (2, "椭圆"),
+        (17, "直线"),
+        (18, "折线"),
+        (3, "箭头"),
+        (4, "画笔"),
+        (5, "荧光笔"),
+        (6, "文字"),
+        (7, "序号"),
+        (38, "马赛克"),
+        (24, "取色"),
+        (21, "撤销"),
+        (22, "重做"),
+        (25, "复制所选文字"),
+        (13, "翻译"),
+        (14, "识别二维码"),
+        (15, "长截图"),
+        (19, "精确尺寸"),
+        (20, "全部屏幕"),
+        (16, "设置"),
+    ] {
+        if data.screen.is_none() && matches!(id, 15 | 19 | 20) {
+            continue;
+        }
+        add(tools, id, label, "app");
+    }
+    theme::menu_item(
+        popup,
+        tools as usize,
+        "全部工具与操作",
+        "settings",
+        false,
+        true,
+        false,
+        dpi,
+        true,
+    );
+    AppendMenuW(popup, MF_SEPARATOR, 0, null());
+    if data.screen.is_none() {
+        add(popup, 10, "另建贴图", "pin");
+        add(popup, 11, "另存为图片…", "external");
+        if data.file.is_some() {
+            add(popup, 101, "打开原文件", "folder");
+        }
+    }
+    add(
+        popup,
+        100,
+        if data.screen.is_none() {
+            "关闭贴图"
+        } else {
+            "取消截图"
+        },
+        "close",
+    );
+    popup
+}
+
 unsafe fn command(hwnd: HWND, id: usize) -> Result<()> {
     let data = &mut *view(hwnd);
     tooltip::hide(data);
@@ -2065,7 +2209,7 @@ unsafe fn command(hwnd: HWND, id: usize) -> Result<()> {
         }
         finish_polyline(data);
         data.tool = tool;
-        if tool != Tool::Pen && data.color == toolbar::MOSAIC_COLOR {
+        if data.color == toolbar::MOSAIC_COLOR {
             data.color = (*data.app).settings.annotation_color.min(0x00ffffff);
         }
         data.text_selection = TextSelection::default();
@@ -2083,7 +2227,7 @@ unsafe fn command(hwnd: HWND, id: usize) -> Result<()> {
     let state = &mut *data.app;
     match id {
         118 => {
-            PostMessageW(hwnd, WM_CONTEXTMENU, 0, 0);
+            PostMessageW(hwnd, WM_CONTEXTMENU, hwnd as usize, -1);
         }
         12 => {
             finish_polyline(data);
@@ -2121,7 +2265,7 @@ unsafe fn command(hwnd: HWND, id: usize) -> Result<()> {
                 SWP_NOZORDER | SWP_NOACTIVATE,
             );
         }
-        9 => {
+        9 | 26 => {
             let image = rendered(data)?;
             copy_image_at(hwnd, &image, capture_origin(data))?;
             if data.screen.is_some() {
@@ -3631,7 +3775,8 @@ unsafe extern "system" fn view_proc(hwnd: HWND, message: u32, w: WPARAM, l: LPAR
                 y: ((l >> 16) as u16 as i16) as i32,
             };
             ScreenToClient(hwnd, &mut point);
-            if data.screen.is_some()
+            if l != -1
+                && data.screen.is_some()
                 && toolbar::visible(data)
                 && contains(toolbar::layout(hwnd, data).bounds, [point.x, point.y])
             {
@@ -3643,132 +3788,10 @@ unsafe extern "system" fn view_proc(hwnd: HWND, message: u32, w: WPARAM, l: LPAR
             if data.long.is_some() {
                 return 0;
             }
-            let popup = CreatePopupMenu();
-            let dpi = GetDpiForWindow(hwnd);
-            let add = |menu, id, label, icon| {
-                theme::menu_item(
-                    menu,
-                    id,
-                    label,
-                    icon,
-                    id == 111 && data.locked,
-                    toolbar::enabled(data, id),
-                    id == 100,
-                    dpi,
-                    false,
-                )
-            };
-            add(
-                popup,
-                if data.editing { 110 } else { 1 },
-                if data.editing {
-                    "完成编辑"
-                } else {
-                    "二次编辑 / 重新标注"
-                },
-                "edit",
-            );
-            add(popup, 12, "文字选择 / OCR 识别", "copy");
-            add(popup, 9, "复制图片到剪贴板", "copy");
-            let zoom = CreatePopupMenu();
-            for (id, label) in [(115, "50%"), (116, "100%"), (117, "200%")] {
-                add(zoom, id, label, "search");
-            }
-            theme::menu_item(
-                popup,
-                zoom as usize,
-                &format!("贴图缩放  {}%", {
-                    let mut r = RECT::default();
-                    GetWindowRect(hwnd, &mut r);
-                    (r.right - r.left - 4) * 100 / data.image.width().max(1) as i32
-                }),
-                "search",
-                false,
-                true,
-                false,
-                dpi,
-                true,
-            );
-            let alpha = CreatePopupMenu();
-            for (id, label) in [(112, "100%"), (113, "85%"), (114, "63%")] {
-                add(alpha, id, label, "app");
-            }
-            theme::menu_item(
-                popup,
-                alpha as usize,
-                &format!("透明度  {}%", (data.alpha as u32 * 100 + 127) / 255),
-                "opacity",
-                false,
-                true,
-                false,
-                dpi,
-                true,
-            );
-            add(
-                popup,
-                111,
-                if data.locked {
-                    "解锁贴图位置"
-                } else {
-                    "锁定贴图位置"
-                },
-                "pin",
-            );
-            let tools = CreatePopupMenu();
-            for (id, label) in [
-                (0, "框选 / 文字选择"),
-                (1, "矩形"),
-                (2, "椭圆"),
-                (17, "直线"),
-                (18, "折线"),
-                (3, "箭头"),
-                (4, "画笔"),
-                (5, "荧光笔"),
-                (6, "文字"),
-                (7, "序号"),
-                (38, "马赛克"),
-                (24, "取色"),
-                (21, "撤销"),
-                (22, "重做"),
-                (25, "复制所选文字"),
-                (13, "翻译"),
-                (14, "识别二维码"),
-                (15, "长截图"),
-                (19, "精确尺寸"),
-                (20, "全部屏幕"),
-                (16, "设置"),
-            ] {
-                add(tools, id, label, "app");
-            }
-            theme::menu_item(
-                popup,
-                tools as usize,
-                "全部工具与操作",
-                "settings",
-                false,
-                true,
-                false,
-                dpi,
-                true,
-            );
-            AppendMenuW(popup, MF_SEPARATOR, 0, null());
-            add(popup, 10, "另建贴图", "pin");
-            add(popup, 11, "另存为图片…", "external");
-            if data.file.is_some() {
-                add(popup, 101, "打开原文件", "folder");
-            }
-            add(
-                popup,
-                100,
-                if data.screen.is_none() {
-                    "关闭贴图"
-                } else {
-                    "取消截图"
-                },
-                "close",
-            );
+            let popup = context_menu(hwnd, data);
             let mut p = POINT::default();
             GetCursorPos(&mut p);
+            SetForegroundWindow(hwnd);
             let id = TrackPopupMenu(
                 popup,
                 TPM_RETURNCMD | TPM_RIGHTBUTTON,
@@ -3789,9 +3812,9 @@ unsafe extern "system" fn view_proc(hwnd: HWND, message: u32, w: WPARAM, l: LPAR
         }
         WM_COMMAND
             if w >> 16 == 0
-                && ((0..=25).contains(&(w & 0xffff))
+                && ((0..=26).contains(&(w & 0xffff))
                     || (30..=42).contains(&(w & 0xffff))
-                    || (110..=117).contains(&(w & 0xffff))
+                    || (110..=118).contains(&(w & 0xffff))
                     || w == 100
                     || w == 101) =>
         {

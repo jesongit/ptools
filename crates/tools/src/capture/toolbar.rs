@@ -6,7 +6,9 @@ pub(super) const COLORS: [u32; 8] = [
 ];
 // The high byte distinguishes the mosaic brush from every valid RGB color.
 pub(super) const MOSAIC_COLOR: u32 = 0x01000000;
-const ITEMS: [usize; 14] = [0, 1, 3, 4, 6, 7, 24, 21, 22, 10, 11, 118, 100, 9];
+const TOOLS: [usize; 10] = [0, 1, 3, 4, 38, 6, 7, 24, 21, 22];
+const CAPTURE_ACTIONS: [usize; 12] = [25, 13, 14, 15, 19, 20, 16, 10, 11, 118, 100, 9];
+const PIN_ACTIONS: [usize; 11] = [25, 13, 14, 26, 16, 101, 10, 11, 118, 100, 9];
 pub(super) const SLIDER: usize = 43;
 const MAX_STROKE: i32 = 32;
 const GROUPS: [&[usize]; 3] = [&[1, 2], &[17, 18, 3], &[4, 5]];
@@ -27,6 +29,9 @@ fn displayed_tool(data: &View, id: usize) -> usize {
     group_index(id).map_or(id, |group| group_choice(&data.group_tools, group))
 }
 fn active_tool(data: &View, id: usize) -> bool {
+    if data.tool == Tool::Pen && data.color == MOSAIC_COLOR {
+        return id == 38;
+    }
     group_index(id).map_or_else(
         || selected_tool(id) == Some(data.tool),
         |group| {
@@ -58,39 +63,66 @@ pub(super) struct Layout {
 }
 impl Layout {
     fn new(width: i32, height: i32, dpi: u32, anchor: Option<RECT>, tool: Tool) -> Self {
-        let scale = (dpi.max(96) as i32).min((width * 96 / 560).max(96));
+        let actions: &[usize] = if anchor.is_some() {
+            &CAPTURE_ACTIONS
+        } else {
+            &PIN_ACTIONS
+        };
+        let items: Vec<_> = TOOLS.iter().chain(actions).copied().collect();
+        let desired_width = |scale| {
+            items
+                .iter()
+                .map(|&id| {
+                    let logical = match id {
+                        0 => 90,
+                        9 => 76,
+                        _ => 32,
+                    };
+                    (logical * scale + 48) / 96
+                })
+                .sum::<i32>()
+                + (16 * scale + 48) / 96
+        };
+        // Use the same rounded cell sizes as painting so re-layout inside the
+        // floating window does not repeatedly shrink by one pixel at fractional DPI.
+        let mut scale = 96;
+        let mut upper = dpi.max(96) as i32;
+        while scale < upper {
+            let middle = (scale + upper + 1) / 2;
+            if desired_width(middle) <= width {
+                scale = middle;
+            } else {
+                upper = middle - 1;
+            }
+        }
         let s = |v: i32| (v * scale + 48) / 96;
         let styled = !matches!(tool, Tool::Select | Tool::PickColor);
-        let desired = ITEMS
-            .iter()
-            .map(|&id| {
-                if id == 0 {
-                    s(90)
-                } else if id == 9 {
-                    s(76)
-                } else {
-                    s(32)
-                }
-            })
-            .sum::<i32>()
-            + s(16);
+        let compact = desired_width(scale) > width;
+        let button_width = |id| match id {
+            0 if compact => s(32),
+            0 => s(90),
+            9 => s(76),
+            _ => s(32),
+        };
+        let desired = items.iter().map(|&id| button_width(id)).sum::<i32>() + s(16);
         let bar_width = desired.min(width).max(1);
+        let mut visible = vec![];
+        let mut used = s(16);
+        let tail = [118, 100, 9];
+        let reserved = tail.iter().map(|&id| button_width(id)).sum::<i32>();
+        for &id in items.iter().filter(|&&id| !tail.contains(&id)) {
+            let w = button_width(id);
+            if used + w + reserved <= bar_width {
+                visible.push(id);
+                used += w;
+            }
+        }
+        visible.extend(tail);
         let mut raw = vec![];
         let mut x = s(8);
-        let mut y = s(6);
-        for id in ITEMS {
-            let w = (if id == 0 {
-                s(90)
-            } else if id == 9 {
-                s(76)
-            } else {
-                s(32)
-            })
-            .min((bar_width - s(16)).max(1));
-            if x + w > bar_width - s(8) && x > s(8) {
-                x = s(8);
-                y += s(38);
-            }
+        let y = s(6);
+        for id in visible {
+            let w = button_width(id);
             raw.push((
                 id,
                 RECT {
@@ -260,8 +292,9 @@ pub(super) fn enabled(data: &View, id: usize) -> bool {
                 && data.text_selection_enabled
                 && !data.text_selection.text.is_empty()
         }
-        101 => data.file.is_some(),
-        1..=11 | 14 | 17 | 18 | 24 => data.screen.is_none() || visible(data),
+        101 => data.screen.is_none() && data.file.is_some(),
+        110..=117 => data.screen.is_none(),
+        1..=11 | 14 | 17 | 18 | 24 | 26 | 38 => data.screen.is_none() || visible(data),
         _ => true,
     }
 }
@@ -292,6 +325,7 @@ fn label(id: usize) -> &'static str {
         22 => "重做 · Ctrl+Y",
         24 => "取色 · C · 单击图片复制颜色",
         25 => "复制所选文字 · Ctrl+C / Enter",
+        26 => "复制图片 · Ctrl+C",
         100 => "关闭 / 取消 · Esc",
         101 => "打开原文件",
         30..=37 => "标注颜色 · 只影响下一条标注",
@@ -479,6 +513,18 @@ pub(super) unsafe fn draw(dc: HDC, data: &View, layout: &Layout) {
                     color,
                 );
             } else {
+                if r.right - r.left < s(60) {
+                    let cy = (r.top + r.bottom) / 2;
+                    let cx = (r.left + r.right) / 2;
+                    let ir = RECT {
+                        left: cx - s(8),
+                        top: cy - s(8),
+                        right: cx + s(8),
+                        bottom: cy + s(8),
+                    };
+                    text_select_icon(dc, ir, color, layout.scale * 2 / 3);
+                    continue;
+                }
                 let label = wide(if id == 0 { "文字识别" } else { "完成" });
                 let mut extent = SIZE::default();
                 GetTextExtentPoint32W(dc, label.as_ptr(), label.len() as i32 - 1, &mut extent);
@@ -842,6 +888,10 @@ unsafe fn icon(dc: HDC, id: usize, r: RECT, color: u32, dpi: i32) {
             path(&[[7, 14], [15, 6], [19, 10], [11, 18], [6, 20], [7, 14]]);
             path(&[[13, 4], [21, 12]]);
             path(&[[16, 3], [19, 3], [22, 6], [22, 9]]);
+        }
+        26 => {
+            Rectangle(dc, x + s(8), y + s(3), x + s(21), y + s(17));
+            path(&[[5, 7], [3, 7], [3, 22], [16, 22], [16, 20]]);
         }
         25 => {
             path(&[[8, 4], [18, 4], [18, 18]]);
@@ -1396,6 +1446,149 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
 mod tests {
     use super::*;
     #[test]
+    fn capture_and_pin_keep_complete_mouse_actions_in_the_correct_context() {
+        let region = RECT {
+            left: 40,
+            top: 60,
+            right: 440,
+            bottom: 360,
+        };
+        for dpi in [96, 120, 144, 168, 192, 288] {
+            let capture = Layout::new(1920, 1080, dpi, Some(region), Tool::Select);
+            let pin = Layout::new(1920, 1080, dpi, None, Tool::Select);
+            for id in [
+                0, 1, 3, 4, 38, 6, 7, 24, 21, 22, 25, 13, 14, 16, 10, 11, 100, 9,
+            ] {
+                for layout in [&capture, &pin] {
+                    assert!(
+                        layout.buttons.iter().any(|&(found, _)| found == id),
+                        "missing mouse action {id}"
+                    );
+                }
+            }
+            for id in [15, 19, 20] {
+                assert!(capture.buttons.iter().any(|&(found, _)| found == id));
+                assert!(!pin.buttons.iter().any(|&(found, _)| found == id));
+            }
+            for id in [26, 101] {
+                assert!(pin.buttons.iter().any(|&(found, _)| found == id));
+                assert!(!capture.buttons.iter().any(|&(found, _)| found == id));
+            }
+        }
+    }
+
+    #[test]
+    fn screenshot_native_menu_never_contains_pin_window_operations() {
+        unsafe fn ids(menu: HMENU, output: &mut Vec<u32>) {
+            for index in 0..GetMenuItemCount(menu) {
+                let child = GetSubMenu(menu, index);
+                if child.is_null() {
+                    let id = GetMenuItemID(menu, index);
+                    if id != u32::MAX {
+                        output.push(id);
+                    }
+                } else {
+                    ids(child, output);
+                }
+            }
+        }
+        unsafe {
+            let mut data = empty_view(RgbaImage::new(320, 240));
+            data.screen = Some(RECT {
+                left: 0,
+                top: 0,
+                right: 320,
+                bottom: 240,
+            });
+            data.selection = data.screen.unwrap();
+            let capture_menu = context_menu(null_mut(), &data);
+            let mut capture_ids = vec![];
+            ids(capture_menu, &mut capture_ids);
+            for id in [9, 10, 11, 13, 14, 15, 16, 19, 20, 25, 38] {
+                assert!(capture_ids.contains(&id), "missing capture action {id}");
+            }
+            for id in [101, 110, 111, 112, 113, 114, 115, 116, 117] {
+                assert!(
+                    !capture_ids.contains(&id),
+                    "pin command {id} leaked into capture"
+                );
+            }
+            DestroyMenu(capture_menu);
+            data.screen = None;
+            data.editing = true;
+            data.file = Some(PathBuf::from("test.png"));
+            let pin_menu = context_menu(null_mut(), &data);
+            let mut pin_ids = vec![];
+            ids(pin_menu, &mut pin_ids);
+            for id in [9, 10, 11, 101, 110, 111, 112, 113, 114, 115, 116, 117, 38] {
+                assert!(pin_ids.contains(&id), "missing pin action {id}");
+            }
+            for id in [15, 19, 20] {
+                assert!(
+                    !pin_ids.contains(&id),
+                    "capture command {id} leaked into pin"
+                );
+            }
+            DestroyMenu(pin_menu);
+            theme::menu_clear();
+        }
+    }
+
+    #[test]
+    fn restored_mosaic_button_selects_the_brush_through_the_native_toolbar() {
+        unsafe {
+            let mut state = App {
+                hwnd: null_mut(),
+                root: PathBuf::new(),
+                settings: Settings::default(),
+                windows: HashSet::new(),
+                busy: false,
+                delayed: false,
+            };
+            let owner = pin(
+                &mut state,
+                RgbaImage::new(350, 220),
+                None,
+                false,
+                Some([300, 300]),
+            )
+            .unwrap();
+            (*view(owner)).editing = true;
+            sync_pin(owner);
+            let window = (*view(owner)).toolbar_window;
+            let bar = layout(window, &*view(owner));
+            let button = bar.buttons.iter().find(|&&(id, _)| id == 38).unwrap().1;
+            click(
+                owner,
+                window,
+                [
+                    (button.left + button.right) / 2,
+                    (button.top + button.bottom) / 2,
+                ],
+            )
+            .unwrap();
+            assert_eq!((*view(owner)).tool, Tool::Pen);
+            assert_eq!((*view(owner)).color, MOSAIC_COLOR);
+            assert!(!active_tool(&*view(owner), 4));
+            let button = bar.buttons.iter().find(|&&(id, _)| id == 4).unwrap().1;
+            click(
+                owner,
+                window,
+                [
+                    (button.left + button.right) / 2,
+                    (button.top + button.bottom) / 2,
+                ],
+            )
+            .unwrap();
+            assert_eq!((*view(owner)).color, state.settings.annotation_color);
+            assert!(active_tool(&*view(owner), 4));
+            assert!(IsWindowVisible(window) != 0);
+            DestroyWindow(owner);
+            assert!(state.windows.is_empty());
+        }
+    }
+
+    #[test]
     fn slider_values_describe_actual_stroke_extent_and_font_size() {
         let mut data = empty_view(RgbaImage::new(16, 16));
         for (tool, color, value) in [
@@ -1416,12 +1609,12 @@ mod tests {
     fn compact_tools_only_show_relevant_style_controls() {
         for tool in [Tool::Select, Tool::PickColor] {
             let bar = Layout::new(1920, 1080, 96, None, tool);
-            assert_eq!(bar.buttons.len(), ITEMS.len());
+            assert_eq!(bar.buttons.len(), (TOOLS.len() + PIN_ACTIONS.len()));
             assert!(bar.slider.is_none());
             assert!(bar.bounds.right <= 1920 && bar.bounds.bottom <= 1080);
             assert_eq!(
                 bar.buttons.iter().filter(|(_, r)| r.top == 6).count(),
-                ITEMS.len()
+                TOOLS.len() + PIN_ACTIONS.len()
             );
         }
         for tool in [
@@ -1445,8 +1638,8 @@ mod tests {
                 8
             );
             assert!(
-                !bar.buttons.iter().any(|(id, _)| *id == 38),
-                "mosaic remains in the complete tool menu"
+                bar.buttons.iter().any(|(id, _)| *id == 38),
+                "mosaic has its own visible tool"
             );
             assert_eq!(
                 bar.buttons
@@ -1624,6 +1817,14 @@ mod tests {
                 assert!(layout.bounds.left >= 0 && layout.bounds.top >= 0);
                 assert!(layout.bounds.right <= width);
                 assert!(layout.bounds.bottom <= height);
+                assert!(
+                    layout
+                        .buttons
+                        .iter()
+                        .filter(|(id, _)| !(30..=42).contains(id) || *id == 38)
+                        .all(|(_, r)| r.top == layout.buttons[0].1.top),
+                    "main toolbar wrapped at {width}px / {dpi} DPI"
+                );
                 for &(id, r) in &layout.buttons {
                     assert!(r.right <= layout.bounds.right && r.bottom <= layout.bounds.bottom);
                     assert!(r.left >= layout.bounds.left && r.top >= layout.bounds.top);
@@ -1638,10 +1839,10 @@ mod tests {
     }
 
     #[test]
-    fn toolbar_keeps_primary_tools_compact_and_more_menu_available() {
+    fn toolbar_restores_common_actions_and_keeps_grouped_tools_available() {
         let layout = Layout::new(800, 600, 144, None, Tool::Pen);
         let ids: Vec<_> = layout.buttons.iter().map(|&(id, _)| id).collect();
-        for id in ITEMS {
+        for id in TOOLS.into_iter().chain(PIN_ACTIONS) {
             assert!(ids.contains(&id), "missing action {id}");
         }
         assert!(
@@ -1653,8 +1854,9 @@ mod tests {
         assert!(
             layout
                 .buttons
-                .windows(2)
-                .any(|pair| pair[0].1.top != pair[1].1.top)
+                .iter()
+                .filter(|(id, _)| !(30..=42).contains(id) || *id == 38)
+                .all(|(_, r)| r.top == layout.buttons[0].1.top)
         );
     }
 
@@ -1721,10 +1923,10 @@ mod tests {
         let ids: Vec<_> = layout
             .buttons
             .iter()
-            .take(ITEMS.len())
+            .take(TOOLS.len() + PIN_ACTIONS.len())
             .map(|&(id, _)| id)
             .collect();
-        assert_eq!(ids.len(), ITEMS.len());
+        assert_eq!(ids.len(), (TOOLS.len() + PIN_ACTIONS.len()));
         for id in [2, 17, 18, 5] {
             assert!(!ids.contains(&id));
         }
@@ -1776,7 +1978,7 @@ mod tests {
     }
 
     #[test]
-    fn original_file_action_in_more_menu_is_only_enabled_for_file_backed_images() {
+    fn original_file_toolbar_action_is_only_enabled_for_file_backed_images() {
         let layout = Layout::new(320, 600, 288, None, Tool::Select);
         let mut data = empty_view(RgbaImage::new(32, 32));
         let button = layout.buttons.iter().find(|&&(id, _)| id == 118).unwrap().1;

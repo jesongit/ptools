@@ -82,6 +82,11 @@ enum Page {
     Plugin(String),
     Settings,
 }
+impl Page {
+    fn hotkey_settings(&self) -> bool {
+        matches!(self, Self::Settings | Self::Plugin(_))
+    }
+}
 #[derive(Clone)]
 enum Action {
     Launch(Box<SearchEntry>),
@@ -616,7 +621,7 @@ unsafe fn layout(hwnd: HWND) {
     let count = (*s).rows.len().min(7) as i32;
     let width = px(
         s,
-        if matches!((*s).page, Page::Settings) {
+        if (*s).page.hotkey_settings() {
             700
         } else {
             760
@@ -626,7 +631,7 @@ unsafe fn layout(hwnd: HWND) {
     .max(1);
     let logical_height = if (*s).panel.as_ref().is_some_and(|p| p.terminal) {
         594
-    } else if matches!((*s).page, Page::Settings) {
+    } else if (*s).page.hotkey_settings() {
         474
     } else {
         454
@@ -678,7 +683,7 @@ unsafe fn position_children(hwnd: HWND) {
     let split = modern::split(hwnd, r.right);
     let terminal = (*s).panel.as_ref().is_some_and(|p| p.terminal);
     let calc = (*s).panel.as_ref().is_some_and(|p| !p.terminal);
-    let settings = matches!((*s).page, Page::Settings);
+    let settings = (*s).page.hotkey_settings();
     SendMessageW(
         (*s).edit,
         WM_SETFONT,
@@ -729,7 +734,7 @@ unsafe fn position_children(hwnd: HWND) {
         px(s, if settings { 8 } else { 12 }),
         px(s, if settings { 65 } else { 94 }),
         split - px(s, if settings { 16 } else { 24 }),
-        ((r.bottom - px(s, if settings { 110 } else { 144 }))
+        ((r.bottom - px(s, if settings { 109 } else { 138 }))
             / px(s, if settings { 38 } else { 52 })
             * px(s, if settings { 38 } else { 52 }))
         .max(1),
@@ -970,6 +975,17 @@ unsafe fn update_result_panel(hwnd: HWND) {
 #[allow(clippy::needless_borrow)]
 unsafe fn rebuild(hwnd: HWND) {
     let s = state(hwnd);
+    let plugin_selection = if matches!((*s).page, Page::Plugins) {
+        modern::selected(hwnd).and_then(|r| {
+            if let Action::Detail(id) = r.action {
+                Some(id)
+            } else {
+                None
+            }
+        })
+    } else {
+        None
+    };
     update_result_panel(hwnd);
     if (*s).panel.is_some() {
         (*s).rows.clear();
@@ -1030,8 +1046,8 @@ unsafe fn rebuild(hwnd: HWND) {
                 (
                     "刷新 refresh shuaxin sx",
                     command(
-                        "刷新应用索引",
-                        "重新发现应用；刷新期间仍可搜索",
+                        "重新扫描应用索引",
+                        "重新扫描应用、系统工具和文件夹，更新搜索结果",
                         "刷新",
                         Action::Refresh,
                     ),
@@ -1060,7 +1076,12 @@ unsafe fn rebuild(hwnd: HWND) {
         Page::Menu => {
             for row in [
                 command("返回搜索", "搜索应用、系统功能或拼音", "←", Action::Home),
-                command("刷新应用索引", "重新发现已安装的应用", "↻", Action::Refresh),
+                command(
+                    "重新扫描应用索引",
+                    "应用变更后重新扫描，更新搜索结果",
+                    "↻",
+                    Action::Refresh,
+                ),
                 command("插件管理", "安装与管理你的本地插件", "+", Action::Plugins),
                 command("设置", "快捷键、开机启动和数据目录", "⚙", Action::Settings),
                 update_row(s),
@@ -1105,30 +1126,27 @@ unsafe fn rebuild(hwnd: HWND) {
         }
         Page::Plugin(id) => {
             if let Ok(plugin) = load_plugin(&(*s).paths.plugins.join(&id)) {
-                let disabled = (*s).settings.disabled_plugins.contains(&id);
-                rows.push(command(
-                    if disabled {
-                        "启用插件"
-                    } else {
-                        "停用插件"
-                    },
-                    &plugin.manifest.description,
-                    "插件",
-                    Action::Toggle(id.clone()),
-                ));
-                rows.push(command(
-                    "卸载插件",
-                    "删除插件文件和搜索入口，其他插件不受影响",
-                    "卸载",
-                    Action::Uninstall(id),
-                ));
+                for action in plugin.manifest.actions {
+                    let key = format!("{id}:{}", action.id);
+                    let current = (*s)
+                        .settings
+                        .plugin_hotkeys
+                        .get(&key)
+                        .cloned()
+                        .or(action.hotkey)
+                        .unwrap_or_default();
+                    rows.push(command(
+                        &action.title,
+                        if current.is_empty() {
+                            "未绑定"
+                        } else {
+                            &current
+                        },
+                        "热键",
+                        Action::RecordHotkey(modern::HotkeyTarget::Plugin(id.clone(), action.id)),
+                    ));
+                }
             }
-            rows.push(command(
-                "返回插件管理",
-                "Esc 也可返回",
-                "←",
-                Action::Plugins,
-            ));
         }
         Page::Settings => {
             rows.push(update_row(s));
@@ -1165,29 +1183,12 @@ unsafe fn rebuild(hwnd: HWND) {
             {
                 let (plugins, _) = discover_plugins(&(*s).paths.plugins);
                 for plugin in plugins {
-                    for action in plugin.manifest.actions {
-                        let key = format!("{}:{}", plugin.manifest.id, action.id);
-                        let current = (*s)
-                            .settings
-                            .plugin_hotkeys
-                            .get(&key)
-                            .cloned()
-                            .or(action.hotkey)
-                            .unwrap_or_default();
-                        rows.push(command(
-                            &format!("快捷键：{}", action.title),
-                            if current.is_empty() {
-                                "未绑定"
-                            } else {
-                                &current
-                            },
-                            "热键",
-                            Action::RecordHotkey(modern::HotkeyTarget::Plugin(
-                                plugin.manifest.id.clone(),
-                                action.id,
-                            )),
-                        ));
-                    }
+                    rows.push(command(
+                        &format!("{} · 快捷键", plugin.manifest.name),
+                        "单独管理此插件的工具快捷键",
+                        "热键",
+                        Action::Detail(plugin.manifest.id),
+                    ));
                 }
             }
             for hotkey in ["Alt+Space", "Ctrl+Alt+Space", "Ctrl+Space"] {
@@ -1246,7 +1247,13 @@ unsafe fn rebuild(hwnd: HWND) {
             rows.push(command("返回搜索", "Esc 也可返回", "←", Action::Home));
         }
     }
-    if matches!((*s).page, Page::Settings) {
+    if (*s).page.hotkey_settings() {
+        rows.retain(|row| {
+            query.is_empty()
+                || format!("{} {} {}", row_display_title(row), row.title, row.subtitle)
+                    .to_lowercase()
+                    .contains(&query)
+        });
         rows.sort_by_key(|row| !matches!(row.action, Action::RecordHotkey(_)));
     }
     (*s).rows = rows;
@@ -1257,7 +1264,14 @@ unsafe fn rebuild(hwnd: HWND) {
         SendMessageW((*s).list, LB_ADDSTRING, 0, title.as_ptr() as isize);
     }
     if !(*s).rows.is_empty() {
-        SendMessageW((*s).list, LB_SETCURSEL, 0, 0);
+        let selection = plugin_selection
+            .and_then(|id| {
+                (&(*s).rows)
+                    .iter()
+                    .position(|row| matches!(&row.action, Action::Detail(found) if found == &id))
+            })
+            .unwrap_or(0);
+        SendMessageW((*s).list, LB_SETCURSEL, selection, 0);
     }
     SendMessageW((*s).list, WM_SETREDRAW, 1, 0);
     layout(hwnd);
@@ -1298,7 +1312,7 @@ unsafe fn navigate(hwnd: HWND, page: Page) {
         Page::Home => "搜索应用，= 计算，> 运行命令",
         Page::Menu => "菜单",
         Page::Plugins => "插件管理",
-        Page::Plugin(_) => "插件设置",
+        Page::Plugin(_) => "搜索此插件的动作或快捷键…",
         Page::Settings => "搜索热键、动作或指令…",
     };
     (*s).page = page;
@@ -2028,15 +2042,19 @@ fn row_display_title(row: &Row) -> &str {
     match &row.action {
         Action::RecordHotkey(modern::HotkeyTarget::Search) => "唤醒搜索框",
         Action::RecordHotkey(modern::HotkeyTarget::Command) => "命令模式唤醒",
-        Action::RecordHotkey(modern::HotkeyTarget::Plugin(_, action)) => match action.as_str() {
-            "capture" => "区域截图",
-            "pin" => "贴出剪贴板",
-            "history" => "历史与 OCR",
-            "custom" => "延时与固定区域截图",
-            "quick" => "快速截图并贴图",
-            "settings" => "截图插件设置",
-            _ => &row.title,
-        },
+        Action::RecordHotkey(modern::HotkeyTarget::Plugin(plugin, action))
+            if plugin == "capture" =>
+        {
+            match action.as_str() {
+                "capture" => "区域截图",
+                "pin" => "贴出剪贴板",
+                "history" => "历史与 OCR",
+                "custom" => "延时与固定区域截图",
+                "quick" => "快速截图并贴图",
+                "settings" => "截图插件设置",
+                _ => &row.title,
+            }
+        }
         _ => &row.title,
     }
 }
@@ -2072,11 +2090,25 @@ unsafe fn draw_row(hwnd: HWND, draw: &DRAWITEMSTRUCT) {
     }
     DeleteObject(brush);
     let icon = app_icon(hwnd, s, &row);
+    let menu_icon = if matches!((*s).page, Page::Menu) {
+        match &row.action {
+            Action::Home => Some("search"),
+            Action::Refresh => Some("refresh"),
+            Action::Plugins => Some("plugins"),
+            Action::Settings => Some("settings"),
+            Action::Update => Some("download"),
+            Action::Exit => Some("power"),
+            _ => None,
+        }
+    } else {
+        None
+    };
+    let has_icon = !icon.is_null() || menu_icon.is_some();
     if !icon.is_null() {
         DrawIconEx(
             draw.hDC,
             rect.left + px(s, 14),
-            rect.top + px(s, 11),
+            rect.top + (rect.bottom - rect.top - px(s, 28)) / 2,
             icon,
             px(s, 28),
             px(s, 28),
@@ -2084,27 +2116,36 @@ unsafe fn draw_row(hwnd: HWND, draw: &DRAWITEMSTRUCT) {
             null_mut(),
             DI_NORMAL,
         );
-    } else if !matches!((*s).page, Page::Settings) {
+    } else if let Some(kind) = menu_icon {
+        let top = rect.top + (rect.bottom - rect.top - px(s, 24)) / 2;
         theme::icon(
             draw.hDC,
             RECT {
                 left: rect.left + px(s, 16),
-                top: rect.top + px(s, 16),
-                right: rect.left + px(s, 34),
-                bottom: rect.top + px(s, 34),
+                top,
+                right: rect.left + px(s, 40),
+                bottom: top + px(s, 24),
             },
-            if matches!(row.action, Action::RecordHotkey(_)) {
-                "keyboard"
-            } else if matches!(row.action, Action::Settings) {
-                "settings"
+            kind,
+            if matches!(row.action, Action::Exit) {
+                theme::DANGER
+            } else if selected {
+                theme::ACCENT
             } else {
-                "app"
+                theme::MUTED
             },
-            theme::MUTED,
         );
     }
-    let is_setting = matches!((*s).page, Page::Settings);
-    let setting_key = row.subtitle.split('·').next().unwrap_or("").trim();
+    let secondary = modern::path(&row).or_else(|| {
+        (matches!((*s).page, Page::Plugins) && matches!(row.action, Action::Detail(_)))
+            .then(|| row.subtitle.clone())
+    });
+    let is_setting = (*s).page.hotkey_settings();
+    let setting_key = match row.action {
+        Action::RecordHotkey(_) => row.subtitle.split('·').next().unwrap_or("").trim(),
+        Action::Detail(_) => "管理",
+        _ => "",
+    };
     let binding_width =
         if is_setting && matches!(row.action, Action::RecordHotkey(_)) && setting_key.contains('+')
         {
@@ -2126,18 +2167,31 @@ unsafe fn draw_row(hwnd: HWND, draw: &DRAWITEMSTRUCT) {
         };
     let display = row_display_title(&row);
     let title_rect = RECT {
-        left: rect.left + px(s, if is_setting { 24 } else { 58 }),
-        top: if is_setting {
-            rect.top
+        left: rect.left + px(s, if has_icon { 58 } else { 24 }),
+        top: if secondary.is_some() {
+            rect.top + px(s, 6)
         } else {
-            rect.top + px(s, 5)
+            rect.top
         },
         right: rect.right
-            - binding_width.unwrap_or_else(|| px(s, if is_setting { 118 } else { 20 })),
-        bottom: if is_setting {
-            rect.bottom
+            - binding_width.unwrap_or_else(|| {
+                px(
+                    s,
+                    if is_setting && !setting_key.is_empty() {
+                        if matches!(row.action, Action::RecordHotkey(_)) {
+                            118
+                        } else {
+                            54
+                        }
+                    } else {
+                        20
+                    },
+                )
+            }),
+        bottom: if secondary.is_some() {
+            rect.top + px(s, 28)
         } else {
-            rect.top + px(s, 27)
+            rect.bottom
         },
     };
     draw_text(
@@ -2152,7 +2206,7 @@ unsafe fn draw_row(hwnd: HWND, draw: &DRAWITEMSTRUCT) {
         },
         DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS,
     );
-    if !is_setting && let Some(location) = modern::path(&row) {
+    if let Some(location) = secondary {
         draw_text(
             draw.hDC,
             &location,
@@ -2160,15 +2214,15 @@ unsafe fn draw_row(hwnd: HWND, draw: &DRAWITEMSTRUCT) {
                 left: title_rect.left,
                 top: rect.top + px(s, 28),
                 right: title_rect.right,
-                bottom: rect.bottom - px(s, 5),
+                bottom: rect.bottom - px(s, 6),
             },
             (*s).small_font,
             theme::MUTED,
             DT_SINGLELINE | DT_VCENTER | DT_PATH_ELLIPSIS,
         );
     }
-    if matches!((*s).page, Page::Settings) {
-        let key = row.subtitle.split('·').next().unwrap_or("").trim();
+    if (*s).page.hotkey_settings() && !setting_key.is_empty() {
+        let key = setting_key;
         let bound = matches!(row.action, Action::RecordHotkey(_)) && key.contains('+');
         let mut rr = RECT {
             left: rect.right - px(s, 130),

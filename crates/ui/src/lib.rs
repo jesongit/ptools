@@ -43,6 +43,7 @@ pub const ICON_BUTTON: usize = 4;
 pub const SECONDARY_BUTTON: usize = 0;
 pub const PRIMARY_BUTTON: usize = 1;
 pub const DANGER_BUTTON: usize = 2;
+pub const DANGER_ACTION: usize = 9;
 const THEME_SUBCLASS: usize = 0x4e5602;
 
 fn wide(s: &str) -> Vec<u16> {
@@ -141,7 +142,7 @@ pub unsafe fn floating(hwnd: HWND, radius: i32) {
 /// A small coherent outline icon set, drawn as vectors rather than text glyphs.
 /// # Safety
 /// `dc` must be live. `kind`: search, copy, terminal, more, close, history,
-/// shield, folder, external, keyboard, pin, refresh, clear, app, settings.
+/// shield, folder, external, keyboard, pin, refresh, clear, app, settings, plugins, power.
 pub unsafe fn icon(dc: HDC, r: RECT, kind: &str, color: u32) {
     let _ink = Ink::new(dc, r);
     let saved = SaveDC(dc);
@@ -284,6 +285,25 @@ pub unsafe fn icon(dc: HDC, r: RECT, kind: &str, color: u32) {
             box_at(7, 3, 10, 9);
             box_at(14, 9, 17, 15);
             box_at(7, 15, 10, 21);
+        }
+        "plugins" => {
+            box_at(3, 3, 10, 10);
+            box_at(3, 14, 10, 21);
+            box_at(14, 14, 21, 21);
+            line(&[(18, 2), (23, 7), (18, 12), (13, 7), (18, 2)]);
+        }
+        "power" => {
+            let points: Vec<_> = (0..25)
+                .map(|i| {
+                    let angle = (-50.0 + i as f64 * 280.0 / 24.0).to_radians();
+                    pt(
+                        12 + (8.0 * angle.cos()).round() as i32,
+                        13 + (8.0 * angle.sin()).round() as i32,
+                    )
+                })
+                .collect();
+            Polyline(dc, points.as_ptr(), points.len() as i32);
+            line(&[(12, 2), (12, 12)]);
         }
         _ => {
             box_at(3, 3, 21, 21);
@@ -846,7 +866,14 @@ unsafe fn paint_button(hwnd: HWND, dc: HDC, role: usize) {
     let check = matches!(style & BS_TYPEMASK as u32, x if x == BS_AUTOCHECKBOX as u32 || x == BS_CHECKBOX as u32);
     let pressed = state & BST_PUSHED != 0;
     let focused = GetFocus() == hwnd;
-    let plain = [ACTION_BUTTON, ICON_BUTTON, TINTED_ACTION, ICON_ACTION].contains(&role);
+    let plain = [
+        ACTION_BUTTON,
+        ICON_BUTTON,
+        TINTED_ACTION,
+        ICON_ACTION,
+        DANGER_ACTION,
+    ]
+    .contains(&role);
     let primary = [PRIMARY_BUTTON, ICON_LABEL_PRIMARY].contains(&role) && !check && enabled;
     let background = if check {
         BACKGROUND
@@ -876,7 +903,7 @@ unsafe fn paint_button(hwnd: HWND, dc: HDC, role: usize) {
         DISABLED
     } else if primary {
         BACKGROUND
-    } else if role == DANGER_BUTTON {
+    } else if [DANGER_BUTTON, DANGER_ACTION].contains(&role) {
         DANGER
     } else {
         TEXT
@@ -959,24 +986,26 @@ unsafe fn paint_button(hwnd: HWND, dc: HDC, role: usize) {
         let inset = (rect.bottom * 2 / 5).max(10);
         text_rect.left = inset;
         text_rect.right = rect.right - inset;
-        if primary && !name.contains("录制") {
+        let action_icon = if name.contains("复制") {
+            Some("copy")
+        } else if name.contains("重新执行") || name.contains("重新扫描") {
+            Some("refresh")
+        } else if name.contains("启动应用") {
+            Some("play")
+        } else {
+            None
+        };
+        if let Some(kind) = action_icon.filter(|_| primary) {
             let n = (rect.bottom - rect.top) * 4 / 9;
-            let ir = RECT {
-                left: inset,
-                top: (rect.bottom - n) / 2,
-                right: inset + n,
-                bottom: (rect.bottom + n) / 2,
-            };
             icon(
                 dc,
-                ir,
-                if name.contains("复制") {
-                    "copy"
-                } else if name.contains("执行") {
-                    "refresh"
-                } else {
-                    "play"
+                RECT {
+                    left: inset,
+                    top: (rect.bottom - n) / 2,
+                    right: inset + n,
+                    bottom: (rect.bottom + n) / 2,
                 },
+                kind,
                 ink,
             );
             text_rect.left += n + inset / 2;

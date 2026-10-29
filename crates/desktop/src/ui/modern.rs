@@ -63,6 +63,9 @@ enum Operation {
     ClearOutput,
     OpenTerminal,
     Disable,
+    PluginToggle,
+    PluginUninstall,
+    PluginBack,
 }
 #[derive(Default)]
 pub(super) struct Modern {
@@ -155,10 +158,20 @@ pub(super) unsafe fn register_command_hotkey(hwnd: HWND) {
     }
 }
 
-unsafe fn selected(hwnd: HWND) -> Option<Row> {
+pub(super) unsafe fn selected(hwnd: HWND) -> Option<Row> {
     let s = state(hwnd);
     let index = SendMessageW((*s).list, LB_GETCURSEL, 0, 0);
     (&(*s).rows).get(index as usize).cloned()
+}
+unsafe fn plugin_id(hwnd: HWND) -> Option<String> {
+    let s = state(hwnd);
+    if let Page::Plugin(id) = &(*s).page {
+        return Some(id.clone());
+    }
+    selected(hwnd).and_then(|row| match row.action {
+        Action::Detail(id) => Some(id),
+        _ => None,
+    })
 }
 pub(super) fn path(row: &Row) -> Option<String> {
     match &row.action {
@@ -176,7 +189,7 @@ pub(super) fn path(row: &Row) -> Option<String> {
 pub(super) unsafe fn split(hwnd: HWND, width: i32) -> i32 {
     let s = state(hwnd);
     width
-        * if matches!((*s).page, Page::Settings) {
+        * if (*s).page.hotkey_settings() {
             44
         } else if (*s).panel.as_ref().is_some_and(|p| !p.terminal) {
             58
@@ -238,13 +251,17 @@ pub(super) unsafe fn sync(hwnd: HWND) {
     let sp = split(hwnd, rc.right);
     let calc = (*s).panel.as_ref().is_some_and(|p| !p.terminal);
     let terminal = (*s).panel.as_ref().is_some_and(|p| p.terminal);
-    let settings = matches!((*s).page, Page::Settings);
+    let settings = (*s).page.hotkey_settings();
+    let plugin_selected = matches!((*s).page, Page::Plugins) && plugin_id(hwnd).is_some();
     let recording = (*s).modern.recording.is_some();
     let mut actions: Vec<(Operation, &str)> = vec![];
     let mut details = String::new();
     let mut y = 86;
     if settings {
         y = (rc.bottom as f64 / (*s).scale).round() as i32 - 83;
+    }
+    if plugin_selected {
+        y = 160;
     }
     if recording {
         details="请按新的组合键\n\nCtrl、Alt、Shift、Win + 字母、数字或 Space\nEsc 取消 · Backspace 取消热键\n冲突时保留原配置".into();
@@ -265,7 +282,21 @@ pub(super) unsafe fn sync(hwnd: HWND) {
             (Operation::OpenTerminal, "在系统终端中打开\tAlt+T"),
         ];
     } else if let Some(row) = selected(hwnd) {
-        let primary = if matches!(row.action, Action::RecordHotkey(_)) {
+        let primary = if matches!(row.action, Action::Detail(_)) {
+            "快捷键管理\tEnter"
+        } else if matches!(row.action, Action::Home) {
+            "返回搜索\tEnter"
+        } else if matches!(row.action, Action::Exit) {
+            "退出 ptools\tEnter"
+        } else if matches!(row.action, Action::Refresh) {
+            "重新扫描应用索引\tCtrl+R"
+        } else if matches!(row.action, Action::Plugins) {
+            "打开插件管理\tEnter"
+        } else if matches!(row.action, Action::Settings) {
+            "打开设置\tEnter"
+        } else if matches!(row.action, Action::Install) {
+            "安装本地插件\tEnter"
+        } else if matches!(row.action, Action::RecordHotkey(_)) {
             "录制新快捷键\t↵"
         } else if matches!(row.action, Action::Launch(_)) {
             "启动应用\tEnter"
@@ -273,6 +304,18 @@ pub(super) unsafe fn sync(hwnd: HWND) {
             "执行操作\tEnter"
         };
         actions.push((Operation::Execute, primary));
+        if plugin_selected {
+            let id = plugin_id(hwnd).unwrap();
+            actions.push((
+                Operation::PluginToggle,
+                if (*s).settings.disabled_plugins.contains(&id) {
+                    "启用插件\t"
+                } else {
+                    "停用插件\t"
+                },
+            ));
+            actions.push((Operation::PluginUninstall, "卸载插件…\t"));
+        }
         if let Some(p) = path(&row) {
             actions.extend([
                 (Operation::AppAdmin, "以管理员身份运行\tCtrl+Enter"),
@@ -281,11 +324,15 @@ pub(super) unsafe fn sync(hwnd: HWND) {
             ]);
             details = p;
         } else if matches!(row.action,Action::RecordHotkey(ref target) if !matches!(target,HotkeyTarget::Search))
+            && row.subtitle.contains('+')
         {
             actions.push((Operation::Disable, "取消此热键\t"));
         }
     }
 
+    if matches!((*s).page, Page::Plugin(_)) {
+        actions.push((Operation::PluginBack, "返回插件管理\t"));
+    }
     (*s).modern.details = details;
     (*s).modern.operations = actions.iter().map(|a| a.0).collect();
     for (i, &button) in (*s).modern.buttons.iter().enumerate() {
@@ -293,7 +340,11 @@ pub(super) unsafe fn sync(hwnd: HWND) {
             let yy = y + if i == 0 {
                 0
             } else {
-                (if !calc && !settings { 72 } else { 48 }) + (i as i32 - 1) * 32
+                (if !calc && !settings && !plugin_selected {
+                    72
+                } else {
+                    48
+                }) + (i as i32 - 1) * 32
             };
             SetWindowTextW(
                 button,
@@ -306,7 +357,11 @@ pub(super) unsafe fn sync(hwnd: HWND) {
             );
             theme::button(
                 button,
-                if i == 0 {
+                if matches!(actions[i].0, Operation::PluginUninstall) {
+                    theme::DANGER_ACTION
+                } else if matches!(actions[i].0, Operation::PluginBack) {
+                    theme::ACTION_BUTTON
+                } else if i == 0 {
                     theme::PRIMARY_BUTTON
                 } else {
                     if calc {
@@ -321,12 +376,21 @@ pub(super) unsafe fn sync(hwnd: HWND) {
             if settings {
                 MoveWindow(
                     button,
-                    if i == 0 {
+                    if matches!(actions[i].0, Operation::PluginBack) {
+                        sp + px(s, 20)
+                    } else if i == 0 {
                         rc.right - px(s, 172)
                     } else {
                         sp + px(s, 20)
                     },
-                    px(s, y),
+                    px(
+                        s,
+                        if matches!(actions[i].0, Operation::PluginBack) {
+                            y - 42
+                        } else {
+                            y
+                        },
+                    ),
                     px(s, if i == 0 { 148 } else { 112 }),
                     px(s, if i == 0 { 36 } else { 30 }),
                     1,
@@ -350,14 +414,18 @@ pub(super) unsafe fn sync(hwnd: HWND) {
             EnableWindow(
                 button,
                 i32::from(
-                    !(i == 0
-                        && (*s).panel.as_ref().is_some_and(|p| {
-                            if p.terminal {
-                                (*s).command_running || (*s).input.text.trim().is_empty()
-                            } else {
-                                p.copy.is_none()
-                            }
-                        })),
+                    !(matches!(
+                        actions[i].0,
+                        Operation::PluginToggle | Operation::PluginUninstall
+                    ) && (*s).busy
+                        || i == 0
+                            && (*s).panel.as_ref().is_some_and(|p| {
+                                if p.terminal {
+                                    (*s).command_running || (*s).input.text.trim().is_empty()
+                                } else {
+                                    p.copy.is_none()
+                                }
+                            })),
                 ),
             );
         }
@@ -506,14 +574,16 @@ fn hotkey_scope(row: &Row) -> &str {
     match &row.action {
         Action::RecordHotkey(HotkeyTarget::Search) => "全局呼出主输入框",
         Action::RecordHotkey(HotkeyTarget::Command) => "直接进入命令模式面板",
-        Action::RecordHotkey(HotkeyTarget::Plugin(_, action)) => match action.as_str() {
-            "capture" => "拖选区域、标注并复制截图",
-            "pin" => "将剪贴板图片贴到桌面",
-            "history" => "浏览图片历史与检索 OCR 文字",
-            "custom" => "设置延时或固定区域截图",
-            "quick" => "快速截图并贴到桌面",
-            _ => "打开对应工具或设置",
-        },
+        Action::RecordHotkey(HotkeyTarget::Plugin(plugin, action)) if plugin == "capture" => {
+            match action.as_str() {
+                "capture" => "拖选区域、标注并复制截图",
+                "pin" => "将剪贴板图片贴到桌面",
+                "history" => "浏览图片历史与检索 OCR 文字",
+                "custom" => "设置延时或固定区域截图",
+                "quick" => "快速截图并贴到桌面",
+                _ => "打开对应工具或设置",
+            }
+        }
         _ => &row.subtitle,
     }
 }
@@ -604,7 +674,7 @@ pub(super) unsafe fn paint(hwnd: HWND, printed: Option<HDC>) {
     let sp = split(hwnd, rc.right);
     let terminal = (*s).panel.as_ref().is_some_and(|p| p.terminal);
     let calc = (*s).panel.as_ref().is_some_and(|p| !p.terminal);
-    let settings = matches!((*s).page, Page::Settings);
+    let settings = (*s).page.hotkey_settings();
     let foot = rc.bottom - px(s, 40);
     let r = |x: i32, y: i32, w: i32, h: i32| RECT {
         left: px(s, x),
@@ -998,27 +1068,115 @@ pub(super) unsafe fn paint(hwnd: HWND, printed: Option<HDC>) {
                 );
             }
         } else {
+            let caption = match (*s).page {
+                Page::Menu => "功能菜单",
+                Page::Plugins => "本地插件",
+                _ => "最佳匹配",
+            };
             text(
                 hwnd,
                 dc,
-                "最佳匹配",
+                caption,
                 r(20, 76, sx - 40, 18),
-                11,
+                12,
                 500,
                 theme::MUTED,
                 DT_SINGLELINE,
             );
-            text(
-                hwnd,
-                dc,
-                "常用快捷操作",
-                r(sx + 24, 138, sw as i32 - 48, 20),
-                11,
-                400,
-                theme::MUTED,
-                DT_SINGLELINE,
-            );
+            if let Action::Detail(id) = &row.action {
+                if let Ok(plugin) = load_plugin(&(*s).paths.plugins.join(id)) {
+                    text(
+                        hwnd,
+                        dc,
+                        &plugin.manifest.name,
+                        r(sx + 24, 84, sw as i32 - 48, 26),
+                        16,
+                        600,
+                        theme::TEXT,
+                        DT_SINGLELINE,
+                    );
+                    let status = format!(
+                        "v{} · {}",
+                        plugin.manifest.version,
+                        if (*s).settings.disabled_plugins.contains(id) {
+                            "已停用"
+                        } else {
+                            "已启用"
+                        }
+                    );
+                    text(
+                        hwnd,
+                        dc,
+                        &status,
+                        r(sx + 24, 116, sw as i32 - 48, 22),
+                        12,
+                        400,
+                        theme::MUTED,
+                        DT_SINGLELINE,
+                    );
+                    text(
+                        hwnd,
+                        dc,
+                        &plugin.manifest.description,
+                        r(sx + 24, 310, sw as i32 - 48, 80),
+                        12,
+                        400,
+                        theme::MUTED,
+                        DT_WORDBREAK | DT_END_ELLIPSIS,
+                    );
+                }
+            } else if path(&row).is_some() {
+                text(
+                    hwnd,
+                    dc,
+                    "常用快捷操作",
+                    r(sx + 24, 138, sw as i32 - 48, 20),
+                    12,
+                    400,
+                    theme::MUTED,
+                    DT_SINGLELINE,
+                );
+            } else {
+                text(
+                    hwnd,
+                    dc,
+                    &row.subtitle,
+                    r(sx + 24, 148, sw as i32 - 48, 100),
+                    13,
+                    400,
+                    theme::MUTED,
+                    DT_WORDBREAK,
+                );
+            }
         }
+    } else if let Page::Plugin(id) = &(*s).page {
+        let name = load_plugin(&(*s).paths.plugins.join(id))
+            .map(|p| p.manifest.name)
+            .unwrap_or_else(|_| id.clone());
+        text(
+            hwnd,
+            dc,
+            &name,
+            r(sx + 20, 84, sw as i32 - 40, 28),
+            16,
+            600,
+            theme::TEXT,
+            DT_SINGLELINE,
+        );
+        text(
+            hwnd,
+            dc,
+            if (&(*s).input.text).is_empty() {
+                "此插件未提供可绑定的独立动作。"
+            } else {
+                "没有匹配的插件动作。"
+            },
+            r(sx + 20, 134, sw as i32 - 40, 80),
+            13,
+            400,
+            theme::MUTED,
+            DT_WORDBREAK,
+        );
     } else {
         text(
             hwnd,
@@ -1031,14 +1189,30 @@ pub(super) unsafe fn paint(hwnd: HWND, printed: Option<HDC>) {
             DT_SINGLELINE,
         );
     }
+    let plugin_status = if let Page::Plugin(id) = &(*s).page {
+        format!(
+            "{} · 快捷键",
+            load_plugin(&(*s).paths.plugins.join(id))
+                .map(|p| p.manifest.name)
+                .unwrap_or_else(|_| id.clone())
+        )
+    } else {
+        String::new()
+    };
     let status = if (*s).modern.recording.is_some() {
         "正在录制快捷键"
     } else if terminal {
         "终端命令 · Windows PowerShell"
     } else if calc {
         "实时计算"
+    } else if matches!((*s).page, Page::Plugin(_)) {
+        &plugin_status
     } else if settings {
         "快捷键与应用设置"
+    } else if matches!((*s).page, Page::Menu) {
+        "功能菜单"
+    } else if matches!((*s).page, Page::Plugins) {
+        "插件管理"
     } else {
         "应用检索"
     };
@@ -1067,7 +1241,7 @@ pub(super) unsafe fn paint(hwnd: HWND, printed: Option<HDC>) {
         } else if settings {
             "↑↓ 选择 · Enter 修改 · Tab 菜单 · Esc 返回"
         } else {
-            "↑↓ 选择 · Tab 菜单 · Ctrl+R 刷新 · Esc 返回"
+            "↑↓ 选择 · Enter 执行 · Tab 菜单 · Esc 返回"
         },
         RECT {
             left: sp,
@@ -1153,6 +1327,19 @@ unsafe fn command_terminal(hwnd: HWND, admin: bool) {
 unsafe fn operate(hwnd: HWND, op: Operation) {
     let s = state(hwnd);
     match op {
+        Operation::PluginToggle | Operation::PluginUninstall => {
+            if let Some(id) = plugin_id(hwnd) {
+                act(
+                    hwnd,
+                    if matches!(op, Operation::PluginToggle) {
+                        Action::Toggle(id)
+                    } else {
+                        Action::Uninstall(id)
+                    },
+                );
+            }
+        }
+        Operation::PluginBack => navigate(hwnd, Page::Plugins),
         Operation::Execute => execute(hwnd),
         Operation::Copy => copy_result(hwnd),
         Operation::AppAdmin | Operation::AppLocation | Operation::AppCopy => {
