@@ -612,8 +612,14 @@ pub unsafe fn control(hwnd: HWND) {
 /// # Safety
 /// `hwnd` must be a live BUTTON control on the calling thread.
 pub unsafe fn button(hwnd: HWND, role: usize) {
+    let mut previous = 0;
+    if GetWindowSubclass(hwnd, Some(button_proc), THEME_SUBCLASS, &mut previous) != 0
+        && previous == role
+    {
+        return;
+    }
     SetWindowSubclass(hwnd, Some(button_proc), THEME_SUBCLASS, role);
-    InvalidateRect(hwnd, null(), 1);
+    InvalidateRect(hwnd, null(), 0);
 }
 
 /// Install dark state images after enabling LVS_EX_CHECKBOXES. State indexes and
@@ -996,6 +1002,8 @@ unsafe fn paint_button(hwnd: HWND, dc: HDC, role: usize) {
             Some("copy")
         } else if name.contains("重新执行") || name.contains("重新扫描") {
             Some("refresh")
+        } else if name.contains("快捷键管理") {
+            Some("settings")
         } else if name.contains("启动应用") {
             Some("play")
         } else {
@@ -1214,6 +1222,20 @@ unsafe extern "system" fn button_proc(
     role: usize,
 ) -> LRESULT {
     match msg {
+        WM_SETTEXT => {
+            // BUTTON's default WM_SETTEXT can draw its classic surface directly,
+            // before our buffered WM_PAINT gets a chance to draw the themed one.
+            let visible = IsWindowVisible(hwnd) != 0;
+            if visible {
+                DefSubclassProc(hwnd, WM_SETREDRAW, 0, 0);
+            }
+            let result = DefSubclassProc(hwnd, msg, w, l);
+            if visible {
+                DefSubclassProc(hwnd, WM_SETREDRAW, 1, 0);
+            }
+            RedrawWindow(hwnd, null(), null_mut(), RDW_INVALIDATE | RDW_NOERASE);
+            return result;
+        }
         WM_PAINT | WM_PRINTCLIENT => {
             let mut ps: PAINTSTRUCT = zeroed();
             let dc = if msg == WM_PAINT {
@@ -1241,7 +1263,7 @@ unsafe extern "system" fn button_proc(
             InvalidateRect(hwnd, null(), 0);
         }
         WM_MOUSELEAVE | WM_ENABLE | WM_SETFOCUS | WM_KILLFOCUS | BM_SETCHECK | BM_SETSTATE
-        | WM_SETTEXT | WM_UPDATEUISTATE => {
+        | WM_UPDATEUISTATE => {
             let result = DefSubclassProc(hwnd, msg, w, l);
             InvalidateRect(hwnd, null(), 0);
             return result;

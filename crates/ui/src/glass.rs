@@ -121,6 +121,13 @@ unsafe extern "system" fn native_proc(
     id: usize,
     _: usize,
 ) -> LRESULT {
+    if msg == WM_ERASEBKGND
+        && !GetPropW(GetAncestor(hwnd, GA_ROOT), wide(MATERIAL).as_ptr()).is_null()
+    {
+        // WM_PAINT replaces the complete control through its alpha buffer.
+        // Native erasure here would expose an intermediate white rectangle.
+        return 1;
+    }
     if msg == WM_PAINT && !GetPropW(GetAncestor(hwnd, GA_ROOT), wide(MATERIAL).as_ptr()).is_null() {
         let mut ps = PAINTSTRUCT::default();
         let target = BeginPaint(hwnd, &mut ps);
@@ -277,6 +284,15 @@ impl GlassPaint {
     /// # Safety
     /// The rectangle is in client coordinates of this paint buffer.
     pub unsafe fn region(hwnd: HWND, target: HDC, rect: RECT) -> Self {
+        if CANVASES.with_borrow(|surfaces| surfaces.iter().any(|surface| surface.dc == target)) {
+            return Self {
+                target,
+                dc: target,
+                bitmap: null_mut(),
+                old: null_mut(),
+                commit: rect,
+            };
+        }
         let mut paint = Self::new(hwnd, target);
         paint.commit = rect;
         paint

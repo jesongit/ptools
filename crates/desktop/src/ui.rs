@@ -604,6 +604,64 @@ unsafe fn hide(hwnd: HWND, restore: bool) {
     }
 }
 
+unsafe fn sync_control_text(hwnd: HWND, text: *const u16) {
+    let mut length = 0;
+    if !text.is_null() {
+        while *text.add(length) != 0 {
+            length += 1;
+        }
+    }
+    if GetWindowTextLengthW(hwnd) as usize == length {
+        let mut old = vec![0u16; length + 1];
+        let read = GetWindowTextW(hwnd, old.as_mut_ptr(), old.len() as i32) as usize;
+        if read == length
+            && (length == 0 || old[..length] == *std::slice::from_raw_parts(text, length))
+        {
+            return;
+        }
+    }
+    SetWindowTextW(hwnd, text);
+}
+unsafe fn sync_control_font(hwnd: HWND, font: usize) {
+    if SendMessageW(hwnd, WM_GETFONT, 0, 0) as usize != font {
+        SendMessageW(hwnd, WM_SETFONT, font, 0);
+        InvalidateRect(hwnd, null(), 0);
+    }
+}
+unsafe fn sync_control_geometry(
+    hwnd: HWND,
+    x: i32,
+    y: i32,
+    width: i32,
+    height: i32,
+    _repaint: i32,
+) {
+    let mut old = RECT::default();
+    GetWindowRect(hwnd, &mut old);
+    MapWindowPoints(
+        null_mut(),
+        GetParent(hwnd),
+        (&mut old as *mut RECT).cast(),
+        2,
+    );
+    if old.left == x
+        && old.top == y
+        && old.right - old.left == width
+        && old.bottom - old.top == height
+    {
+        return;
+    }
+    MoveWindow(hwnd, x, y, width, height, 0);
+    InvalidateRect(hwnd, null(), 0);
+    InvalidateRect(GetParent(hwnd), null(), 0);
+}
+unsafe fn sync_control_visibility(hwnd: HWND, command: i32) {
+    let visible = GetWindowLongPtrW(hwnd, GWL_STYLE) & WS_VISIBLE as isize != 0;
+    if visible != (command != SW_HIDE) {
+        ShowWindow(hwnd, command);
+    }
+}
+
 unsafe fn layout(hwnd: HWND) {
     let s = state(hwnd);
     let monitor = if (*s).monitor.is_null() {
@@ -639,19 +697,27 @@ unsafe fn layout(hwnd: HWND) {
     let height = px(s, logical_height)
         .min(work.bottom - work.top - 20)
         .max(1);
-    SetWindowPos(
-        hwnd,
-        null_mut(),
-        work.left + (work.right - work.left - width) / 2,
-        work.top + (work.bottom - work.top - height) / 2,
-        width,
-        height,
-        SWP_NOZORDER | SWP_NOACTIVATE,
-    );
-    theme::floating(hwnd, px(s, 16));
+    let mut current = RECT::default();
+    GetWindowRect(hwnd, &mut current);
+    if current.right - current.left != width || current.bottom - current.top != height {
+        SetWindowPos(
+            hwnd,
+            null_mut(),
+            work.left + (work.right - work.left - width) / 2,
+            work.top + (work.bottom - work.top - height) / 2,
+            width,
+            height,
+            SWP_NOZORDER | SWP_NOACTIVATE,
+        );
+    }
+    let shape = [width, height, px(s, 16)];
+    if (*s).modern.window_shape != Some(shape) {
+        theme::floating(hwnd, shape[2]);
+        (*s).modern.window_shape = Some(shape);
+    }
     position_children(hwnd);
     let quick = (*s).panel.is_some();
-    ShowWindow(
+    sync_control_visibility(
         (*s).list,
         if !quick && count > 0 {
             SW_SHOWNA
@@ -659,9 +725,9 @@ unsafe fn layout(hwnd: HWND) {
             SW_HIDE
         },
     );
-    ShowWindow((*s).copy_button, SW_HIDE);
+    sync_control_visibility((*s).copy_button, SW_HIDE);
     for control in [(*s).output, (*s).output_status] {
-        ShowWindow(
+        sync_control_visibility(
             control,
             if quick
                 && !(control == (*s).output_status
@@ -684,17 +750,15 @@ unsafe fn position_children(hwnd: HWND) {
     let terminal = (*s).panel.as_ref().is_some_and(|p| p.terminal);
     let calc = (*s).panel.as_ref().is_some_and(|p| !p.terminal);
     let settings = (*s).page.hotkey_settings();
-    SendMessageW(
+    sync_control_font(
         (*s).edit,
-        WM_SETFONT,
         if settings {
             (*s).font
         } else {
             (*s).search_font
         } as usize,
-        1,
     );
-    MoveWindow(
+    sync_control_geometry(
         (*s).edit,
         px(
             s,
@@ -721,7 +785,7 @@ unsafe fn position_children(hwnd: HWND) {
         px(s, 26),
         1,
     );
-    MoveWindow(
+    sync_control_geometry(
         (*s).button,
         r.right - px(s, 68),
         px(s, 14),
@@ -729,7 +793,7 @@ unsafe fn position_children(hwnd: HWND) {
         px(s, 28),
         1,
     );
-    MoveWindow(
+    sync_control_geometry(
         (*s).list,
         px(s, if settings { 8 } else { 12 }),
         px(s, if settings { 65 } else { 94 }),
@@ -746,7 +810,7 @@ unsafe fn position_children(hwnd: HWND) {
         0,
         px(s, if settings { 38 } else { 52 }) as isize,
     );
-    MoveWindow(
+    sync_control_geometry(
         (*s).output_status,
         px(s, if terminal { 14 } else { 25 }),
         px(s, if terminal { 68 } else { 163 }),
@@ -754,7 +818,7 @@ unsafe fn position_children(hwnd: HWND) {
         px(s, 20),
         1,
     );
-    MoveWindow(
+    sync_control_geometry(
         (*s).output,
         px(s, 25),
         px(s, if terminal { 112 } else { 103 }),
@@ -1256,12 +1320,25 @@ unsafe fn rebuild(hwnd: HWND) {
         });
         rows.sort_by_key(|row| !matches!(row.action, Action::RecordHotkey(_)));
     }
+    let titles_changed = (*s)
+        .rows
+        .iter()
+        .map(|r| &r.title)
+        .ne(rows.iter().map(|r| &r.title));
     (*s).rows = rows;
-    SendMessageW((*s).list, WM_SETREDRAW, 0, 0);
-    SendMessageW((*s).list, LB_RESETCONTENT, 0, 0);
-    let titles: Vec<_> = (*s).rows.iter().map(|r| wide(&r.title)).collect();
-    for title in titles {
-        SendMessageW((*s).list, LB_ADDSTRING, 0, title.as_ptr() as isize);
+    let was_visible = GetWindowLongPtrW((*s).list, GWL_STYLE) & WS_VISIBLE as isize != 0;
+    if titles_changed {
+        if was_visible {
+            SendMessageW((*s).list, WM_SETREDRAW, 0, 0);
+        }
+        SendMessageW((*s).list, LB_RESETCONTENT, 0, 0);
+        let titles: Vec<_> = (*s).rows.iter().map(|r| wide(&r.title)).collect();
+        for title in titles {
+            SendMessageW((*s).list, LB_ADDSTRING, 0, title.as_ptr() as isize);
+        }
+        if was_visible {
+            SendMessageW((*s).list, WM_SETREDRAW, 1, 0);
+        }
     }
     if !(*s).rows.is_empty() {
         let selection = plugin_selection
@@ -1273,9 +1350,8 @@ unsafe fn rebuild(hwnd: HWND) {
             .unwrap_or(0);
         SendMessageW((*s).list, LB_SETCURSEL, selection, 0);
     }
-    SendMessageW((*s).list, WM_SETREDRAW, 1, 0);
     layout(hwnd);
-    InvalidateRect((*s).list, null(), 1);
+    RedrawWindow((*s).list, null(), null_mut(), RDW_INVALIDATE | RDW_NOERASE);
 }
 
 unsafe fn sync_input_control(hwnd: HWND) {
@@ -1338,6 +1414,7 @@ unsafe fn start_refresh(hwnd: HWND) {
     }
     (*s).busy = true;
     (*s).status = "正在后台刷新应用…".into();
+    modern::sync(hwnd);
     let paths = (*s).paths.clone();
     let settings = (*s).settings.clone();
     let old = (*s).cache.clone();
@@ -2065,30 +2142,27 @@ unsafe fn draw_row(hwnd: HWND, draw: &DRAWITEMSTRUCT) {
     let Some(row) = (&(*s).rows).get(draw.itemID as usize).cloned() else {
         return;
     };
+    let buffer = theme::GlassPaint::region(draw.hwndItem, draw.hDC, draw.rcItem);
+    let draw = DRAWITEMSTRUCT {
+        hDC: buffer.dc(),
+        ..*draw
+    };
     let selected = draw.itemState & ODS_SELECTED != 0;
     let rect = draw.rcItem;
-    let brush = CreateSolidBrush(if selected {
-        theme::SELECTION
-    } else {
-        theme::BACKGROUND
-    });
     theme::fill(draw.hDC, &rect, theme::BACKGROUND);
     if selected {
-        let old_brush = SelectObject(draw.hDC, brush);
-        let old_pen = SelectObject(draw.hDC, GetStockObject(NULL_PEN));
-        RoundRect(
+        theme::rounded(
             draw.hDC,
-            rect.left,
-            rect.top + px(s, 2),
-            rect.right,
-            rect.bottom - px(s, 2),
-            px(s, 12),
-            px(s, 12),
+            RECT {
+                top: rect.top + px(s, 2),
+                bottom: rect.bottom - px(s, 2),
+                ..rect
+            },
+            px(s, 6),
+            theme::SELECTION,
+            None,
         );
-        SelectObject(draw.hDC, old_pen);
-        SelectObject(draw.hDC, old_brush);
     }
-    DeleteObject(brush);
     let icon = app_icon(hwnd, s, &row);
     let menu_icon = if matches!((*s).page, Page::Menu) {
         match &row.action {
@@ -2100,11 +2174,28 @@ unsafe fn draw_row(hwnd: HWND, draw: &DRAWITEMSTRUCT) {
             Action::Exit => Some("power"),
             _ => None,
         }
+    } else if matches!((*s).page, Page::Plugins) {
+        match &row.action {
+            Action::Detail(_) => Some("plugins"),
+            Action::Install => Some("folder"),
+            Action::Home => Some("search"),
+            _ => None,
+        }
     } else {
         None
     };
     let has_icon = !icon.is_null() || menu_icon.is_some();
     if !icon.is_null() {
+        let top = rect.top + (rect.bottom - rect.top - px(s, 28)) / 2;
+        let _ink = theme::Ink::new(
+            draw.hDC,
+            RECT {
+                left: rect.left + px(s, 14),
+                top,
+                right: rect.left + px(s, 42),
+                bottom: top + px(s, 28),
+            },
+        );
         DrawIconEx(
             draw.hDC,
             rect.left + px(s, 14),

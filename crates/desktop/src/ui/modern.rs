@@ -80,6 +80,8 @@ pub(super) struct Modern {
     saved: Option<(Page, InputState)>,
     history_selection: Option<usize>,
     details: String,
+    pub(super) window_shape: Option<[i32; 3]>,
+    history_items: Vec<String>,
 }
 
 pub(super) unsafe fn create(hwnd: HWND) {
@@ -260,9 +262,6 @@ pub(super) unsafe fn sync(hwnd: HWND) {
     if settings {
         y = (rc.bottom as f64 / (*s).scale).round() as i32 - 83;
     }
-    if plugin_selected {
-        y = 160;
-    }
     if recording {
         details="请按新的组合键\n\nCtrl、Alt、Shift、Win + 字母、数字或 Space\nEsc 取消 · Backspace 取消热键\n冲突时保留原配置".into();
     } else if calc {
@@ -309,12 +308,12 @@ pub(super) unsafe fn sync(hwnd: HWND) {
             actions.push((
                 Operation::PluginToggle,
                 if (*s).settings.disabled_plugins.contains(&id) {
-                    "启用插件\t"
+                    "启用插件\tCtrl+Enter"
                 } else {
-                    "停用插件\t"
+                    "停用插件\tCtrl+Enter"
                 },
             ));
-            actions.push((Operation::PluginUninstall, "卸载插件…\t"));
+            actions.push((Operation::PluginUninstall, "卸载插件…\tCtrl+Shift+Delete"));
         }
         if let Some(p) = path(&row) {
             actions.extend([
@@ -340,13 +339,9 @@ pub(super) unsafe fn sync(hwnd: HWND) {
             let yy = y + if i == 0 {
                 0
             } else {
-                (if !calc && !settings && !plugin_selected {
-                    72
-                } else {
-                    48
-                }) + (i as i32 - 1) * 32
+                (if !calc && !settings { 72 } else { 48 }) + (i as i32 - 1) * 32
             };
-            SetWindowTextW(
+            sync_control_text(
                 button,
                 wide(if i == 0 && (*s).copied && calc {
                     "已复制到剪贴板\tEnter"
@@ -374,7 +369,7 @@ pub(super) unsafe fn sync(hwnd: HWND) {
                 },
             );
             if settings {
-                MoveWindow(
+                sync_control_geometry(
                     button,
                     if matches!(actions[i].0, Operation::PluginBack) {
                         sp + px(s, 20)
@@ -396,7 +391,7 @@ pub(super) unsafe fn sync(hwnd: HWND) {
                     1,
                 );
             } else {
-                MoveWindow(
+                sync_control_geometry(
                     button,
                     sp + px(s, 24),
                     px(s, yy),
@@ -405,11 +400,9 @@ pub(super) unsafe fn sync(hwnd: HWND) {
                     1,
                 );
             }
-            SendMessageW(
+            sync_control_font(
                 button,
-                WM_SETFONT,
                 if i == 0 { (*s).font } else { (*s).small_font } as usize,
-                1,
             );
             EnableWindow(
                 button,
@@ -429,7 +422,7 @@ pub(super) unsafe fn sync(hwnd: HWND) {
                 ),
             );
         }
-        ShowWindow(
+        sync_control_visibility(
             button,
             if i < actions.len() {
                 SW_SHOWNA
@@ -438,7 +431,7 @@ pub(super) unsafe fn sync(hwnd: HWND) {
             },
         );
     }
-    MoveWindow(
+    sync_control_geometry(
         (*s).modern.close,
         rc.right - px(s, 40),
         px(s, 14),
@@ -446,7 +439,7 @@ pub(super) unsafe fn sync(hwnd: HWND) {
         px(s, 28),
         1,
     );
-    ShowWindow((*s).copy_button, SW_HIDE);
+    sync_control_visibility((*s).copy_button, SW_HIDE);
     let result_size = if (*s).panel.as_ref().is_some_and(|p| p.copy.is_some()) {
         36
     } else {
@@ -459,15 +452,13 @@ pub(super) unsafe fn sync(hwnd: HWND) {
         (*s).modern.result_font = font(hwnd, result_size, 600, false);
         (*s).modern.font_scale = px(s, result_size);
     }
-    SendMessageW(
+    sync_control_font(
         (*s).output,
-        WM_SETFONT,
         if calc {
             (*s).modern.result_font as usize
         } else {
             (*s).output_font as usize
         },
-        1,
     );
     if calc {
         SendMessageW((*s).output, EM_SETMARGINS, 3, px(s, 3) as isize);
@@ -485,7 +476,7 @@ pub(super) unsafe fn sync(hwnd: HWND) {
         SelectObject(dc, old);
         ReleaseDC(hwnd, dc);
         let width = (extent.cx + px(s, 8)).min(sp - px(s, 50));
-        MoveWindow((*s).output, px(s, 25), px(s, 103), width, px(s, 58), 1);
+        sync_control_geometry((*s).output, px(s, 25), px(s, 103), width, px(s, 58), 1);
         let format = RECT {
             left: px(s, 3),
             top: 0,
@@ -512,7 +503,7 @@ pub(super) unsafe fn sync(hwnd: HWND) {
                 .and_then(|p| p.copy.clone())
                 .unwrap_or_default()
         );
-        SetWindowTextW(
+        sync_control_text(
             (*s).output_status,
             wide(if (*s).input.text.trim().is_empty() {
                 "输入算式开始计算 · 支持括号与常用函数"
@@ -522,14 +513,25 @@ pub(super) unsafe fn sync(hwnd: HWND) {
             .as_ptr(),
         );
     }
-    ShowWindow((*s).modern.history, if calc { SW_SHOWNA } else { SW_HIDE });
+    sync_control_visibility((*s).modern.history, if calc { SW_SHOWNA } else { SW_HIDE });
     if calc {
         let h = (*s).modern.history;
-        SendMessageW(h, LB_RESETCONTENT, 0, 0);
-        for expression in &(*s).settings.calculator_history {
-            SendMessageW(h, LB_ADDSTRING, 0, wide(expression).as_ptr() as isize);
+        if (*s).modern.history_items != (*s).settings.calculator_history {
+            let was_visible = GetWindowLongPtrW(h, GWL_STYLE) & WS_VISIBLE as isize != 0;
+            if was_visible {
+                SendMessageW(h, WM_SETREDRAW, 0, 0);
+            }
+            SendMessageW(h, LB_RESETCONTENT, 0, 0);
+            for expression in &(*s).settings.calculator_history {
+                SendMessageW(h, LB_ADDSTRING, 0, wide(expression).as_ptr() as isize);
+            }
+            (*s).modern.history_items = (*s).settings.calculator_history.clone();
+            if was_visible {
+                SendMessageW(h, WM_SETREDRAW, 1, 0);
+            }
+            RedrawWindow(h, null(), null_mut(), RDW_INVALIDATE | RDW_NOERASE);
         }
-        MoveWindow(
+        sync_control_geometry(
             h,
             px(s, 25),
             px(s, 224),
@@ -1088,27 +1090,8 @@ pub(super) unsafe fn paint(hwnd: HWND, printed: Option<HDC>) {
                     text(
                         hwnd,
                         dc,
-                        &plugin.manifest.name,
-                        r(sx + 24, 84, sw as i32 - 48, 26),
-                        16,
-                        600,
-                        theme::TEXT,
-                        DT_SINGLELINE,
-                    );
-                    let status = format!(
-                        "v{} · {}",
-                        plugin.manifest.version,
-                        if (*s).settings.disabled_plugins.contains(id) {
-                            "已停用"
-                        } else {
-                            "已启用"
-                        }
-                    );
-                    text(
-                        hwnd,
-                        dc,
-                        &status,
-                        r(sx + 24, 116, sw as i32 - 48, 22),
+                        "常用快捷操作",
+                        r(sx + 24, 138, sw as i32 - 48, 20),
                         12,
                         400,
                         theme::MUTED,
@@ -1118,7 +1101,7 @@ pub(super) unsafe fn paint(hwnd: HWND, printed: Option<HDC>) {
                         hwnd,
                         dc,
                         &plugin.manifest.description,
-                        r(sx + 24, 310, sw as i32 - 48, 80),
+                        r(sx + 24, 250, sw as i32 - 48, 100),
                         12,
                         400,
                         theme::MUTED,
@@ -1605,7 +1588,12 @@ pub(super) unsafe fn key(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> bool {
     let calc = (*s).input.mode == InputMode::Calculator && matches!((*s).page, Page::Home);
     let terminal = (*s).input.mode == InputMode::Terminal && matches!((*s).page, Page::Home);
     if msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN {
-        let op = if ctrl && w == VK_RETURN as usize {
+        let plugin = matches!((*s).page, Page::Plugins) && plugin_id(hwnd).is_some() && !(*s).busy;
+        let op = if plugin && ctrl && !alt && !shift && w == VK_RETURN as usize {
+            Some(Operation::PluginToggle)
+        } else if plugin && ctrl && !alt && shift && w == VK_DELETE as usize {
+            Some(Operation::PluginUninstall)
+        } else if ctrl && w == VK_RETURN as usize {
             Some(if calc {
                 Operation::Fill
             } else if terminal {
@@ -1652,6 +1640,16 @@ pub(super) unsafe fn key(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> bool {
             }
             return true;
         }
+    }
+    if msg == WM_CHAR
+        && ctrl
+        && shift
+        && !alt
+        && w == 0x7f
+        && matches!((*s).page, Page::Plugins)
+        && plugin_id(hwnd).is_some()
+    {
+        return true;
     }
     if msg == WM_CHAR
         && ctrl
@@ -1735,6 +1733,12 @@ pub(super) unsafe fn message(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> Opti
     if msg == WM_DRAWITEM {
         let draw = &*(l as *const DRAWITEMSTRUCT);
         if draw.CtlID == HISTORY as u32 {
+            let buffer = theme::GlassPaint::region(draw.hwndItem, draw.hDC, draw.rcItem);
+            let draw = DRAWITEMSTRUCT {
+                hDC: buffer.dc(),
+                ..*draw
+            };
+
             let i = draw.itemID as usize;
             if let Some(expression) = (&(*s).settings.calculator_history).get(i) {
                 let dc = draw.hDC;

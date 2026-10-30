@@ -1,4 +1,5 @@
 use super::*;
+use std::sync::OnceLock;
 
 const ACTIONS: [usize; 5] = [201, 202, 203, 204, 205];
 
@@ -192,6 +193,9 @@ impl Layout {
 struct Panel {
     owner: HWND,
     preview_window: HWND,
+    capture_excluded: bool,
+    material_scale: i32,
+    presentation: Option<(bool, bool)>,
     layout: Layout,
     thumbnail: RgbaImage,
     thumbnail_key: [u32; 4],
@@ -270,7 +274,8 @@ pub(super) unsafe fn sync(owner: HWND) {
         (panel.layout.preview.right - panel.layout.preview.left) as u32,
         (panel.layout.preview.bottom - panel.layout.preview.top) as u32,
     ];
-    if panel.thumbnail_key != key {
+    let thumbnail_changed = panel.thumbnail_key != key;
+    if thumbnail_changed {
         panel.thumbnail = thumbnail(image, &panel.layout);
         panel.thumbnail_key = key;
     }
@@ -305,32 +310,108 @@ pub(super) unsafe fn sync(owner: HWND) {
             return;
         }
     }
-    sync_tooltips(data.toolbar_window, panel, data.long.as_ref().unwrap());
+    let long = data.long.as_ref().unwrap();
+    let presentation = (long.paused, status_warning(long));
+    let toolbar_changed = panel.presentation != Some(presentation);
+    panel.presentation = Some(presentation);
+    let material_changed = panel.material_scale != panel.layout.scale;
+    if material_changed {
+        theme::floating(
+            data.toolbar_window,
+            (toolbar::SURFACE_RADIUS * panel.layout.scale + 48) / 96,
+        );
+        panel.material_scale = panel.layout.scale;
+    }
+    sync_tooltips(data.toolbar_window, panel, long);
+    if !panel.capture_excluded && exclusion_supported() {
+        panel.capture_excluded = [data.toolbar_window, panel.preview_window, panel.tooltip]
+            .into_iter()
+            .all(|window| {
+                !window.is_null() && SetWindowDisplayAffinity(window, WDA_EXCLUDEFROMCAPTURE) != 0
+            });
+        if !panel.capture_excluded {
+            for window in [data.toolbar_window, panel.preview_window, panel.tooltip] {
+                if !window.is_null() {
+                    SetWindowDisplayAffinity(window, WDA_NONE);
+                }
+            }
+        }
+    }
     for (window, r) in [
         (data.toolbar_window, panel.layout.toolbar),
         (panel.preview_window, panel.layout.preview),
     ] {
+        let target = RECT {
+            left: panel.layout.bounds.left + r.left,
+            top: panel.layout.bounds.top + r.top,
+            right: panel.layout.bounds.left + r.right,
+            bottom: panel.layout.bounds.top + r.bottom,
+        };
+        let mut current = RECT::default();
+        GetWindowRect(window, &mut current);
+        let unchanged = bounds_array(current) == bounds_array(target);
         SetWindowPos(
             window,
             HWND_TOPMOST,
-            panel.layout.bounds.left + r.left,
-            panel.layout.bounds.top + r.top,
-            r.right - r.left,
-            r.bottom - r.top,
+            target.left,
+            target.top,
+            target.right - target.left,
+            target.bottom - target.top,
             SWP_NOACTIVATE
-                | if IsWindowVisible(owner) != 0 {
+                | if unchanged {
+                    SWP_NOMOVE | SWP_NOSIZE
+                } else {
+                    0
+                }
+                | if IsWindowVisible(owner) != 0 && IsWindowVisible(window) == 0 {
                     SWP_SHOWWINDOW
                 } else {
                     0
                 },
         );
-        InvalidateRect(window, null(), 0);
+        if !unchanged
+            || material_changed
+            || if window == panel.preview_window {
+                thumbnail_changed
+            } else {
+                toolbar_changed
+            }
+        {
+            InvalidateRect(window, null(), 0);
+        }
     }
-    theme::floating(
-        data.toolbar_window,
-        (toolbar::SURFACE_RADIUS * panel.layout.scale + 48) / 96,
-    );
-    theme::acrylic(data.toolbar_window);
+}
+
+fn exclusion_supported() -> bool {
+    static SUPPORTED: OnceLock<bool> = OnceLock::new();
+    *SUPPORTED.get_or_init(|| unsafe {
+        #[repr(C)]
+        struct Version {
+            size: u32,
+            major: u32,
+            minor: u32,
+            build: u32,
+            platform: u32,
+            service: [u16; 128],
+        }
+        #[link(name = "ntdll")]
+        unsafe extern "system" {
+            fn RtlGetVersion(version: *mut Version) -> i32;
+        }
+        let mut version: Version = zeroed();
+        version.size = size_of::<Version>() as u32;
+        RtlGetVersion(&mut version) == 0
+            && (version.major > 10 || version.major == 10 && version.build >= 19041)
+    })
+}
+
+pub(super) unsafe fn capture_excluded(owner: HWND) -> bool {
+    let toolbar = (*view(owner)).toolbar_window;
+    if toolbar.is_null() {
+        return false;
+    }
+    let panel = GetWindowLongPtrW(toolbar, GWLP_USERDATA) as *const Panel;
+    !panel.is_null() && (*panel).capture_excluded
 }
 
 pub(super) unsafe fn owns_window(owner: HWND, window: HWND) -> bool {
@@ -543,6 +624,9 @@ unsafe fn sync_tooltips(hwnd: HWND, panel: &mut Panel, long: &LongCapture) {
             long.status
         ))))
         .collect();
+    if panel.tooltip_texts == descriptions {
+        return;
+    }
     // Keep the old buffers alive until every native tool has received its new
     // pointer; updating one tool can synchronously repaint another tooltip.
     let _previous_texts = std::mem::replace(&mut panel.tooltip_texts, descriptions);
@@ -726,6 +810,9 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
         let panel = Box::new(Panel {
             owner,
             preview_window: null_mut(),
+            capture_excluded: false,
+            material_scale: 0,
+            presentation: None,
             thumbnail: thumbnail(&data.long.as_ref().unwrap().image, &layout),
             thumbnail_key: [0; 4],
             tooltip: null_mut(),

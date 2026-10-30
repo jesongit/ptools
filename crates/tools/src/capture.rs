@@ -1779,7 +1779,9 @@ unsafe fn sample_long(hwnd: HWND) {
     }
     let region = long.region;
     let panel = data.toolbar_window;
-    let hidden = !panel.is_null() && long_panel::overlaps_capture(hwnd, region);
+    let hidden = !panel.is_null()
+        && !long_panel::capture_excluded(hwnd)
+        && long_panel::overlaps_capture(hwnd, region);
     if hidden {
         long_panel::dismiss_tooltip(hwnd);
         long_panel::set_visible(hwnd, false);

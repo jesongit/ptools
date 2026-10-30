@@ -1,4 +1,4 @@
-param([string]$Executable='', [switch]$AutoOnly,[switch]$CompareOnly,[switch]$KeyboardMenu,[switch]$NarrowToolbar)
+param([string]$Executable='', [switch]$AutoOnly,[switch]$CompareOnly,[switch]$KeyboardMenu,[switch]$NarrowToolbar,[switch]$StabilityOnly,[switch]$ExpectStable)
 $ErrorActionPreference='Stop'
 $projectRoot=Split-Path -Parent $PSScriptRoot
 if(-not $Executable) { $Executable=Join-Path $projectRoot 'dist/ptools/plugins/capture/ptools-capture.exe' }
@@ -27,6 +27,18 @@ using System.Collections.Generic;
 using System.Runtime.InteropServices;
 public static class CaptureLongWin {
   public delegate bool EnumProc(IntPtr h,IntPtr l);
+  public delegate void WinEventProc(IntPtr hook,uint evt,IntPtr window,int obj,int child,uint thread,uint time);
+  [DllImport("user32.dll")] public static extern IntPtr SetWinEventHook(uint min,uint max,IntPtr module,WinEventProc callback,uint process,uint thread,uint flags);
+  [DllImport("user32.dll")] public static extern bool UnhookWinEvent(IntPtr hook);
+  [DllImport("user32.dll")] public static extern bool GetWindowDisplayAffinity(IntPtr window,out uint affinity);
+  public static int ObservedProcess,ShowEvents,HideEvents;
+  public static void Observe(uint pid) {ObservedProcess=(int)pid;ShowEvents=0;HideEvents=0;}
+  public static void WindowEvent(IntPtr hook,uint evt,IntPtr window,int obj,int child,uint thread,uint time) {
+    GetWindowThreadProcessId(window,out uint pid);if(pid!=(uint)ObservedProcess||obj!=0||child!=0)return;
+    var name=new StringBuilder(256);GetClassName(window,name,256);
+    if(name.ToString()!="ptools.capture.long-panel"&&name.ToString()!="ptools.capture.long-preview")return;
+    if(evt==0x8002)Interlocked.Increment(ref ShowEvents);if(evt==0x8003)Interlocked.Increment(ref HideEvents);
+  }
   public delegate IntPtr WindowProc(IntPtr h,uint m,IntPtr w,IntPtr l);
   [StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left,Top,Right,Bottom; }
   [StructLayout(LayoutKind.Sequential,CharSet=CharSet.Unicode)] public struct WNDCLASS {
@@ -142,6 +154,7 @@ public sealed class CaptureScrollFixture : IDisposable {
     return 0xff000000u | ((48u+(v&127))<<16) | ((55u+((v>>8)&127))<<8) | (66u+((v>>16)&127));
   }
   private void Run() {
+    CaptureLongWin.WinEventProc observer=CaptureLongWin.WindowEvent;IntPtr hook=backdrop?CaptureLongWin.SetWinEventHook(0x8002,0x8003,IntPtr.Zero,observer,0,0,0):IntPtr.Zero;
     IntPtr dpi=CaptureLongWin.SetThreadDpiAwarenessContext(new IntPtr(-4));string name="ptools.long.fixture."+Guid.NewGuid().ToString("N");IntPtr instance=CaptureLongWin.GetModuleHandle(null);
     try {
       pixels=new uint[width*contentHeight];for(int row=0;row<contentHeight;row++) for(int col=0;col<width;col++) pixels[row*width+col]=backdrop ? (((row/24+col/24)&1)==0 ? 0xffe8edf2u : 0xffdce4ecu) : Color(col,row);
@@ -152,7 +165,7 @@ public sealed class CaptureScrollFixture : IDisposable {
       if(Hwnd==IntPtr.Zero) throw new Exception("Fixture creation failed");CaptureLongWin.UpdateWindow(Hwnd);ready.Set();
       while(CaptureLongWin.GetMessage(out var message,IntPtr.Zero,0,0)>0) {CaptureLongWin.TranslateMessage(ref message);CaptureLongWin.DispatchMessage(ref message);}
     } catch(Exception e) {failure=e;ready.Set();}
-    finally {if(pixelHandle.IsAllocated) pixelHandle.Free();CaptureLongWin.UnregisterClass(name,instance);CaptureLongWin.SetThreadDpiAwarenessContext(dpi);}
+    finally {if(hook!=IntPtr.Zero)CaptureLongWin.UnhookWinEvent(hook);GC.KeepAlive(observer);if(pixelHandle.IsAllocated) pixelHandle.Free();CaptureLongWin.UnregisterClass(name,instance);CaptureLongWin.SetThreadDpiAwarenessContext(dpi);}
   }
   private IntPtr OnMessage(IntPtr h,uint m,IntPtr w,IntPtr l) {
     if(m==0x020a) {int delta=(short)(w.ToInt64()>>16);offset=Math.Clamp(offset-delta/2,0,contentHeight-height);CaptureLongWin.InvalidateRect(h,IntPtr.Zero,false);CaptureLongWin.UpdateWindow(h);return IntPtr.Zero;}
@@ -237,6 +250,12 @@ function Open-SpeedMenu([switch]$Native) {
     try {$graphics.CopyFromScreen($r.Left,$r.Top,0,0,$bitmap.Size);$bitmap.Save((Join-Path $runRoot 'scroll-speed-menu.png'),[Drawing.Imaging.ImageFormat]::Png)} finally {$graphics.Dispose();$bitmap.Dispose()}
 }
 function UI-Evidence {
+    [uint32]$toolbarAffinity=0;[uint32]$previewAffinity=0
+    [void][CaptureLongWin]::GetWindowDisplayAffinity($script:panel,[ref]$toolbarAffinity)
+    [void][CaptureLongWin]::GetWindowDisplayAffinity($script:preview,[ref]$previewAffinity)
+    if($toolbarAffinity-eq0x11 -and $previewAffinity-eq0x11){
+        return @{visible=([CaptureLongWin]::IsWindowVisible($script:panel)-and[CaptureLongWin]::IsWindowVisible($script:preview));capture_excluded=$true;toolbar_affinity=$toolbarAffinity;preview_affinity=$previewAffinity;note='Controls stay visible to the user and are intentionally excluded from desktop capture; visibility events and output pixel checks cover them.'}
+    }
     $r=Window-Rect $script:panel;$scale=[int][CaptureLongWin]::GetDpiForWindow($script:panel)
     $cell=[int][Math]::Floor((32*$scale+48)/96);$pad=[int][Math]::Floor((6*$scale+48)/96)
     $left=if($script:placement -in @('right-outside','left-inside')) {$pad} else {$r.Right-$r.Left-$pad-$cell}
@@ -407,6 +426,17 @@ try {
     $fixtureY=$work.Top+80;$fixtureHeight=[Math]::Min(460,$work.Height-160)
     if($work.Width -lt 800 -or $fixtureHeight -lt 240) {throw 'The private long capture fixture requires a work area of at least 800 by 400 physical pixels'}
     $narrow=[Math]::Min(720,[int]($work.Width/3))
+    if($StabilityOnly){
+        Start-Long 'stability' ($work.Left+8) ($work.Width-16) 'right-inside'
+        [CaptureLongWin]::Observe($gui.Id)
+        foreach($offset in @(120,240,360)){$fixture.SetOffset($offset);Start-Sleep -Milliseconds 700}
+        Start-Sleep -Milliseconds 500
+        $results.stability=@{show_events=[CaptureLongWin]::ShowEvents;hide_events=[CaptureLongWin]::HideEvents;duration_ms=2600}
+        if($ExpectStable){Check ($results.stability.hide_events-eq0 -and $results.stability.show_events-eq0) 'Sampling never hides or re-shows the toolbar and thumbnail'}
+        $clipboardReady=$false;$results.output_path='Private pin export; clipboard untouched during stability check'
+        Copy-And-Check 'stability' 360
+        $results.status='passed';return
+    }
     if($CompareOnly){
         Start-Long 'right-outside' ($work.Left+32) $(if($NarrowToolbar){360}else{$narrow}) 'right-outside'
         Panel-Click 205;Finish-PrivateProcess 'comparison';$results.status='passed';return
