@@ -45,6 +45,8 @@ pub const SECONDARY_BUTTON: usize = 0;
 pub const PRIMARY_BUTTON: usize = 1;
 pub const DANGER_BUTTON: usize = 2;
 pub const DANGER_ACTION: usize = 9;
+/// A persistent selection within a mutually exclusive native button group.
+pub const SELECTED_BUTTON: usize = 10;
 const THEME_SUBCLASS: usize = 0x4e5602;
 
 fn wide(s: &str) -> Vec<u16> {
@@ -129,6 +131,51 @@ pub unsafe fn window_outline(dc: HDC, rect: RECT, radius: i32) {
     RestoreDC(dc, saved);
     DeleteObject(pen);
     glass::outline_alpha(dc, rect, radius);
+}
+
+/// A non-layered tool window whose Acrylic, antialiased corners and border share
+/// the compositor's geometry. Child controls continue using `floating` regions.
+/// # Safety
+/// `hwnd` is a top-level window owned by this thread.
+pub unsafe fn framed_floating(hwnd: HWND, radius: i32) -> bool {
+    let key = wide("ptools.native-frame");
+    if !GetPropW(hwnd, key.as_ptr()).is_null() {
+        return true;
+    }
+    acrylic(hwnd);
+    let corner = DWMWCP_ROUND;
+    if GetWindowLongPtrW(hwnd, GWL_EXSTYLE) & WS_EX_LAYERED as isize == 0
+        && DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_WINDOW_CORNER_PREFERENCE as u32,
+            (&corner as *const i32).cast(),
+            4,
+        ) >= 0
+    {
+        SetWindowRgn(hwnd, null_mut(), 1);
+        let border = WINDOW_BORDER;
+        DwmSetWindowAttribute(hwnd, 34, (&border as *const u32).cast(), 4);
+        SetPropW(hwnd, key.as_ptr(), 1usize as HANDLE);
+        SetWindowPos(
+            hwnd,
+            null_mut(),
+            0,
+            0,
+            0,
+            0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
+        );
+        true
+    } else {
+        floating(hwnd, radius);
+        false
+    }
+}
+
+/// # Safety
+/// `hwnd` is live on this thread.
+pub unsafe fn has_native_frame(hwnd: HWND) -> bool {
+    !GetPropW(hwnd, wide("ptools.native-frame").as_ptr()).is_null()
 }
 
 /// Clip a frameless floating surface to its design radius (physical pixels).
@@ -910,11 +957,12 @@ unsafe fn paint_button(hwnd: HWND, dc: HDC, role: usize) {
     ]
     .contains(&role);
     let primary = [PRIMARY_BUTTON, ICON_LABEL_PRIMARY].contains(&role) && !check && enabled;
+    let selected = role == SELECTED_BUTTON;
     let background = if check {
         BACKGROUND
     } else if primary {
         if hover { ACCENT_HOVER } else { ACCENT }
-    } else if pressed {
+    } else if selected || pressed {
         SELECTION
     } else if hover {
         RAISED
@@ -938,6 +986,8 @@ unsafe fn paint_button(hwnd: HWND, dc: HDC, role: usize) {
         DISABLED
     } else if primary {
         BACKGROUND
+    } else if selected {
+        ACCENT
     } else if [DANGER_BUTTON, DANGER_ACTION].contains(&role) {
         DANGER
     } else {
@@ -980,7 +1030,7 @@ unsafe fn paint_button(hwnd: HWND, dc: HDC, role: usize) {
         let pen = CreatePen(
             PS_SOLID,
             1,
-            if focused {
+            if focused || selected {
                 ACCENT
             } else if primary || plain {
                 background
@@ -1010,7 +1060,13 @@ unsafe fn paint_button(hwnd: HWND, dc: HDC, role: usize) {
             rect,
             radius / 2,
             background,
-            if primary || plain { None } else { Some(BORDER) },
+            if selected {
+                Some(ACCENT)
+            } else if primary || plain {
+                None
+            } else {
+                Some(BORDER)
+            },
         );
     }
     if pressed {

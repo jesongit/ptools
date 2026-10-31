@@ -203,7 +203,7 @@ pub(super) unsafe fn open(state: &mut App) -> Result<()> {
         filter,
         EM_SETCUEBANNER,
         1,
-        wide("搜索时间、来源或 OCR 内容…").as_ptr() as isize,
+        wide("搜索历史 / OCR…").as_ptr() as isize,
     );
     let text = child(
         hwnd,
@@ -344,7 +344,7 @@ unsafe fn layout(hwnd: HWND) {
         };
         MoveWindow(button, x, y, width, height, 1);
     }
-    theme::floating(hwnd, s(12));
+    theme::framed_floating(hwnd, s(12));
     InvalidateRect(hwnd, null(), 0);
 }
 unsafe fn refresh(hwnd: HWND, select_first: bool) {
@@ -762,7 +762,9 @@ pub(super) unsafe fn message(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> Opti
                 theme::MUTED,
                 DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS,
             );
-            theme::window_outline(dc, rc, s(12));
+            if !theme::has_native_frame(hwnd) {
+                theme::window_outline(dc, rc, s(12));
+            }
             glass.finish();
             if msg == WM_PAINT {
                 EndPaint(hwnd, &ps);
@@ -874,6 +876,41 @@ pub(super) unsafe fn message(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> Opti
                 );
             }
             Some(1)
+        }
+        WM_DPICHANGED => {
+            let mut font: LOGFONTW = zeroed();
+            GetObjectW(
+                data.font,
+                size_of::<LOGFONTW>() as i32,
+                (&mut font as *mut LOGFONTW).cast(),
+            );
+            font.lfHeight = -unit(hwnd, theme::ACTION_SIZE);
+            let next = CreateFontIndirectW(&font);
+            if !next.is_null() {
+                let previous = data.font;
+                data.font = next;
+                let lib = data.library.as_ref().unwrap();
+                for control in [lib.filter, lib.text, data.list]
+                    .into_iter()
+                    .chain(lib.buttons.iter().copied())
+                {
+                    SendMessageW(control, WM_SETFONT, next as usize, 1);
+                }
+                DeleteObject(previous);
+            }
+            SendMessageW(data.list, LB_SETITEMHEIGHT, 0, unit(hwnd, 86) as isize);
+            let rect = &*(l as *const RECT);
+            SetWindowPos(
+                hwnd,
+                null_mut(),
+                rect.left,
+                rect.top,
+                rect.right - rect.left,
+                rect.bottom - rect.top,
+                SWP_NOZORDER | SWP_NOACTIVATE,
+            );
+            layout(hwnd);
+            Some(0)
         }
         WM_SIZE => {
             layout(hwnd);

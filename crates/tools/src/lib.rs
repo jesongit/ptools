@@ -8,3 +8,5 @@ pub mod ocr;
 pub mod translation;
 
 mod hdr;
+mod record_audio;
+mod record_media;

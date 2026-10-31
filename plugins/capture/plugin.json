@@ -2,8 +2,8 @@
   "schema_version": 2,
   "id": "capture",
   "name": "截图与贴图",
-  "version": "0.2.7",
-  "description": "原生截图、标注、贴图、离线识别、取色和二维码工具。图片历史默认保留7天。",
+  "version": "0.3.0",
+  "description": "原生截图、标注、贴图、录屏、离线识别、取色和二维码工具。图片历史默认保留7天。",
   "runtime": "interactive",
   "executable": "ptools-capture.exe",
   "actions": [
@@ -12,6 +12,7 @@
     {"id":"history","title":"图片历史","subtitle":"截图和贴图共用，默认保留7天","keywords":["history","ls"],"hotkey":"Ctrl+3"},
     {"id":"custom","title":"延时与固定区域截图","keywords":["custom","ys"],"hotkey":"Alt+1"},
     {"id":"settings","title":"截图插件设置","keywords":["capture settings"]},
+    {"id":"record","title":"录屏","subtitle":"区域或整屏录制，暂停编辑后导出 GIF 或 MP4","keywords":["lp","record","gif","mp4"],"hotkey":"Ctrl+4"},
     {"id":"quick","title":"快速截图并贴图","subtitle":"按住 Win + 鼠标左键拖动，松开左键复制并贴图","keywords":["quick","快速截图"]}
   ]
 }

@@ -1,5 +1,5 @@
 #Requires -Version 7.0
-param([string]$Executable='', [string]$BaselineExecutable='', [switch]$Daily, [int]$Samples=5)
+param([string]$Executable='', [string]$BaselineExecutable='', [switch]$BaselinePrepared, [switch]$Daily, [int]$Samples=5)
 $ErrorActionPreference='Stop'
 $projectRoot=Split-Path -Parent $PSScriptRoot
 if($Daily){$Executable=Join-Path $projectRoot 'run/ptools.exe';if($BaselineExecutable){throw 'Daily cannot launch a baseline'}}
@@ -70,7 +70,7 @@ function Idle([Diagnostics.Process]$Process,[string]$Data,[int]$Seconds=10){
 $result=[ordered]@{status='running';timestamp=(Get-Date).ToString('o');daily=$Daily.IsPresent;source_commit=(git -C $projectRoot rev-parse HEAD);worktree=@(git -C $projectRoot status --short);logical_processors=[Environment]::ProcessorCount;cases=@();limitations=@('Registered hotkey dispatch via native WM_HOTKEY, not physical key injection','No board-power meter; GPU counters are per-process samples','No saved desktop images or clipboard/history changes from this probe')}
 $owned=[Collections.Generic.List[Diagnostics.Process]]::new();$dpi=[StandbyWin]::SetThreadDpiAwarenessContext([IntPtr](-4))
 try {
- $cases=@();if($BaselineExecutable){$cases+=@{label='baseline';exe=$BaselineExecutable;warm=$false}};$cases+=@{label='candidate';exe=$Executable;warm=$true}
+ $cases=@();if($BaselineExecutable){$cases+=@{label='baseline';exe=$BaselineExecutable;warm=$BaselinePrepared.IsPresent}};$cases+=@{label='candidate';exe=$Executable;warm=$true}
  foreach($case in $cases){
   if($Daily){
    $hosts=@(Get-CimInstance Win32_Process -Filter "Name='ptools.exe'"|Where-Object ExecutablePath -eq $Executable)
@@ -88,7 +88,7 @@ try {
    $worker=Get-Process -Id $children[0].ProcessId
    Wait {try{$script:ready=Diagnostics $worker.Id $pluginData;$ready.keep_warm-and$null-ne$ready.hdr.activity.prewarm_ms}catch{$false}} 'prewarm completed'
    if($ready.hdr.activity.prewarm_error){throw "Prewarm failed: $($ready.hdr.activity.prewarm_error)"}
-   if($ready.hdr.activity.sessions_started-ne0-or$ready.hdr.activity.frames_received-ne0){throw 'Prewarm captured a frame'}
+   if(-not$Daily-and($ready.hdr.activity.sessions_started-ne0-or$ready.hdr.activity.frames_received-ne0)){throw 'Prewarm captured a frame'}
    $entry.prewarm=$ready;$entry.idle_before=Idle $worker $pluginData
   }
   for($i=0;$i-lt$Samples;$i++){

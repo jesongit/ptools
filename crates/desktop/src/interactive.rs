@@ -9,6 +9,25 @@ struct Session {
     child: Child,
     _job: PluginJob,
 }
+impl Session {
+    fn shutdown(&mut self) {
+        // EOF lets the native recorder finish its MP4 and persist its draft.
+        // The job still provides bounded cleanup for an unresponsive plugin.
+        self.child.stdin.take();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        loop {
+            if matches!(self.child.try_wait(), Ok(Some(_))) {
+                return;
+            }
+            if std::time::Instant::now() >= deadline {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
 
 #[derive(Default)]
 pub struct Sessions(HashMap<String, Session>);
@@ -161,8 +180,7 @@ impl Sessions {
 
     pub fn stop(&mut self, id: &str) {
         if let Some(mut session) = self.0.remove(id) {
-            let _ = session.child.kill();
-            let _ = session.child.wait();
+            session.shutdown();
         }
     }
 }
@@ -170,8 +188,7 @@ impl Sessions {
 impl Drop for Sessions {
     fn drop(&mut self) {
         for (_, mut session) in self.0.drain() {
-            let _ = session.child.kill();
-            let _ = session.child.wait();
+            session.shutdown();
         }
     }
 }

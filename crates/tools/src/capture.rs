@@ -4,6 +4,7 @@ use crate::{
     native::*,
     ocr::{Recognition, TextSelection},
 };
+mod recording;
 use image::{AnimationDecoder, Rgba, RgbaImage};
 use ptools_core::{Result, read_json, write_json};
 use ptools_ui as theme;
@@ -98,7 +99,7 @@ struct Animation {
     path: PathBuf,
     frames: Frames,
 }
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 enum Tool {
     Select,
     PickColor,
@@ -112,7 +113,7 @@ enum Tool {
     Text,
     Number,
 }
-#[derive(Clone)]
+#[derive(Clone, Serialize, Deserialize)]
 struct Mark {
     tool: Tool,
     points: Vec<[i32; 2]>,
@@ -132,6 +133,7 @@ struct View {
     tool: Tool,
     dragging: bool,
     quick: bool,
+    record_region: HWND,
     start: [i32; 2],
     marks: Vec<Mark>,
     redo: Vec<Mark>,
@@ -695,6 +697,7 @@ fn empty_view(image: RgbaImage) -> Box<View> {
         tool: Tool::Select,
         dragging: false,
         quick: false,
+        record_region: null_mut(),
         start: [0, 0],
         marks: vec![],
         redo: vec![],
@@ -2587,6 +2590,9 @@ pub fn run(initial: Option<Invocation>, smoke: bool) -> Result<()> {
         }
         let mut message: MSG = zeroed();
         while GetMessageW(&mut message, null_mut(), 0, 0) > 0 {
+            if recording::dialog_message(&message) {
+                continue;
+            }
             if message.message == WM_KEYDOWN
                 && state.windows.contains(&(message.hwnd as usize))
                 && !view(message.hwnd).is_null()
@@ -2622,6 +2628,7 @@ pub fn run(initial: Option<Invocation>, smoke: bool) -> Result<()> {
             TranslateMessage(&message);
             DispatchMessageW(&message);
         }
+        recording::shutdown();
         for window in state.windows.clone() {
             DestroyWindow(window as HWND);
         }
@@ -2656,7 +2663,7 @@ unsafe extern "system" fn controller_proc(
             (*state).busy = true;
             let result = (|| -> Result<()> {
                 if (*state).root != request.data_dir {
-                    if !(*state).windows.is_empty() {
+                    if !(*state).windows.is_empty() || recording::is_open() {
                         return Err("当前插件正在使用另一个数据目录".into());
                     }
                     (*state).root = request.data_dir.clone();
@@ -2694,6 +2701,7 @@ unsafe extern "system" fn controller_proc(
                         Ok(())
                     }
                     "history" => history(&mut *state),
+                    "record" => recording::open(&mut *state),
                     "settings" => settings(&mut *state, hwnd),
                     _ => Err("未知截图动作".into()),
                 }
@@ -2708,14 +2716,22 @@ unsafe extern "system" fn controller_proc(
             return 0;
         }
         WM_IDLE => {
-            if !(*state).busy && !(*state).delayed && (*state).windows.is_empty() {
+            if !(*state).busy
+                && !(*state).delayed
+                && (*state).windows.is_empty()
+                && !recording::is_open()
+            {
                 SetTimer(hwnd, 5, if (*state).keep_warm { 2000 } else { 150 }, None);
             }
             return 0;
         }
         WM_TIMER if w == 5 => {
             KillTimer(hwnd, 5);
-            if !(*state).busy && !(*state).delayed && (*state).windows.is_empty() {
+            if !(*state).busy
+                && !(*state).delayed
+                && (*state).windows.is_empty()
+                && !recording::is_open()
+            {
                 if (*state).keep_warm {
                     GdiFlush();
                     crate::hdr::idle();
@@ -3511,7 +3527,12 @@ unsafe extern "system" fn view_proc(hwnd: HWND, message: u32, w: WPARAM, l: LPAR
                             p[1].clamp(0, data.image.height() as i32),
                         ],
                     );
-                    let ratio = (*data.app).settings.fixed_ratio.or_else(|| {
+                    let ratio = if data.record_region.is_null() {
+                        (*data.app).settings.fixed_ratio
+                    } else {
+                        None
+                    }
+                    .or_else(|| {
                         if GetKeyState(VK_SHIFT as i32) < 0 {
                             Some([1, 1])
                         } else {
@@ -3633,7 +3654,9 @@ unsafe extern "system" fn view_proc(hwnd: HWND, message: u32, w: WPARAM, l: LPAR
                     p[1].clamp(0, data.image.height() as i32),
                 ];
                 data.selection = rect(data.start, end);
-                if let Some([width, height]) = (*data.app).settings.fixed_ratio {
+                if data.record_region.is_null()
+                    && let Some([width, height]) = (*data.app).settings.fixed_ratio
+                {
                     data.selection.bottom = (data.selection.top
                         + ((data.selection.right - data.selection.left) as i64 * height as i64
                             / width.max(1) as i64) as i32)
@@ -3665,6 +3688,13 @@ unsafe extern "system" fn view_proc(hwnd: HWND, message: u32, w: WPARAM, l: LPAR
                     bottom: screen.top + data.selection.bottom,
                 };
                 let parent = data.app;
+                if !data.record_region.is_null() {
+                    let owner = data.record_region;
+                    data.record_region = null_mut();
+                    DestroyWindow(hwnd);
+                    recording::region_selected(owner, region);
+                    return 0;
+                }
                 let result = rendered(data);
                 DestroyWindow(hwnd);
                 if let Err(error) = result.and_then(|image| quick_pin(&mut *parent, image, region))
@@ -4229,6 +4259,9 @@ unsafe extern "system" fn view_proc(hwnd: HWND, message: u32, w: WPARAM, l: LPAR
             return 0;
         }
         WM_NCDESTROY => {
+            if !data.record_region.is_null() {
+                recording::region_cancelled(data.record_region);
+            }
             if !data.tooltip_window.is_null() {
                 DestroyWindow(data.tooltip_window);
             }

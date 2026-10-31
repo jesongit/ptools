@@ -1,0 +1,299 @@
+{
+  "status": "isolated-native-acceptance-passed",
+  "confirmed_visual_baseline": "ptools 0.2.6 / capture 0.2.5; no new baseline registered",
+  "version": "0.3.0",
+  "capture": "0.3.0",
+  "applications": "0.1.6",
+  "source_base_commit": "aacbf3daf886af43aa924c19b6755d89eade9aa5",
+  "source_state": "working tree before release commit; exact modified/new code hashes below",
+  "code_sha256": {
+    "crates/tools/src/capture/recording.rs": "9fe8046f5952f5b0be5f968d34bfe9431119b14505e5460ad41fb086855ed609",
+    "crates/tools/src/capture/recording/backend.rs": "0231d8996426be900bd757682db5659c7ffd1948ef8d1101f1dfd3f7dcbde7cc",
+    "crates/tools/src/capture/recording/export.rs": "bb7aec20da0fb9093fb7ed19168648e145d73d338e8e173664ea15b0bf9346d3",
+    "crates/tools/src/capture/recording/model.rs": "a8395322976236889db3a92735928050370c8b7be7dbabd49996e1ff54978acd",
+    "crates/tools/src/capture/recording/preview.rs": "5e35c680135ec58efd3ab3bd591adc6b254d047946e5cfcb8e7c3fb8e35a7f0d",
+    "crates/tools/src/capture/recording/ui.rs": "e8623757d10e1c0dc03188d39cdb4c13f5bc1b4c5c9854c443b6262551f52a9b",
+    "crates/tools/src/hdr/record.rs": "84c3ce517ea16fd413e6ad20902f68e0ede7ca04eb092c65ac9827e1b86b2de9",
+    "crates/tools/src/record_audio.rs": "8dcafdeb8d2943d8ddff1563973113208ecb58291bcf96230ac8cf9af1825aef",
+    "crates/tools/src/record_media.rs": "9db70dc6c40197103f5b3e9e44ffe86d6396795d40dbd72d69ae8d621eae78b1",
+    "Cargo.lock": "61d38aafb0ef3834b731a8d29d0a245e47c768b56990c6b78f6992335c2deb9b",
+    "Cargo.toml": "26344247bcecc8e826f37bfa2ea4deba15bae258943d43f77661fba7c4f039ba",
+    "crates/desktop/src/interactive.rs": "be4e292e20db011278126fbda35b6282534553419fe13bff198fd7261bc58270",
+    "crates/tools/Cargo.toml": "171c704c0d6e7e09e72afa98a785389f7690a5fc0c90d96496d0b5cf49b728f5",
+    "crates/tools/src/capture.rs": "36a065c501a3d201fe650ba8608ba71e0f4588fa3d7603fca82c3f922c20fe23",
+    "crates/tools/src/capture/library.rs": "09b70e6b347ea90e27f2e2b6d145a9111b6089ecd390b4dd8fecfaefbf60254c",
+    "crates/tools/src/hdr.rs": "d5293a8738bfedf9736f09de260b9885bbc219e70bb3832393839b42262ed29e",
+    "crates/tools/src/lib.rs": "515c5b9028a6eb808dbbeb66abe38d3472c721312b47b074b3367eddd927cb1c",
+    "crates/ui/src/lib.rs": "2aadf0d3200849378c05629ecb624578e6915368e7836dde7316cad1f6541865",
+    "plugins/capture/plugin.json": "c29ba26ad7e5072dd7ed09cbecd4e506ab381e5ae16707f8946c4300da0145e6"
+  },
+  "executable_sha256": {
+    "dist\\release-0.3.0\\ptools\\ptools.exe": "82e0fd74787fbe788574a51a3a05dc50f701bb9c1fa3f71589e1fa5739d5c7e9",
+    "dist\\release-0.3.0\\ptools\\plugins\\capture\\ptools-capture.exe": "cbee7c9634bae6311985d562b26d3a4a4180ab5093ee5ba124602c93f51d311f"
+  },
+  "images": [
+    {
+      "file": "history-before-168dpi.png",
+      "original": "artifacts/window-frames-20261101-012910/before-history-monitor0.png",
+      "sha256": "7cc466aab4a7b7ed432637caa14aaa3268aa7ef0a791d7902b2f94f4711f0381",
+      "actual_native": true,
+      "review": "agent visual review; not user baseline confirmation"
+    },
+    {
+      "file": "history-after-168dpi.png",
+      "original": "artifacts/window-frames-20261101-012910/current-history-monitor0.png",
+      "sha256": "6be6cb2b0bde3e5b3010c6d41767ecc8d186736dba0a1679bf64f222836b07eb",
+      "actual_native": true,
+      "review": "agent visual review; not user baseline confirmation"
+    },
+    {
+      "file": "history-after-96dpi.png",
+      "original": "artifacts/window-frames-20261101-012910/current-history-monitor1.png",
+      "sha256": "e7b72b02483ebe679de52a93e0e07d317a914c2ff2e083904a2c725eccd32585",
+      "actual_native": true,
+      "review": "agent visual review; not user baseline confirmation"
+    },
+    {
+      "file": "recording-setup-168dpi.png",
+      "original": "artifacts/recording-20261101-012637/setup-region.png",
+      "sha256": "15fdf0bef1bb0fb9e0aa301656e3a819f395cc85901b577e07c1b253d1c10d42",
+      "actual_native": true,
+      "review": "agent visual review; not user baseline confirmation"
+    },
+    {
+      "file": "recording-editor-96dpi.png",
+      "original": "artifacts/recording-20261101-012813/editor.png",
+      "sha256": "ec0042100311e6de648d732bbac402f481722aed7363b4c3fbfd5e8089875f09",
+      "actual_native": true,
+      "review": "agent visual review; not user baseline confirmation"
+    },
+    {
+      "file": "recording-parameters-168dpi.png",
+      "original": "artifacts/recording-20261101-012637/parameters.png",
+      "sha256": "09ac2de83e6ee9b7370a07cd1854f38950b1237a5b5c59653bdbf9e60786af72",
+      "actual_native": true,
+      "review": "agent visual review; not user baseline confirmation"
+    }
+  ],
+  "frame_cases": [
+    {
+      "sha256": "6AD5C5EAA7268CE76D334011648F2C2B9909D78D879774BE1987531B842F22C8",
+      "executable": "D:\\code\\ptools\\dist\\release-0.2.8\\ptools\\plugins\\capture\\ptools-capture.exe",
+      "visible": true,
+      "version": "0.2.8",
+      "bounds": [
+        40,
+        45,
+        1598,
+        1060
+      ],
+      "name": "before-history-monitor0.png",
+      "monitor": "\\\\.\\DISPLAY1",
+      "composed": true,
+      "dpi": 168,
+      "scene": "history"
+    },
+    {
+      "sha256": "6AD5C5EAA7268CE76D334011648F2C2B9909D78D879774BE1987531B842F22C8",
+      "executable": "D:\\code\\ptools\\dist\\release-0.2.8\\ptools\\plugins\\capture\\ptools-capture.exe",
+      "visible": true,
+      "version": "0.2.8",
+      "bounds": [
+        3880,
+        580,
+        4770,
+        1160
+      ],
+      "name": "before-history-monitor1.png",
+      "monitor": "\\\\.\\DISPLAY2",
+      "composed": true,
+      "dpi": 96,
+      "scene": "history"
+    },
+    {
+      "sha256": "6AD5C5EAA7268CE76D334011648F2C2B9909D78D879774BE1987531B842F22C8",
+      "executable": "D:\\code\\ptools\\dist\\release-0.2.8\\ptools\\plugins\\capture\\ptools-capture.exe",
+      "visible": true,
+      "version": "0.2.8",
+      "bounds": [
+        40,
+        45,
+        744,
+        409
+      ],
+      "name": "before-pin-monitor0.png",
+      "monitor": "\\\\.\\DISPLAY1",
+      "composed": true,
+      "dpi": 168,
+      "scene": "pin"
+    },
+    {
+      "sha256": "6AD5C5EAA7268CE76D334011648F2C2B9909D78D879774BE1987531B842F22C8",
+      "executable": "D:\\code\\ptools\\dist\\release-0.2.8\\ptools\\plugins\\capture\\ptools-capture.exe",
+      "visible": true,
+      "version": "0.2.8",
+      "bounds": [
+        3880,
+        580,
+        4282,
+        788
+      ],
+      "name": "before-pin-monitor1.png",
+      "monitor": "\\\\.\\DISPLAY2",
+      "composed": true,
+      "dpi": 96,
+      "scene": "pin"
+    },
+    {
+      "sha256": "6AD5C5EAA7268CE76D334011648F2C2B9909D78D879774BE1987531B842F22C8",
+      "executable": "D:\\code\\ptools\\dist\\release-0.2.8\\ptools\\plugins\\capture\\ptools-capture.exe",
+      "visible": true,
+      "version": "0.2.8",
+      "bounds": [
+        40,
+        45,
+        740,
+        653
+      ],
+      "name": "before-settings-monitor0.png",
+      "monitor": "\\\\.\\DISPLAY1",
+      "composed": true,
+      "dpi": 168,
+      "scene": "settings"
+    },
+    {
+      "sha256": "6AD5C5EAA7268CE76D334011648F2C2B9909D78D879774BE1987531B842F22C8",
+      "executable": "D:\\code\\ptools\\dist\\release-0.2.8\\ptools\\plugins\\capture\\ptools-capture.exe",
+      "visible": true,
+      "version": "0.2.8",
+      "bounds": [
+        3880,
+        580,
+        4580,
+        1188
+      ],
+      "name": "before-settings-monitor1.png",
+      "monitor": "\\\\.\\DISPLAY2",
+      "composed": true,
+      "dpi": 96,
+      "scene": "settings"
+    },
+    {
+      "sha256": "CBEE7C9634BAE6311985D562B26D3A4A4180AB5093EE5BA124602C93F51D311F",
+      "executable": "D:\\code\\ptools\\dist\\release-0.3.0\\ptools\\plugins\\capture\\ptools-capture.exe",
+      "visible": true,
+      "version": "0.3.0",
+      "bounds": [
+        40,
+        45,
+        1598,
+        1060
+      ],
+      "name": "current-history-monitor0.png",
+      "monitor": "\\\\.\\DISPLAY1",
+      "composed": true,
+      "dpi": 168,
+      "scene": "history"
+    },
+    {
+      "sha256": "CBEE7C9634BAE6311985D562B26D3A4A4180AB5093EE5BA124602C93F51D311F",
+      "executable": "D:\\code\\ptools\\dist\\release-0.3.0\\ptools\\plugins\\capture\\ptools-capture.exe",
+      "visible": true,
+      "version": "0.3.0",
+      "bounds": [
+        3880,
+        580,
+        4770,
+        1160
+      ],
+      "name": "current-history-monitor1.png",
+      "monitor": "\\\\.\\DISPLAY2",
+      "composed": true,
+      "dpi": 96,
+      "scene": "history"
+    },
+    {
+      "sha256": "CBEE7C9634BAE6311985D562B26D3A4A4180AB5093EE5BA124602C93F51D311F",
+      "executable": "D:\\code\\ptools\\dist\\release-0.3.0\\ptools\\plugins\\capture\\ptools-capture.exe",
+      "visible": true,
+      "version": "0.3.0",
+      "bounds": [
+        40,
+        45,
+        744,
+        409
+      ],
+      "name": "current-pin-monitor0.png",
+      "monitor": "\\\\.\\DISPLAY1",
+      "composed": true,
+      "dpi": 168,
+      "scene": "pin"
+    },
+    {
+      "sha256": "CBEE7C9634BAE6311985D562B26D3A4A4180AB5093EE5BA124602C93F51D311F",
+      "executable": "D:\\code\\ptools\\dist\\release-0.3.0\\ptools\\plugins\\capture\\ptools-capture.exe",
+      "visible": true,
+      "version": "0.3.0",
+      "bounds": [
+        3880,
+        580,
+        4282,
+        788
+      ],
+      "name": "current-pin-monitor1.png",
+      "monitor": "\\\\.\\DISPLAY2",
+      "composed": true,
+      "dpi": 96,
+      "scene": "pin"
+    },
+    {
+      "sha256": "CBEE7C9634BAE6311985D562B26D3A4A4180AB5093EE5BA124602C93F51D311F",
+      "executable": "D:\\code\\ptools\\dist\\release-0.3.0\\ptools\\plugins\\capture\\ptools-capture.exe",
+      "visible": true,
+      "version": "0.3.0",
+      "bounds": [
+        40,
+        45,
+        740,
+        653
+      ],
+      "name": "current-settings-monitor0.png",
+      "monitor": "\\\\.\\DISPLAY1",
+      "composed": true,
+      "dpi": 168,
+      "scene": "settings"
+    },
+    {
+      "sha256": "CBEE7C9634BAE6311985D562B26D3A4A4180AB5093EE5BA124602C93F51D311F",
+      "executable": "D:\\code\\ptools\\dist\\release-0.3.0\\ptools\\plugins\\capture\\ptools-capture.exe",
+      "visible": true,
+      "version": "0.3.0",
+      "bounds": [
+        3880,
+        580,
+        4580,
+        1188
+      ],
+      "name": "current-settings-monitor1.png",
+      "monitor": "\\\\.\\DISPLAY2",
+      "composed": true,
+      "dpi": 96,
+      "scene": "settings"
+    }
+  ],
+  "recording_cases": [
+    "recording-20261101-012637",
+    "recording-20261101-012813",
+    "recording-20261101-012829",
+    "recording-20261101-012845",
+    "recording-20261101-012901",
+    "recording-20261101-013549"
+  ],
+  "limits": [
+    "Actual two-monitor 168/96 DPI only; no other Windows/device matrix",
+    "Microphone endpoint packets verified; human speech intelligibility not asserted",
+    "Unicode EDIT, native selection and double-click edit tested; Pinyin candidate composition not asserted",
+    "Recording copy is CF_HDROP file copy; receiving application paste compatibility is application dependent",
+    "Recording corpus is a short synthetic moving scene; long recordings and recording across monitor boundaries are not acceptance-tested"
+  ]
+}

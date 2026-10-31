@@ -1,5 +1,6 @@
 //! Read HDR outputs in linear scRGB before converting to an SDR screenshot.
 //! GDI's already-clipped video pixels cannot be repaired by dimming the bitmap.
+pub(crate) mod record;
 use image::RgbaImage;
 use std::{
     cell::RefCell,
