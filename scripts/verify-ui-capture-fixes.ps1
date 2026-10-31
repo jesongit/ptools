@@ -13,6 +13,7 @@ $adapter=$source.Substring($start,$end-$start).Replace('QuickInputWin','VisualFi
 $extra=@'
   [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern int GetClassName(IntPtr h,StringBuilder name,int max);
   [DllImport("user32.dll")] public static extern uint GetDpiForWindow(IntPtr h);
+  [DllImport("user32.dll",EntryPoint="SetWindowLongPtrW")] public static extern IntPtr SetWindowLongPtr(IntPtr h,int n,IntPtr value);
   [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h,IntPtr after,int x,int y,int w,int height,uint flags);
   public static IntPtr FindClass(uint pid,string prefix) {IntPtr result=IntPtr.Zero;EnumWindows((h,l)=>{GetWindowThreadProcessId(h,out uint p);var s=new StringBuilder(256);GetClassName(h,s,256);if(p==pid&&s.ToString().StartsWith(prefix)){result=h;return false;}return true;},IntPtr.Zero);return result;}
 '@
@@ -34,7 +35,11 @@ function Ink([string]$file,[IntPtr]$window,[IntPtr]$edit){
     $r=Bounds $window;$e=Bounds $edit;$b=[Drawing.Bitmap]::new((Join-Path $report $file));$count=0
     try{for($y=[Math]::Max(0,$e.Top-$r.Top);$y-lt[Math]::Min($b.Height,$e.Bottom-$r.Top);$y++){for($x=[Math]::Max(0,$e.Left-$r.Left);$x-lt[Math]::Min($b.Width,$e.Right-$r.Left);$x++){$p=$b.GetPixel($x,$y);if($p.R-lt110-and$p.G-lt110-and$p.B-lt110){$count++}}}}finally{$b.Dispose()};return $count
 }
-$background=[Windows.Forms.Form]::new();$background.FormBorderStyle='None';$background.StartPosition='Manual';$background.Bounds=[Windows.Forms.Screen]::PrimaryScreen.Bounds;$background.BackColor=[Drawing.Color]::White;$background.Show();[Windows.Forms.Application]::DoEvents()
+$background=[Windows.Forms.Form]::new();$background.FormBorderStyle='None';$background.StartPosition='Manual';$background.Bounds=[Windows.Forms.Screen]::PrimaryScreen.Bounds;$background.BackColor=[Drawing.Color]::White;[void][VisualFixWin]::SetWindowLongPtr($background.Handle,-20,[IntPtr]([VisualFixWin]::GetWindowLongPtr($background.Handle,-20).ToInt64()-bor0x08000080));$background.Show();[Windows.Forms.Application]::DoEvents()
+# This script may be launched with a hidden STARTUPINFO. Explicitly show the
+# backdrop before putting the native target above it; do not trust Form.Visible.
+[void][VisualFixWin]::SetWindowPos($background.Handle,[IntPtr](-1),0,0,0,0,0x53)
+[Windows.Forms.Application]::DoEvents()
 try{
     if($Daily){$exe=Join-Path $projectRoot 'run/ptools.exe';$running=@(Get-CimInstance Win32_Process -Filter "Name='ptools.exe'"|Where-Object ExecutablePath -eq $exe);Check ($running.Count-eq1) 'Exactly one daily host';$processId=$running[0].ProcessId}
     else{$exe=Join-Path $PackageRoot 'ptools.exe';$data=Join-Path $report 'host-data';New-Item -ItemType Directory -Path $data|Out-Null;@{hotkey='Ctrl+Alt+Shift+Space';auto_update_check=$false;disabled_plugins=@('capture')}|ConvertTo-Json|Set-Content (Join-Path $data 'settings.json');$p=Start-Process $exe -ArgumentList @('--data-dir',$data,'--show') -WindowStyle Hidden -PassThru;$owned.Add($p);$processId=$p.Id}
