@@ -2621,6 +2621,7 @@ pub fn run(initial: Option<Invocation>, smoke: bool) -> Result<()> {
             DestroyWindow(window as HWND);
         }
         DestroyWindow(hwnd);
+        crate::hdr::shutdown();
         windows_sys::Win32::System::Com::CoUninitialize();
         Ok(())
     }

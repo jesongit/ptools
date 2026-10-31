@@ -284,7 +284,7 @@ function Start-Long([string]$Name,[int]$X,[int]$Width,[string]$ExpectedPlacement
     $dataRoot=Join-Path $runRoot ($Name+'-data');New-Item -ItemType Directory -Path $dataRoot -Force | Out-Null
     $script:currentDataRoot=$dataRoot
     @{include_cursor=$false;detect_ui=$false} | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $dataRoot 'settings.json') -Encoding utf8NoBOM
-    $script:gui=Start-Process -FilePath $Executable -ArgumentList @('--action','capture','--data-dir',('"'+$dataRoot+'"')) -WindowStyle Hidden -PassThru
+    $script:gui=Start-Process -FilePath $Executable -ArgumentList @('--action','capture','--data-dir',('"'+$dataRoot+'"')) -WindowStyle Hidden -PassThru -RedirectStandardError (Join-Path $runRoot ('capture-'+[guid]::NewGuid().ToString('N')+'.log'))
     Wait-For { $script:overlay=@([CaptureLongWin]::Windows($script:gui.Id,'ptools.capture.view'))[0];$null -ne $script:overlay } 'our capture overlay'
     if($NarrowToolbar) {
         $native=Window-Rect $script:overlay

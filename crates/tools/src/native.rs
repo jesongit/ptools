@@ -462,7 +462,10 @@ pub unsafe fn screenshot(rect: RECT) -> Result<RgbaImage, String> {
     if ok == 0 {
         return Err("屏幕截图失败".into());
     }
-    RgbaImage::from_raw(width as u32, height as u32, pixels).ok_or("屏幕数据无效".into())
+    let mut image =
+        RgbaImage::from_raw(width as u32, height as u32, pixels).ok_or("屏幕数据无效")?;
+    crate::hdr::correct(&mut image, rect)?;
+    Ok(image)
 }
 /// # Safety
 /// Call on a thread permitted to create GDI objects.

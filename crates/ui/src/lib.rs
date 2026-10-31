@@ -26,6 +26,7 @@ pub const BACKGROUND: u32 = rgb(255, 255, 255);
 pub const SURFACE: u32 = rgb(245, 245, 247);
 pub const RAISED: u32 = rgb(235, 237, 241);
 pub const BORDER: u32 = rgb(226, 229, 234);
+pub const WINDOW_BORDER: u32 = rgb(174, 178, 185);
 pub const TEXT: u32 = rgb(29, 29, 31);
 pub const MUTED: u32 = rgb(96, 101, 111);
 pub const DISABLED: u32 = rgb(145, 148, 154);
@@ -108,6 +109,28 @@ pub unsafe fn rounded(dc: HDC, rect: RECT, radius: i32, color: u32, border: Opti
     DeleteObject(b);
     glass::surface(dc, rect, radius, color, border);
 }
+/// Draw an opaque one-pixel outer edge without making the material inside opaque.
+/// # Safety
+/// `dc` is live and `rect` uses client coordinates.
+pub unsafe fn window_outline(dc: HDC, rect: RECT, radius: i32) {
+    let saved = SaveDC(dc);
+    let pen = CreatePen(PS_SOLID, 1, WINDOW_BORDER);
+    SelectObject(dc, pen);
+    SelectObject(dc, GetStockObject(NULL_BRUSH));
+    RoundRect(
+        dc,
+        rect.left,
+        rect.top,
+        rect.right,
+        rect.bottom,
+        radius * 2,
+        radius * 2,
+    );
+    RestoreDC(dc, saved);
+    DeleteObject(pen);
+    glass::outline_alpha(dc, rect, radius);
+}
+
 /// Clip a frameless floating surface to its design radius (physical pixels).
 /// # Safety
 /// `hwnd` must be owned by this thread.

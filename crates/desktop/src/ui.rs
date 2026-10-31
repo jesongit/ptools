@@ -591,6 +591,14 @@ unsafe fn show(hwnd: HWND) {
     SetFocus((*s).edit);
     trace(hwnd, "show-focused");
     SendMessageW((*s).edit, EM_SETSEL, 0, -1);
+    // Reopening an Acrylic window can discard its child surfaces even when
+    // their geometry/text is unchanged. Repaint the native controls explicitly.
+    RedrawWindow(
+        hwnd,
+        null(),
+        null_mut(),
+        RDW_INVALIDATE | RDW_ALLCHILDREN | RDW_NOERASE | RDW_UPDATENOW,
+    );
     trace(hwnd, "show-finished");
 }
 
@@ -2894,6 +2902,7 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM
             let id = w & 0xffff;
             let event = (w >> 16) & 0xffff;
             if id == EDIT_ID && event == EN_CHANGE as usize && !(*s).suppress_edit {
+                InvalidateRect((*s).edit, null(), 0);
                 let mut text =
                     vec![0u16; GetWindowTextLengthW((*s).edit).clamp(0, 4096) as usize + 1];
                 let len = GetWindowTextW((*s).edit, text.as_mut_ptr(), text.len() as i32);
@@ -3126,4 +3135,132 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM
         _ => {}
     }
     DefWindowProcW(hwnd, msg, w, l)
+}
+
+#[cfg(test)]
+mod rendering_tests {
+    use super::*;
+    unsafe extern "system" fn edit_test_parent(
+        hwnd: HWND,
+        msg: u32,
+        w: WPARAM,
+        l: LPARAM,
+    ) -> LRESULT {
+        if matches!(msg, WM_CTLCOLOREDIT | WM_CTLCOLORSTATIC) {
+            SetTextColor(w as HDC, theme::TEXT);
+            SetBkColor(w as HDC, theme::BACKGROUND);
+            return theme::material_brush(w as HDC, theme::background_brush()) as isize;
+        }
+        DefWindowProcW(hwnd, msg, w, l)
+    }
+    #[test]
+    fn native_edit_text_survives_repeated_alpha_prints() {
+        unsafe {
+            let name = wide("ptools.test.native-edit-alpha");
+            let module = windows_sys::Win32::System::LibraryLoader::GetModuleHandleW(null());
+            let wc = WNDCLASSW {
+                lpfnWndProc: Some(edit_test_parent),
+                hInstance: module,
+                lpszClassName: name.as_ptr(),
+                ..zeroed()
+            };
+            RegisterClassW(&wc);
+            let parent = CreateWindowExW(
+                0,
+                name.as_ptr(),
+                wide("").as_ptr(),
+                WS_POPUP,
+                0,
+                0,
+                500,
+                80,
+                null_mut(),
+                null_mut(),
+                module,
+                null(),
+            );
+            assert!(!parent.is_null());
+            SetPropW(parent, wide("ptools.acrylic").as_ptr(), 1usize as HANDLE);
+            let edit = CreateWindowExW(
+                0,
+                wide("EDIT").as_ptr(),
+                wide("搜索文字 Ctrl+4").as_ptr(),
+                WS_CHILD | WS_VISIBLE | ES_AUTOHSCROLL as u32,
+                0,
+                0,
+                440,
+                45,
+                parent,
+                null_mut(),
+                module,
+                null(),
+            );
+            theme::control(edit);
+            let dc = CreateCompatibleDC(null_mut());
+            let info = BITMAPINFO {
+                bmiHeader: BITMAPINFOHEADER {
+                    biSize: size_of::<BITMAPINFOHEADER>() as u32,
+                    biWidth: 440,
+                    biHeight: -45,
+                    biPlanes: 1,
+                    biBitCount: 32,
+                    ..zeroed()
+                },
+                ..zeroed()
+            };
+            let mut raw = null_mut();
+            let bitmap = CreateDIBSection(dc, &info, DIB_RGB_COLORS, &mut raw, null_mut(), 0);
+            assert!(!bitmap.is_null());
+            let old = SelectObject(dc, bitmap);
+            for pass in 0..3 {
+                std::ptr::write_bytes(raw, 0, 440 * 45 * 4);
+                SendMessageW(
+                    edit,
+                    WM_PRINTCLIENT,
+                    dc as usize,
+                    (PRF_CLIENT | PRF_ERASEBKGND) as isize,
+                );
+                GdiFlush();
+                let pixels = std::slice::from_raw_parts(raw.cast::<u32>(), 440 * 45);
+                let ink = pixels
+                    .iter()
+                    .filter(|&&p| p >> 24 > 230 && (p & 255) < 90 && ((p >> 8) & 255) < 90)
+                    .count();
+                assert!(
+                    ink > 25,
+                    "native edit lost its text on pass {pass}: {ink} ink pixels"
+                );
+            }
+            SetWindowTextW(edit, wide("").as_ptr());
+            SendMessageW(
+                edit,
+                EM_SETCUEBANNER,
+                1,
+                wide("搜索应用，= 计算，> 运行命令").as_ptr() as isize,
+            );
+            std::ptr::write_bytes(raw, 0, 440 * 45 * 4);
+            SendMessageW(
+                edit,
+                WM_PRINTCLIENT,
+                dc as usize,
+                (PRF_CLIENT | PRF_ERASEBKGND) as isize,
+            );
+            GdiFlush();
+            let cue = std::slice::from_raw_parts(raw.cast::<u32>(), 440 * 45)
+                .iter()
+                .filter(|&&p| {
+                    let a = p >> 24;
+                    a > 145 && (p & 255) * 255 / a < 210 && ((p >> 8) & 255) * 255 / a < 210
+                })
+                .count();
+            assert!(
+                cue > 25,
+                "native edit cue banner vanished: {cue} ink pixels"
+            );
+            SelectObject(dc, old);
+            DeleteObject(bitmap);
+            DeleteDC(dc);
+            DestroyWindow(parent);
+        }
+    }
 }

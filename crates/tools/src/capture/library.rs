@@ -762,6 +762,7 @@ pub(super) unsafe fn message(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> Opti
                 theme::MUTED,
                 DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS,
             );
+            theme::window_outline(dc, rc, s(12));
             glass.finish();
             if msg == WM_PAINT {
                 EndPaint(hwnd, &ps);

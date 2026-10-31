@@ -128,9 +128,15 @@ unsafe extern "system" fn native_proc(
         // Native erasure here would expose an intermediate white rectangle.
         return 1;
     }
-    if msg == WM_PAINT && !GetPropW(GetAncestor(hwnd, GA_ROOT), wide(MATERIAL).as_ptr()).is_null() {
+    if matches!(msg, WM_PAINT | WM_PRINTCLIENT)
+        && !GetPropW(GetAncestor(hwnd, GA_ROOT), wide(MATERIAL).as_ptr()).is_null()
+    {
         let mut ps = PAINTSTRUCT::default();
-        let target = BeginPaint(hwnd, &mut ps);
+        let target = if msg == WM_PAINT {
+            BeginPaint(hwnd, &mut ps)
+        } else {
+            w as HDC
+        };
         let glass = GlassPaint::new(hwnd, target);
         let dc = glass.dc();
         if dc == target {
@@ -140,7 +146,9 @@ unsafe extern "system" fn native_proc(
                 dc as usize,
                 (PRF_CLIENT | PRF_ERASEBKGND) as isize,
             );
-            EndPaint(hwnd, &ps);
+            if msg == WM_PAINT {
+                EndPaint(hwnd, &ps);
+            }
             return 0;
         }
         let mut r = RECT::default();
@@ -205,7 +213,9 @@ unsafe extern "system" fn native_proc(
             c.prepared = true;
         });
         glass.finish();
-        EndPaint(hwnd, &ps);
+        if msg == WM_PAINT {
+            EndPaint(hwnd, &ps);
+        }
         return 0;
     }
     if msg == WM_NCDESTROY {
@@ -405,6 +415,22 @@ pub(super) unsafe fn surface(dc: HDC, r: RECT, radius: i32, color: u32, border: 
         }
     });
 }
+pub(super) unsafe fn outline_alpha(dc: HDC, r: RECT, radius: i32) {
+    alpha_rect(dc, r, |x, y, alpha| {
+        let dx = (r.left + radius - x).max(x - (r.right - radius - 1)).max(0);
+        let dy = (r.top + radius - y).max(y - (r.bottom - radius - 1)).max(0);
+        let distance = dx * dx + dy * dy;
+        if (radius == 0 || distance <= radius * radius)
+            && (x == r.left
+                || x == r.right - 1
+                || y == r.top
+                || y == r.bottom - 1
+                || radius > 0 && distance >= (radius - 1) * (radius - 1))
+        {
+            *alpha = 255;
+        }
+    });
+}
 /// Keep captured image pixels opaque inside a material window.
 /// # Safety
 /// `dc` must be live.
@@ -567,6 +593,37 @@ impl Drop for Ink {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn outline_preserves_translucent_interior_and_rounded_corners() {
+        let dc = null_mut();
+        CANVASES.with_borrow_mut(|v| {
+            v.push(Canvas {
+                prepared: false,
+                dc,
+                bits: null_mut(),
+                width: 40,
+                height: 30,
+                alpha: vec![112; 40 * 30],
+            })
+        });
+        unsafe {
+            outline_alpha(
+                dc,
+                RECT {
+                    left: 0,
+                    top: 0,
+                    right: 40,
+                    bottom: 30,
+                },
+                8,
+            );
+        }
+        let canvas = CANVASES.with_borrow_mut(|v| v.pop().unwrap());
+        assert_eq!(canvas.alpha[15 * 40 + 20], 112);
+        assert_eq!(canvas.alpha[0], 112);
+        assert_eq!(canvas.alpha[20], 255);
+        assert_eq!(canvas.alpha[15 * 40], 255);
+    }
     #[test]
     fn glyph_edges_keep_coverage_instead_of_baking_in_opaque_material() {
         let (color, alpha) = text_pixel(0x00ffffff, 112, 0, 128);

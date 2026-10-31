@@ -1,5 +1,7 @@
 # 当前验证基准与证据索引
 
+0.2.7 搜索文字、图片历史边界和 HDR 截图的专项验证及后续 run 交付记录见 [专项验收](http://192.168.31.10:13000/posase/ptools/src/branch/main/docs/verification/ui-capture-fixes-20261031.md)。已确认视觉基准仍为 0.2.6。
+
 ## 已交付：0.2.6（2026-10-30）
 
 - 主程序 0.2.6，capture 插件 0.2.5，applications 插件 0.1.6。
