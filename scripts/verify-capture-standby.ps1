@@ -28,7 +28,7 @@ public static class StandbyWin {
  [DllImport("user32.dll")]static extern IntPtr GetAncestor(IntPtr h,uint flags);
  [StructLayout(LayoutKind.Sequential)]struct Point{public int X,Y;}
  public static bool Visible(IntPtr h){DwmGetWindowAttribute(h,14,out int cloak,4);GetWindowRect(h,out Rect r);return IsWindowVisible(h)&&cloak==0&&GetAncestor(WindowFromPoint(new Point{X=(r.Left+r.Right)/2,Y=(r.Top+r.Bottom)/2}),2)==h;}
- public static bool FocusHost(IntPtr h){ShowWindow(h,1);uint own=GetCurrentThreadId(),fg=GetWindowThreadProcessId(GetForegroundWindow(),out _),target=GetWindowThreadProcessId(h,out _);bool a=own!=fg&&AttachThreadInput(own,fg,true),b=own!=target&&target!=fg&&AttachThreadInput(own,target,true);try{SetForegroundWindow(h);return GetForegroundWindow()==h;}finally{if(b)AttachThreadInput(own,target,false);if(a)AttachThreadInput(own,fg,false);}}
+ public static bool FocusHost(IntPtr h){uint own=GetCurrentThreadId(),fg=GetWindowThreadProcessId(GetForegroundWindow(),out _),target=GetWindowThreadProcessId(h,out _);bool a=own!=fg&&AttachThreadInput(own,fg,true),b=own!=target&&target!=fg&&AttachThreadInput(own,target,true);try{Send(h,0x8001);ShowWindow(h,1);SetForegroundWindow(h);for(int i=0;i<20;i++){if(GetForegroundWindow()==h&&IsWindowVisible(h))return true;Thread.Sleep(10);}return false;}finally{if(b)AttachThreadInput(own,target,false);if(a)AttachThreadInput(own,fg,false);}}
  [DllImport("user32.dll")]public static extern bool PostMessage(IntPtr h,uint m,IntPtr w,IntPtr l);
  [DllImport("user32.dll")]public static extern bool UpdateWindow(IntPtr h);
  [DllImport("dwmapi.dll")]public static extern int DwmFlush();
