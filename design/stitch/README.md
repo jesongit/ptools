@@ -1,13 +1,9 @@
-# Stitch visual reference
+# Stitch 原始设计参考
 
-These ten user-supplied screens are the visual authority for the native redesign, rather than the incumbent implementation or its generated DESIGN.md. HTML is the original exported source; PNG is a complete browser rendering at a 1400 × 1000 reference canvas. No runtime web dependencies are introduced into the product.
+本目录保留用户提供的十屏原始 HTML 及 1400 × 1000 完整渲染 PNG，用于理解浅色原生界面的设计来源。原始资产保持不变，不引入产品运行时 Web 依赖。
 
-Preserve confirmed behavior: Tab opens a menu, no focus cycling; Ctrl+C native selection, Ctrl+Shift+C result, Ctrl+Shift+E expression; right click grouped tools; capture and long-capture completion copies and closes; pin-edit completion keeps the pin; closing a pin does not delete history; no click-through; retain the existing retention configuration and all useful tools.
+**当前界面以用户确认的 0.2.6 实际原生界面及有效规范为准。** 原稿中的布局、示例数据、快捷键和功能省略不覆盖后续确认。开发先读 [AGENTS.md](../../AGENTS.md)、[PRODUCT.md](../../PRODUCT.md)、[DESIGN.md](../../DESIGN.md) 和 [界面开发与验收](../../docs/ui-style-guide.md)，实际图片见 [当前基准](../baselines/v0.2.6/README.md)。
 
-Sample hardware, performance, database, version, machine and application descriptions shown in these concepts are illustrative. The product displays actual state. Additional tools remain available in menus. Windows text selection, IME and per-monitor DPI remain native.
+原始十屏：search、calculator、command、hotkeys、history、capture、long、pin-edit、pin-menu、tray；对应 `<名称>.html` / `<名称>.png`。原稿示例硬件、数据库、性能、机器、版本与应用信息不作为产品事实。
 
-The user confirmed the final screen-by-screen preview on 2026-10-29 and authorized release, updater installation into run, and daily-instance acceptance under AGENTS.md.
-
-Latest user-directed refinements (2026-10-29) override the illustrative layout where specified: app paths belong below names in the left list; search and command right panes contain only the primary action and subsequent actions; remove header-right mode badges and the bottom-left `ptools ·` prefix. Shortcut settings retain every action but use compact content-sized binding badges, individual recorded keycaps and Chinese UI text for unbound/recording states. History supports Ctrl multi-selection; Delete Selected sits immediately left of Clear History and confirms the selected count.
-
-The native preview now implements live compositor Acrylic on Windows 11 systems with the required alpha-bitmap capability (build 26100+), with solid rendering retained when unsupported. Native text and selection stay sharp; frozen screenshot toolbars blur only their covered background crops, never stored or exported image pixels. Plus Jakarta Sans and JetBrains Mono are embedded and privately loaded; Chinese UI text uses Microsoft YaHei UI. Original design PNGs remain unchanged. Final visual evidence is selected by `artifacts/visual-rebuild/review/manifest.json`; implementation, automated tests and individual review checklists do not replace the user's visual confirmation (recorded on 2026-10-29).
+后续可读性探索见 [说明](legibility-refinement.md)，其生成稿同样只是辅助参考。原先关于“原稿为视觉权威”、旧版预览入口和版本确认过程的完整文本见 [归档](../../docs/archive/ui/2026-10-30-pre-consolidation/stitch-README.snapshot.md)。
