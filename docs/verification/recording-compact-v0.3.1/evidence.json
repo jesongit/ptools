@@ -1,0 +1,104 @@
+{
+  "version": "0.3.1",
+  "capture": "0.3.1",
+  "applications": "0.1.6",
+  "status": "isolated-native-accepted",
+  "visual_review": "two bounded agent review rounds; not user confirmation of a new visual baseline",
+  "confirmed_baseline": "0.2.6 / capture 0.2.5 retained",
+  "source_base_commit": "b9b892e72d46c755662a048727b3b35501feaf9f",
+  "worktree": [
+    " M Cargo.lock",
+    " M Cargo.toml",
+    " M DESIGN.md",
+    " M PRODUCT.md",
+    " M README.md",
+    " M THIRD_PARTY_NOTICES.txt",
+    " M crates/tools/src/capture.rs",
+    " M crates/tools/src/capture/recording.rs",
+    " M crates/tools/src/capture/recording/ui.rs",
+    " M crates/tools/src/capture/toolbar.rs",
+    " M crates/ui/src/lib.rs",
+    " M docs/native-tools.md",
+    " M docs/ui-style-guide.md",
+    " M plugins/capture/plugin.json",
+    " M scripts/verify-recording.ps1",
+    "?? crates/tools/src/capture/recording/selection.rs",
+    "?? docs/releases/v0.3.1.md",
+    "?? docs/verification/recording-compact-v0.3.1/"
+  ],
+  "code_hashes": {
+    "crates/tools/src/capture/recording/selection.rs": "8f075f614e16252848614b95d23bdc2f140d9e921d70a91fcfd3d22ac5437e26",
+    "Cargo.lock": "f2b3731ff97a3c7ef78ea1ee3fb497aabcdcb99bededda0d1b8f766827168024",
+    "Cargo.toml": "52aef6d357484136b4dbad92b3b392677f4a800093ceefa405879072183a6ea0",
+    "crates/tools/src/capture.rs": "45f22d757a8e51ab04c86103d961eddbb5539b807ffbf8597e32502344e7c4c1",
+    "crates/tools/src/capture/recording.rs": "4a1cb4679067049077d129c132ce720931ac208fb3c26e0019009bc3a87631f9",
+    "crates/tools/src/capture/recording/ui.rs": "93a9d004baa4bd28723fbc8378cc4825e55b7c8fb60b52c511c06f5b1863f32d",
+    "crates/tools/src/capture/toolbar.rs": "02f58762b82c98d13374a52c0f7228333c77a31ec6cc51852049f141baf8da98",
+    "crates/ui/src/lib.rs": "6f79e97d47f8d69cb188b13244c145a9a03cdc651dae12249b5cb4a318859ec6",
+    "plugins/capture/plugin.json": "d0f3f698e9d4b06c74551433a9a6e4b317fefff4a6828b3175bbf4ee5e1b040f"
+  },
+  "images": [
+    {
+      "file": "selection-168dpi.png",
+      "original": "artifacts/recording-20261101-071523/setup-region.png",
+      "sha256": "445e3b57e6afba4a13aba352cea0cc6e5c0f5ca7c27f9b0fa05fbe8146ae696a",
+      "actual_native": true
+    },
+    {
+      "file": "sidebar-168dpi.png",
+      "original": "artifacts/recording-20261101-071523/paused.png",
+      "sha256": "2b4d50b18c21140a2b8bca07f765ff0d5f1101c5799e87cc3754c40e430a942f",
+      "actual_native": true
+    },
+    {
+      "file": "editor-168dpi.png",
+      "original": "artifacts/recording-20261101-071523/editor.png",
+      "sha256": "90de3e32ca2559fa5d74d00169c1a711d87b224114240427e4a5bcaabcf435bc",
+      "actual_native": true
+    },
+    {
+      "file": "properties-168dpi.png",
+      "original": "artifacts/recording-20261101-071523/text-edited.png",
+      "sha256": "27760cc08a026d711da8e42d25ab226ce4918b9db00ebbdf298104eef989a3ba",
+      "actual_native": true
+    },
+    {
+      "file": "parameters-168dpi.png",
+      "original": "artifacts/recording-20261101-071523/parameters.png",
+      "sha256": "11f2add14cf9025573d8c873497f45a440486232debf80079f257c1a87d05542",
+      "actual_native": true
+    },
+    {
+      "file": "editor-96dpi.png",
+      "original": "artifacts/recording-20261101-071557/editor.png",
+      "sha256": "9bd8310e4bc6de0f116f5bf12b21bae9e00f868f8afe29bfd2ae19c59b4a94ca",
+      "actual_native": true
+    },
+    {
+      "file": "sidebar-96dpi.png",
+      "original": "artifacts/recording-20261101-071557/paused.png",
+      "sha256": "c27763d42b205c1b96b7e430398ae743386aa625bf350d9dc1354963445c293d",
+      "actual_native": true
+    }
+  ],
+  "native_cases": [
+    {
+      "report": "artifacts/recording-20261101-071523",
+      "path": "D:\\code\\ptools\\dist\\release-0.3.1\\ptools\\plugins\\capture\\ptools-capture.exe",
+      "sha256": "C37D0143F947A9C72C6E8EC46013FD6221AFDDD6D81B98C727F87680834B009E",
+      "dpi": 168,
+      "checks": 68,
+      "passed": true,
+      "media_passed": true
+    },
+    {
+      "report": "artifacts/recording-20261101-071557",
+      "path": "D:\\code\\ptools\\dist\\release-0.3.1\\ptools\\plugins\\capture\\ptools-capture.exe",
+      "sha256": "C37D0143F947A9C72C6E8EC46013FD6221AFDDD6D81B98C727F87680834B009E",
+      "dpi": 96,
+      "checks": 19,
+      "passed": true,
+      "media_passed": true
+    }
+  ]
+}

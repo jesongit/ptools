@@ -270,6 +270,65 @@ impl Layout {
 pub(super) unsafe fn layout(hwnd: HWND, data: &View) -> Layout {
     let mut client = RECT::default();
     GetClientRect(hwnd, &mut client);
+    if !data.record_region.is_null() {
+        let scale = GetDpiForWindow(hwnd).max(96) as i32;
+        let s = |v| (v * scale + 48) / 96;
+        let width = s(288).min(client.right);
+        let height = s(44);
+        let empty = data.selection.right <= data.selection.left
+            || data.selection.bottom <= data.selection.top;
+        let mut cursor = POINT::default();
+        GetCursorPos(&mut cursor);
+        let mut info = MONITORINFO {
+            cbSize: size_of::<MONITORINFO>() as u32,
+            ..zeroed()
+        };
+        GetMonitorInfoW(
+            MonitorFromPoint(cursor, MONITOR_DEFAULTTONEAREST),
+            &mut info,
+        );
+        let origin = data.screen.unwrap();
+        let left = if empty {
+            (info.rcWork.left + info.rcWork.right - width) / 2 - origin.left
+        } else {
+            data.selection.right - width
+        }
+        .clamp(0, (client.right - width).max(0));
+        let top = if empty {
+            info.rcWork.bottom - origin.top - height - s(20)
+        } else if data.selection.bottom + s(8) + height <= client.bottom {
+            data.selection.bottom + s(8)
+        } else {
+            (data.selection.top - height - s(8)).max(0)
+        };
+        let mut x = left + s(8);
+        let buttons = recording::selection::ACTIONS
+            .iter()
+            .map(|&id| {
+                let w = if id == 9 { s(80) } else { s(32) };
+                let r = RECT {
+                    left: x,
+                    top: top + s(6),
+                    right: x + w,
+                    bottom: top + s(38),
+                };
+                x += w;
+                (id, r)
+            })
+            .collect();
+        return Layout {
+            bounds: RECT {
+                left,
+                top,
+                right: left + width,
+                bottom: top + height,
+            },
+            buttons,
+            slider: None,
+            scale,
+            style: None,
+        };
+    }
     Layout::new(
         client.right,
         client.bottom,
@@ -279,6 +338,9 @@ pub(super) unsafe fn layout(hwnd: HWND, data: &View) -> Layout {
     )
 }
 pub(super) fn visible(data: &View) -> bool {
+    if !data.record_region.is_null() {
+        return !data.dragging;
+    }
     data.screen.is_some()
         && data.long.is_none()
         && data.selection.right > data.selection.left
@@ -286,6 +348,13 @@ pub(super) fn visible(data: &View) -> bool {
         && !data.dragging
 }
 pub(super) fn enabled(data: &View, id: usize) -> bool {
+    if !data.record_region.is_null() && matches!(id, 9 | 19) {
+        return data.selection.right - data.selection.left >= 4
+            && data.selection.bottom - data.selection.top >= 4;
+    }
+    if !data.record_region.is_null() && id == 206 {
+        return unsafe { (*data.app).root.join("recording-last.json").is_file() };
+    }
     if data.working && matches!(id, 0..=8 | 15 | 17..=22 | 24 | 30..=43) {
         return false;
     }
@@ -428,6 +497,11 @@ pub(super) unsafe fn draw(dc: HDC, data: &View, layout: &Layout) {
         material(dc, data, r, (10 * layout.scale + 48) / 96, layout.scale);
     }
 
+    if !data.record_region.is_null() {
+        recording::selection::draw(dc, data, &layout.buttons, layout.scale);
+        RestoreDC(dc, saved);
+        return;
+    }
     let s = |v: i32| (v * layout.scale + 48) / 96;
     for id in [0, 7, 24, 22, 11] {
         if let Some((_, r)) = layout.buttons.iter().find(|(item, _)| *item == id) {
@@ -647,6 +721,9 @@ fn stroke_value(data: &View) -> (&'static str, i32) {
     }
 }
 pub(super) fn hint_text(data: &View, id: usize) -> String {
+    if !data.record_region.is_null() {
+        return recording::selection::hint(id).into();
+    }
     if id == SLIDER {
         let (name, value) = stroke_value(data);
         return format!("{name}：{value} px · 拖动调整");

@@ -2180,6 +2180,10 @@ unsafe fn context_menu(hwnd: HWND, data: &View) -> HMENU {
 
 unsafe fn command(hwnd: HWND, id: usize) -> Result<()> {
     let data = &mut *view(hwnd);
+    if !data.record_region.is_null() && id != 19 {
+        return recording::selection::command(hwnd, id);
+    }
+
     tooltip::hide(data);
     if let Some(long) = data.long.as_mut()
         && (206..=209).contains(&id)
@@ -3828,6 +3832,10 @@ unsafe extern "system" fn view_proc(hwnd: HWND, message: u32, w: WPARAM, l: LPAR
             return 0;
         }
         WM_CONTEXTMENU => {
+            if !data.record_region.is_null() {
+                recording::selection::menu(hwnd);
+                return 0;
+            }
             let mut point = POINT {
                 x: (l as u16 as i16) as i32,
                 y: ((l >> 16) as u16 as i16) as i32,
@@ -3886,6 +3894,20 @@ unsafe extern "system" fn view_proc(hwnd: HWND, message: u32, w: WPARAM, l: LPAR
         }
         WM_COMMAND if w & 0xffff == 220 => {
             DestroyWindow(hwnd);
+            return 0;
+        }
+        WM_KEYDOWN if !data.record_region.is_null() => {
+            let id = match w as u16 {
+                VK_ESCAPE => 100,
+                VK_RETURN => 9,
+                0x41 if GetKeyState(VK_CONTROL as i32) < 0 => 202,
+                0x53 => 203,
+                0x4d => 204,
+                _ => return 0,
+            };
+            if let Err(error) = command(hwnd, id) {
+                alert(hwnd, &error);
+            }
             return 0;
         }
         WM_KEYDOWN => {

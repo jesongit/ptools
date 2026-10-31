@@ -2,6 +2,7 @@ mod backend;
 mod export;
 mod model;
 mod preview;
+pub(super) mod selection;
 mod ui;
 
 use super::*;
@@ -36,6 +37,8 @@ struct Draft {
 }
 struct Record {
     app: *mut App,
+    selector: HWND,
+    frame: HWND,
     stage: Stage,
     region: RECT,
     custom: bool,
@@ -104,8 +107,13 @@ pub(super) unsafe fn open(app: &mut App) -> Result<()> {
     unsafe {
         let existing = ROOT.with(Cell::get);
         if !existing.is_null() {
-            ShowWindow(existing, SW_RESTORE);
-            SetForegroundWindow(existing);
+            let target = if (*data(existing)).stage == Stage::Setup {
+                (*data(existing)).selector
+            } else {
+                existing
+            };
+            ShowWindow(target, SW_RESTORE);
+            SetForegroundWindow(target);
             return Ok(());
         }
         let preferences: Preferences = read_json(&app.root.join("recording-settings.json"))?;
@@ -121,6 +129,8 @@ pub(super) unsafe fn open(app: &mut App) -> Result<()> {
             .unwrap_or_else(|| ui::monitor_rect(null_mut()));
         let mut value = Box::new(Record {
             app,
+            selector: null_mut(),
+            frame: null_mut(),
             stage: Stage::Setup,
             region,
             custom: preferences.region.is_some(),
@@ -203,9 +213,10 @@ pub(super) unsafe fn open(app: &mut App) -> Result<()> {
         ui::resize_stage(hwnd, true);
         ui::layout(hwnd);
         SetTimer(hwnd, 1, 33, None);
-        ShowWindow(hwnd, SW_SHOW);
-        SetForegroundWindow(hwnd);
-        SetFocus(hwnd);
+        if let Err(error) = command(hwnd, 201) {
+            DestroyWindow(hwnd);
+            return Err(error);
+        }
         Ok(())
     }
 }
@@ -303,8 +314,8 @@ pub(super) unsafe fn region_selected(hwnd: HWND, region: RECT) {
 pub(super) unsafe fn region_cancelled(hwnd: HWND) {
     unsafe {
         if IsWindow(hwnd) != 0 {
-            ShowWindow(hwnd, SW_SHOW);
-            SetForegroundWindow(hwnd);
+            (*data(hwnd)).selector = null_mut();
+            DestroyWindow(hwnd);
         }
     }
 }
@@ -405,6 +416,7 @@ unsafe fn edit_clip(hwnd: HWND, clip: Clip) {
         value.stop_playing();
         value.decoder = None;
         value.sound = None;
+        selection::close_frame(hwnd);
         value.stage = Stage::Editor;
         value.current = 0;
         value.temporary = None;
@@ -507,6 +519,9 @@ unsafe fn command(hwnd: HWND, id: usize) -> Result<()> {
             (*data(hwnd)).export_destination = Some(path);
             return start_export(hwnd);
         }
+        if id == 308 {
+            return ui::annotation_menu(hwnd);
+        }
         if id != 701 {
             finish_text(hwnd, true);
         }
@@ -516,15 +531,24 @@ unsafe fn command(hwnd: HWND, id: usize) -> Result<()> {
                 PostMessageW(hwnd, WM_CLOSE, 0, 0);
             }
             201 => {
+                value.save_draft();
+                value.stop_playing();
+                value.decoder = None;
+                value.sound = None;
+                value.clip = None;
+                value.stage = Stage::Setup;
                 ShowWindow(hwnd, SW_HIDE);
                 let app = &mut *value.app;
                 let before = app.windows.clone();
-                if let Err(error) = capture(app, false, true) {
+                if let Err(error) = capture(app, false, false) {
                     ShowWindow(hwnd, SW_SHOW);
                     return Err(error);
                 }
                 if let Some(window) = app.windows.difference(&before).copied().next() {
-                    (*view(window as HWND)).record_region = hwnd;
+                    let overlay = window as HWND;
+                    (*view(overlay)).record_region = hwnd;
+                    (*view(overlay)).text_selection_enabled = false;
+                    value.selector = overlay;
                 }
             }
             202 => {
@@ -608,6 +632,20 @@ unsafe fn command(hwnd: HWND, id: usize) -> Result<()> {
                     value.rebuild();
                 }
             }
+            5000..=9999 => {
+                let index = id - 5000;
+                if index < value.marks.len() {
+                    value.stop_playing();
+                    value.selected = Some(index);
+                    value.tool = 0;
+                    value.range = Range {
+                        start: value.marks[index].range[0],
+                        end: value.marks[index].range[1],
+                    };
+                    value.current = value.range.clamp(value.current);
+                    value.request_frame(value.current);
+                }
+            }
             320..=325 => {
                 if let Some(index) = value.selected {
                     value.remember();
@@ -673,6 +711,11 @@ unsafe fn command(hwnd: HWND, id: usize) -> Result<()> {
                 return start_export(hwnd);
             }
             406 => value.parameters = !value.parameters,
+            407 => {
+                value.stop_playing();
+                value.trim = Range::full(value.clip.as_ref().unwrap().frames);
+                value.range = Range::full(value.clip.as_ref().unwrap().frames);
+            }
             410 => {
                 let selected = SendMessageW(GetDlgItem(hwnd, 410), CB_GETCURSEL, 0, 0);
                 value.output_width = match selected {
@@ -782,7 +825,8 @@ unsafe fn poll(hwnd: HWND) {
                         error
                     };
                     SetWindowDisplayAffinity(hwnd, 0);
-                    ui::resize_stage(hwnd, false);
+                    selection::close_frame(hwnd);
+                    PostMessageW(hwnd, WM_APP + 25, 0, 0);
                 }
             }
             ui::layout(hwnd);
@@ -937,6 +981,12 @@ unsafe extern "system" fn proc(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM) -
                     SWP_NOZORDER | SWP_NOACTIVATE,
                 );
                 ui::font(hwnd);
+                if matches!(
+                    (*ptr).stage,
+                    Stage::Preparing | Stage::Countdown | Stage::Recording | Stage::Paused
+                ) {
+                    ui::resize_stage(hwnd, false);
+                }
                 ui::layout(hwnd);
                 return 0;
             }
@@ -961,12 +1011,35 @@ unsafe extern "system" fn proc(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM) -
                 let _ = command(hwnd, 211);
                 return 0;
             }
+            message if message == WM_APP + 25 => {
+                if let Err(error) = command(hwnd, 201) {
+                    alert(hwnd, &error);
+                    DestroyWindow(hwnd);
+                }
+                return 0;
+            }
+            WM_CLOSE
+                if matches!(
+                    (*ptr).stage,
+                    Stage::Preparing | Stage::Countdown | Stage::Recording | Stage::Paused
+                ) =>
+            {
+                let _ = command(hwnd, 211);
+                return 0;
+            }
             WM_CLOSE => {
                 finish_text(hwnd, true);
                 DestroyWindow(hwnd);
                 return 0;
             }
             WM_NCDESTROY => {
+                selection::close_frame(hwnd);
+                if !(*ptr).selector.is_null() {
+                    let overlay = (*ptr).selector;
+                    (*ptr).selector = null_mut();
+                    (*view(overlay)).record_region = null_mut();
+                    DestroyWindow(overlay);
+                }
                 KillTimer(hwnd, 1);
                 ROOT.with(|root| root.set(null_mut()));
                 SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);

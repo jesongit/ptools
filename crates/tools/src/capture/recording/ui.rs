@@ -86,7 +86,28 @@ pub(super) unsafe fn font(hwnd: HWND) {
     }
 }
 unsafe fn add(hwnd: HWND, id: usize, label: &str, style: u32) -> HWND {
-    unsafe { child(hwnd, "BUTTON", label, style, id, [0, 0, 1, 1]) }
+    unsafe {
+        if style & 0xf == BS_OWNERDRAW as u32 {
+            let control = CreateWindowExW(
+                0,
+                wide("BUTTON").as_ptr(),
+                wide(label).as_ptr(),
+                WS_CHILD | WS_TABSTOP | style,
+                0,
+                0,
+                1,
+                1,
+                hwnd,
+                id as HMENU,
+                GetModuleHandleW(null()),
+                null(),
+            );
+            SetWindowSubclass(control, Some(hover_proc), 1, 0);
+            control
+        } else {
+            child(hwnd, "BUTTON", label, style, id, [0, 0, 1, 1])
+        }
+    }
 }
 pub(super) unsafe fn create_controls(hwnd: HWND) {
     unsafe {
@@ -98,18 +119,25 @@ pub(super) unsafe fn create_controls(hwnd: HWND) {
             (210, "暂停"),
             (211, "结束"),
             (400, "播放"),
-            (401, "标注范围"),
+            (401, "裁剪"),
             (402, "GIF"),
             (403, "MP4"),
             (404, "复制文件"),
             (405, "保存…"),
-            (406, "参数"),
+            (406, "导出设置"),
+            (407, "整段"),
+            (308, "标注列表"),
         ] {
             add(
                 hwnd,
                 id,
                 label,
-                if matches!(id, 201 | 202 | 402 | 403) {
+                if matches!(
+                    id,
+                    201 | 210 | 211 | 400 | 407 | 308 | 401 | 404 | 405 | 406
+                ) {
+                    BS_OWNERDRAW as u32
+                } else if matches!(id, 202 | 402 | 403) {
                     BS_RADIOBUTTON as u32 | BS_PUSHLIKE as u32
                 } else {
                     BS_PUSHBUTTON as u32
@@ -154,7 +182,7 @@ pub(super) unsafe fn create_controls(hwnd: HWND) {
             SetWindowSubclass(button, Some(hover_proc), 1, 0);
         }
         add(hwnd, 326, "粗细", BS_PUSHBUTTON as u32);
-        add(hwnd, 327, "删除", BS_PUSHBUTTON as u32);
+        add(hwnd, 327, "删除", BS_OWNERDRAW as u32);
         let close = add(hwnd, 900, "close", BS_PUSHBUTTON as u32);
         theme::button(close, theme::ICON_BUTTON);
         let width = child(
@@ -196,8 +224,23 @@ pub(super) unsafe fn create_controls(hwnd: HWND) {
             GetModuleHandleW(null()),
             null(),
         );
-        for (index, label) in TOOL_LABELS.iter().enumerate() {
-            let target = GetDlgItem(hwnd, 300 + index as i32);
+        let tips = TOOL_LABELS
+            .iter()
+            .enumerate()
+            .map(|(i, label)| (300 + i as i32, *label))
+            .chain([
+                (201, "重新框选录制"),
+                (210, "暂停 / 继续录制"),
+                (211, "结束录制并打开预览"),
+                (400, "播放 / 暂停预览"),
+                (401, "切换裁剪与标注范围"),
+                (406, "导出尺寸和帧率"),
+                (407, "恢复整段范围"),
+                (327, "删除选中标注"),
+                (308, "选择已有标注"),
+            ]);
+        for (id, label) in tips {
+            let target = GetDlgItem(hwnd, id);
             value.tooltip_texts.push(wide(label));
             let mut info = TTTOOLINFOW {
                 cbSize: size_of::<TTTOOLINFOW>() as u32,
@@ -221,26 +264,48 @@ pub(super) unsafe fn resize_stage(hwnd: HWND, center: bool) {
         let value = &*data(hwnd);
         let (width, height) = match value.stage {
             Stage::Setup => (520, if value.status.is_empty() { 280 } else { 328 }),
-            Stage::Editor => (960, 740),
-            _ => (440, 108),
+            Stage::Editor => (860, 590),
+            _ => (60, 124),
         };
         let mut info = MONITORINFO {
             cbSize: size_of::<MONITORINFO>() as u32,
             ..zeroed()
         };
-        GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &mut info);
+        GetMonitorInfoW(
+            if matches!(value.stage, Stage::Setup | Stage::Editor) {
+                MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST)
+            } else {
+                MonitorFromRect(&value.region, MONITOR_DEFAULTTONEAREST)
+            },
+            &mut info,
+        );
         let work = info.rcWork;
         let mut before = RECT::default();
         GetWindowRect(hwnd, &mut before);
         let w = s(hwnd, width).min(work.right - work.left - s(hwnd, 24));
         let h = s(hwnd, height).min(work.bottom - work.top - s(hwnd, 24));
-        let x = if center {
+        let sidebar = !matches!(value.stage, Stage::Setup | Stage::Editor);
+        let candidates = [
+            value.region.right + s(hwnd, 8),
+            value.region.left - s(hwnd, 8) - w,
+            value.region.right - s(hwnd, 8) - w,
+            value.region.left + s(hwnd, 8),
+        ];
+        let x = if sidebar {
+            candidates
+                .into_iter()
+                .find(|x| *x >= work.left && *x + w <= work.right)
+                .unwrap_or(work.right - w)
+                .clamp(work.left, work.right - w)
+        } else if center {
             work.left + (work.right - work.left - w) / 2
         } else {
             (before.left + (before.right - before.left - w) / 2)
                 .clamp(work.left, (work.right - w).max(work.left))
         };
-        let y = if center {
+        let y = if sidebar {
+            value.region.top.clamp(work.top, work.bottom - h)
+        } else if center {
             work.top + (work.bottom - work.top - h) / 2
         } else {
             before.top.clamp(work.top, (work.bottom - h).max(work.top))
@@ -262,13 +327,13 @@ pub(super) unsafe fn minmax(hwnd: HWND, info: &mut MINMAXINFO) {
         let value = &*data(hwnd);
         if value.stage == Stage::Editor {
             info.ptMinTrackSize = POINT {
-                x: s(hwnd, 760),
-                y: s(hwnd, 560),
+                x: s(hwnd, 660),
+                y: s(hwnd, 460),
             };
         } else {
             // Allow logical-size stage transitions at the window's actual DPI.
             info.ptMinTrackSize = POINT {
-                x: s(hwnd, 320),
+                x: s(hwnd, 50),
                 y: s(hwnd, 100),
             };
         }
@@ -322,34 +387,25 @@ pub(super) unsafe fn geometry(hwnd: HWND) -> Layout {
     unsafe {
         let value = &*data(hwnd);
         let rect = client(hwnd);
-        let bottom = rect.bottom - s(hwnd, 18);
-        let parameters = if value.parameters { s(hwnd, 42) } else { 0 };
-        let footer = bottom - s(hwnd, 36) - parameters;
-        let range = footer - s(hwnd, 38);
-        let track_y = range - s(hwnd, 25);
-        let toolbar_height = if value.playing.is_none() {
-            s(hwnd, 44)
-        } else {
-            0
-        };
-        let toolbar = track_y - s(hwnd, 34) - toolbar_height;
+        let unit = |v| s(hwnd, v);
+        let footer = rect.bottom - unit(50);
+        let parameters = if value.parameters { unit(54) } else { 0 };
+        let track_y = footer - parameters - unit(27);
+        let range = track_y - unit(30);
+        let toolbar = range
+            - unit(40)
+            - if value.selected.is_some() {
+                unit(36)
+            } else {
+                0
+            };
         Layout {
-            preview: r(
-                s(hwnd, 16),
-                s(hwnd, 48),
-                rect.right - s(hwnd, 16),
-                toolbar - s(hwnd, 8),
-            ),
+            preview: r(unit(16), unit(44), rect.right - unit(16), toolbar - unit(6)),
             toolbar,
-            track: r(
-                s(hwnd, 152),
-                track_y,
-                rect.right - s(hwnd, 26),
-                track_y + s(hwnd, 3),
-            ),
+            track: r(unit(60), track_y, rect.right - unit(88), track_y + unit(3)),
             range,
             footer,
-            parameters: footer + s(hwnd, 42),
+            parameters: footer - parameters + unit(8),
         }
     }
 }
@@ -402,165 +458,115 @@ pub(super) unsafe fn layout(hwnd: HWND) {
         let setup = value.stage == Stage::Setup;
         let editor = value.stage == Stage::Editor;
         let hud = !setup && !editor;
-        let mut controls = Vec::<(i32, RECT, bool)>::new();
-        controls.push((
-            900,
-            r(
-                rect.right - unit(42),
-                unit(8),
-                rect.right - unit(10),
-                unit(36),
-            ),
-            true,
-        ));
-        controls.extend([
-            (201, r(unit(20), unit(60), unit(250), unit(100)), setup),
+        let geo = geometry(hwnd);
+        let mut controls = vec![
             (
-                202,
-                r(unit(262), unit(60), rect.right - unit(20), unit(100)),
-                setup,
+                308,
+                r(unit(320), geo.toolbar, unit(352), geo.toolbar + unit(32)),
+                editor && value.playing.is_none(),
             ),
-            (203, r(unit(20), unit(146), unit(190), unit(178)), setup),
-            (204, r(unit(210), unit(146), unit(360), unit(178)), setup),
             (
-                205,
+                900,
                 r(
-                    rect.right - unit(138),
-                    rect.bottom - unit(56),
-                    rect.right - unit(20),
-                    rect.bottom - unit(20),
+                    rect.right - unit(38),
+                    unit(5),
+                    rect.right - unit(8),
+                    unit(35),
                 ),
-                setup,
+                editor,
             ),
             (
-                206,
-                r(
-                    unit(20),
-                    rect.bottom - unit(56),
-                    unit(132),
-                    rect.bottom - unit(20),
-                ),
-                setup && (*value.app).root.join("recording-last.json").is_file(),
+                201,
+                r(unit(16), geo.footer, unit(48), geo.footer + unit(32)),
+                editor,
             ),
             (
                 210,
-                r(
-                    rect.right - unit(194),
-                    unit(54),
-                    rect.right - unit(108),
-                    unit(90),
-                ),
+                r(unit(14), unit(46), unit(46), unit(78)),
                 hud && matches!(value.stage, Stage::Recording | Stage::Paused),
             ),
-            (
-                211,
-                r(
-                    rect.right - unit(98),
-                    unit(54),
-                    rect.right - unit(20),
-                    unit(90),
-                ),
-                hud,
-            ),
-        ]);
-        let geo = geometry(hwnd);
-        for index in 0..8 {
-            let x = unit(16 + index * 36);
-            controls.push((
-                300 + index,
-                r(x, geo.toolbar, x + unit(32), geo.toolbar + unit(32)),
-                editor && value.playing.is_none(),
-            ));
-        }
-        for index in 0..6 {
-            let x = unit(326 + index * 26);
-            controls.push((
-                320 + index,
-                r(
-                    x,
-                    geo.toolbar + unit(4),
-                    x + unit(24),
-                    geo.toolbar + unit(28),
-                ),
-                editor
-                    && value.playing.is_none()
-                    && value
-                        .selected
-                        .is_some_and(|index| !value.marks[index].mosaic),
-            ));
-        }
-        controls.push((
-            326,
-            r(unit(490), geo.toolbar, unit(550), geo.toolbar + unit(32)),
-            editor && value.playing.is_none() && value.selected.is_some(),
-        ));
-        controls.push((
-            327,
-            r(unit(560), geo.toolbar, unit(616), geo.toolbar + unit(32)),
-            editor && value.playing.is_none() && value.selected.is_some(),
-        ));
-        controls.extend([
+            (211, r(unit(14), unit(84), unit(46), unit(116)), hud),
             (
                 400,
                 r(
                     unit(16),
                     geo.track.top - unit(14),
-                    unit(72),
-                    geo.track.top + unit(20),
+                    unit(48),
+                    geo.track.top + unit(18),
                 ),
                 editor,
             ),
             (
                 401,
                 r(
-                    unit(16),
-                    geo.range - unit(3),
-                    unit(112),
-                    geo.range + unit(25),
+                    rect.right - unit(88),
+                    geo.toolbar,
+                    rect.right - unit(16),
+                    geo.toolbar + unit(32),
+                ),
+                editor && value.playing.is_none(),
+            ),
+            (
+                407,
+                r(
+                    rect.right - unit(64),
+                    geo.range - unit(4),
+                    rect.right - unit(16),
+                    geo.range + unit(22),
                 ),
                 editor,
             ),
             (
+                406,
+                r(unit(58), geo.footer, unit(160), geo.footer + unit(32)),
+                editor,
+            ),
+            (
                 402,
-                r(unit(16), geo.footer, unit(82), geo.footer + unit(36)),
+                r(
+                    rect.right - unit(358),
+                    geo.footer + unit(2),
+                    rect.right - unit(308),
+                    geo.footer + unit(32),
+                ),
                 editor,
             ),
             (
                 403,
-                r(unit(86), geo.footer, unit(152), geo.footer + unit(36)),
-                editor,
-            ),
-            (
-                406,
-                r(unit(164), geo.footer, unit(222), geo.footer + unit(36)),
+                r(
+                    rect.right - unit(306),
+                    geo.footer + unit(2),
+                    rect.right - unit(256),
+                    geo.footer + unit(32),
+                ),
                 editor,
             ),
             (
                 404,
                 r(
-                    rect.right - unit(224),
+                    rect.right - unit(244),
                     geo.footer,
-                    rect.right - unit(112),
-                    geo.footer + unit(36),
+                    rect.right - unit(110),
+                    geo.footer + unit(34),
                 ),
                 editor,
             ),
             (
                 405,
                 r(
-                    rect.right - unit(102),
+                    rect.right - unit(100),
                     geo.footer,
                     rect.right - unit(16),
-                    geo.footer + unit(36),
+                    geo.footer + unit(34),
                 ),
                 editor,
             ),
             (
                 410,
                 r(
-                    unit(82),
+                    unit(70),
                     geo.parameters,
-                    unit(218),
+                    unit(206),
                     geo.parameters + unit(180),
                 ),
                 editor && value.parameters,
@@ -568,14 +574,60 @@ pub(super) unsafe fn layout(hwnd: HWND) {
             (
                 411,
                 r(
-                    unit(286),
+                    unit(270),
                     geo.parameters,
-                    unit(384),
+                    unit(368),
                     geo.parameters + unit(180),
                 ),
                 editor && value.parameters,
             ),
-        ]);
+        ];
+        // All setup choices live on the screenshot overlay toolbar.
+        for id in [202, 203, 204, 205, 206] {
+            controls.push((id, r(0, 0, 1, 1), false));
+        }
+        for index in 0..8 {
+            let x = unit(16 + index * 36 + if index >= 6 { 8 } else { 0 });
+            controls.push((
+                300 + index,
+                r(x, geo.toolbar, x + unit(32), geo.toolbar + unit(32)),
+                editor && value.playing.is_none(),
+            ));
+        }
+        let properties = editor && value.playing.is_none() && value.selected.is_some();
+        for index in 0..6 {
+            let x = unit(78 + index * 26);
+            controls.push((
+                320 + index,
+                r(
+                    x,
+                    geo.toolbar + unit(41),
+                    x + unit(24),
+                    geo.toolbar + unit(65),
+                ),
+                properties && value.selected.is_some_and(|i| !value.marks[i].mosaic),
+            ));
+        }
+        controls.push((
+            326,
+            r(
+                unit(254),
+                geo.toolbar + unit(38),
+                unit(310),
+                geo.toolbar + unit(68),
+            ),
+            properties,
+        ));
+        controls.push((
+            327,
+            r(
+                rect.right - unit(48),
+                geo.toolbar + unit(38),
+                rect.right - unit(16),
+                geo.toolbar + unit(68),
+            ),
+            properties,
+        ));
         for (id, rect, show) in controls {
             place(hwnd, id, rect, show);
         }
@@ -621,9 +673,9 @@ pub(super) unsafe fn layout(hwnd: HWND) {
             hwnd,
             401,
             if value.trim_mode {
-                "裁剪片段"
+                "退出裁剪"
             } else {
-                "标注范围"
+                "裁剪"
             },
         );
         let property = value
@@ -641,17 +693,6 @@ pub(super) unsafe fn layout(hwnd: HWND) {
         label_control(hwnd, 326, &format!("{property}px"));
         for (id, role) in [
             (205, theme::PRIMARY_BUTTON),
-            (211, theme::PRIMARY_BUTTON),
-            (404, theme::PRIMARY_BUTTON),
-            (405, theme::SECONDARY_BUTTON),
-            (
-                201,
-                if value.custom {
-                    theme::SELECTED_BUTTON
-                } else {
-                    theme::SECONDARY_BUTTON
-                },
-            ),
             (
                 202,
                 if value.custom {
@@ -696,14 +737,33 @@ pub(super) unsafe fn layout(hwnd: HWND) {
                 0,
             );
         }
+        label_control(
+            hwnd,
+            404,
+            if value.format == Format::Gif {
+                "复制 GIF"
+            } else {
+                "复制 MP4"
+            },
+        );
+        label_control(hwnd, 201, "重新录制");
         EnableWindow(GetDlgItem(hwnd, 306), (!value.undo.is_empty()) as i32);
         EnableWindow(GetDlgItem(hwnd, 307), (!value.redo.is_empty()) as i32);
         for id in [
-            300, 301, 302, 303, 304, 305, 306, 307, 320, 321, 322, 323, 324, 325, 326, 327, 400,
-            401, 402, 403, 404, 405, 406, 410, 411,
+            201, 308, 407, 300, 301, 302, 303, 304, 305, 306, 307, 320, 321, 322, 323, 324, 325,
+            326, 327, 400, 401, 402, 403, 404, 405, 406, 410, 411,
         ] {
             EnableWindow(GetDlgItem(hwnd, id), (value.export.is_none()) as i32);
         }
+        EnableWindow(
+            GetDlgItem(hwnd, 306),
+            (value.export.is_none() && !value.undo.is_empty()) as i32,
+        );
+        EnableWindow(
+            GetDlgItem(hwnd, 307),
+            (value.export.is_none() && !value.redo.is_empty()) as i32,
+        );
+        EnableWindow(GetDlgItem(hwnd, 201), value.export.is_none() as i32);
         for id in 300..=307 {
             InvalidateRect(GetDlgItem(hwnd, id), null(), 0);
         }
@@ -760,6 +820,14 @@ pub(super) unsafe fn paint(hwnd: HWND, message: u32, w: WPARAM) {
         // Empty backdrop pixels must retain coverage for rendering and hit testing.
         theme::fill(dc, &rect, theme::BACKGROUND);
         let unit = |v| s(hwnd, v);
+        if value.stage == Stage::Editor {
+            theme::fill(dc, &r(0, 0, rect.right, unit(38)), theme::SURFACE);
+            theme::fill(
+                dc,
+                &r(0, rect.bottom - unit(60), rect.right, rect.bottom),
+                theme::SURFACE,
+            );
+        }
         let title = match value.stage {
             Stage::Setup => "录屏",
             Stage::Editor => "录屏预览",
@@ -768,14 +836,16 @@ pub(super) unsafe fn paint(hwnd: HWND, message: u32, w: WPARAM) {
             Stage::Preparing => "正在准备",
             Stage::Recording => "正在录制",
         };
-        text_at(
-            dc,
-            value.font,
-            title,
-            r(unit(20), unit(8), rect.right - unit(100), unit(38)),
-            theme::TEXT,
-            DT_SINGLELINE | DT_VCENTER,
-        );
+        if value.stage == Stage::Editor {
+            text_at(
+                dc,
+                value.font,
+                title,
+                r(unit(20), unit(8), rect.right - unit(100), unit(38)),
+                theme::TEXT,
+                DT_SINGLELINE | DT_VCENTER,
+            );
+        }
         if value.stage == Stage::Setup {
             text_at(
                 dc,
@@ -835,6 +905,53 @@ pub(super) unsafe fn paint(hwnd: HWND, message: u32, w: WPARAM) {
         } else if value.stage == Stage::Editor {
             let geo = geometry(hwnd);
             let image_rect = image_rect(hwnd);
+            theme::fill(
+                dc,
+                &r(
+                    unit(16),
+                    geo.footer - unit(10),
+                    rect.right - unit(16),
+                    geo.footer - unit(9),
+                ),
+                theme::BORDER,
+            );
+            if value.selected.is_some() {
+                theme::rounded(
+                    dc,
+                    r(
+                        unit(16),
+                        geo.toolbar + unit(36),
+                        rect.right - unit(16),
+                        geo.toolbar + unit(70),
+                    ),
+                    unit(6),
+                    theme::SURFACE,
+                    None,
+                );
+                text_at(
+                    dc,
+                    value.small,
+                    "颜色",
+                    r(
+                        unit(25),
+                        geo.toolbar + unit(38),
+                        unit(72),
+                        geo.toolbar + unit(68),
+                    ),
+                    theme::MUTED,
+                    DT_SINGLELINE | DT_VCENTER,
+                );
+            }
+            theme::fill(
+                dc,
+                &r(
+                    unit(232),
+                    geo.toolbar + unit(8),
+                    unit(233),
+                    geo.toolbar + unit(24),
+                ),
+                theme::BORDER,
+            );
             theme::rounded(dc, geo.preview, unit(10), theme::SURFACE, None);
             if let Some(image) = &value.rendered {
                 draw_image(
@@ -904,9 +1021,9 @@ pub(super) unsafe fn paint(hwnd: HWND, message: u32, w: WPARAM) {
                 theme::rounded(
                     dc,
                     r(
-                        x(range.start),
+                        geo.track.left,
                         geo.track.top,
-                        x(range.end).max(x(range.start) + 1),
+                        x(value.current).max(geo.track.left + 1),
                         geo.track.bottom,
                     ),
                     unit(2),
@@ -941,7 +1058,7 @@ pub(super) unsafe fn paint(hwnd: HWND, message: u32, w: WPARAM) {
                     DeleteObject(brush);
                 }
                 let dot = x(value.current);
-                let brush = CreateSolidBrush(theme::TEXT);
+                let brush = CreateSolidBrush(theme::ACCENT);
                 let old = SelectObject(dc, brush);
                 let pen = SelectObject(dc, GetStockObject(NULL_PEN));
                 Ellipse(
@@ -959,9 +1076,9 @@ pub(super) unsafe fn paint(hwnd: HWND, message: u32, w: WPARAM) {
                     value.small,
                     &time(value.current),
                     r(
-                        unit(80),
+                        rect.right - unit(78),
                         geo.track.top - unit(12),
-                        unit(143),
+                        rect.right - unit(16),
                         geo.track.top + unit(16),
                     ),
                     theme::TEXT,
@@ -970,11 +1087,25 @@ pub(super) unsafe fn paint(hwnd: HWND, message: u32, w: WPARAM) {
                 text_at(
                     dc,
                     value.small,
-                    &format!("{} — {}", time(range.start), time(range.end)),
+                    &format!(
+                        "{}  起 {} — 终 {}{}",
+                        if value.trim_mode {
+                            "保留片段"
+                        } else {
+                            "标注时段"
+                        },
+                        time(range.start),
+                        time(range.end),
+                        if range.start == range.end {
+                            " · 当前帧"
+                        } else {
+                            ""
+                        }
+                    ),
                     r(
-                        unit(122),
+                        unit(16),
                         geo.range - unit(2),
-                        rect.right - unit(20),
+                        rect.right - unit(72),
                         geo.range + unit(26),
                     ),
                     theme::MUTED,
@@ -1003,9 +1134,9 @@ pub(super) unsafe fn paint(hwnd: HWND, message: u32, w: WPARAM) {
                 value.small,
                 &status,
                 r(
-                    unit(236),
+                    unit(170),
                     geo.footer,
-                    rect.right - unit(236),
+                    rect.right - unit(372),
                     geo.footer + unit(36),
                 ),
                 theme::MUTED,
@@ -1041,9 +1172,9 @@ pub(super) unsafe fn paint(hwnd: HWND, message: u32, w: WPARAM) {
             }
         } else {
             let status = if value.stage == Stage::Countdown {
-                format!("{} 秒后开始", value.countdown)
+                value.countdown.to_string()
             } else if value.stage == Stage::Preparing {
-                "正在初始化…".into()
+                "准备".into()
             } else {
                 time(value.recorded)
             };
@@ -1051,9 +1182,9 @@ pub(super) unsafe fn paint(hwnd: HWND, message: u32, w: WPARAM) {
                 dc,
                 value.font,
                 &status,
-                r(unit(20), unit(50), rect.right - unit(210), unit(94)),
+                r(unit(2), unit(7), rect.right - unit(2), unit(38)),
                 theme::TEXT,
-                DT_SINGLELINE | DT_VCENTER,
+                DT_SINGLELINE | DT_VCENTER | DT_CENTER,
             );
         }
         if !theme::has_native_frame(hwnd) {
@@ -1073,25 +1204,99 @@ pub(super) unsafe fn draw_button(hwnd: HWND, item: &DRAWITEMSTRUCT) {
         let rect = item.rcItem;
         let id = item.CtlID as usize;
         let hover = GetPropW(item.hwndItem, wide("ptools.record.hover").as_ptr()) as usize != 0;
-        let selected = if (300..306).contains(&id) {
+        let selected = if id == 210 {
+            value.stage == Stage::Paused
+        } else if (300..306).contains(&id) {
             value.tool == id - 300
         } else {
             false
         };
-        let background = if item.itemState & ODS_SELECTED != 0 || hover || selected {
+        let background = if id == 404 {
+            if hover {
+                theme::ACCENT_HOVER
+            } else {
+                theme::ACCENT
+            }
+        } else if item.itemState & ODS_SELECTED != 0 || hover || selected {
             theme::SELECTION
         } else {
             theme::BACKGROUND
         };
-        theme::rounded(dc, rect, s(hwnd, 7), background, None);
+        theme::rounded(dc, rect, s(hwnd, 6), background, None);
         let ink = if item.itemState & ODS_DISABLED != 0 {
             theme::DISABLED
+        } else if id == 404 {
+            theme::BACKGROUND
         } else if selected {
             theme::ACCENT
         } else {
             theme::TEXT
         };
-        if (300..308).contains(&id) {
+        if [201, 210, 211, 400, 407, 327, 308, 401, 404, 405, 406].contains(&id) {
+            let kind = match id {
+                201 => "refresh",
+                210 => {
+                    if value.stage == Stage::Paused {
+                        "play"
+                    } else {
+                        "pause"
+                    }
+                }
+                211 => "close",
+                400 => {
+                    if value.playing.is_some() {
+                        "pause"
+                    } else {
+                        "play"
+                    }
+                }
+                327 => "trash",
+                308 => "layers",
+                401 => "crop",
+                404 => "copy",
+                405 => "download",
+                406 => "settings",
+                _ => "",
+            };
+            if [401, 404, 405, 406].contains(&id) {
+                SelectObject(dc, value.font);
+                let label = text(item.hwndItem);
+                theme::icon_label(dc, rect, kind, &label, s(hwnd, 15), s(hwnd, 6), ink);
+            } else if id == 407 {
+                text_at(
+                    dc,
+                    value.small,
+                    "整段",
+                    rect,
+                    theme::MUTED,
+                    DT_SINGLELINE | DT_CENTER | DT_VCENTER,
+                );
+            } else {
+                theme::icon(
+                    dc,
+                    r(
+                        rect.left + s(hwnd, 7),
+                        rect.top + s(hwnd, 7),
+                        rect.right - s(hwnd, 7),
+                        rect.bottom - s(hwnd, 7),
+                    ),
+                    kind,
+                    ink,
+                );
+            }
+        } else if id == 305 {
+            theme::icon(
+                dc,
+                r(
+                    rect.left + s(hwnd, 7),
+                    rect.top + s(hwnd, 7),
+                    rect.right - s(hwnd, 7),
+                    rect.bottom - s(hwnd, 7),
+                ),
+                "mosaic-grid",
+                ink,
+            );
+        } else if (300..308).contains(&id) {
             toolbar::icon(
                 dc,
                 TOOLS[id - 300],
@@ -1671,10 +1876,75 @@ pub(super) unsafe fn diagnostics(hwnd: HWND) {
             Stage::Paused => "paused",
             Stage::Editor => "editor",
         };
-        let report = serde_json::json!({"stage":stage,"version":env!("CARGO_PKG_VERSION"),"dpi":GetDpiForWindow(hwnd),"client":[rect.right,rect.bottom],"region":[value.region.left,value.region.top,value.region.right,value.region.bottom],"recorded_frames":value.recorded,"capture":value.diagnostics,"clip":value.clip,"current":value.current,"temporary":value.temporary,"decoded_frame":value.decoded_frame,"range":[range.start,range.end],"trim":[value.trim.start,value.trim.end],"trim_mode":value.trim_mode,"marks":value.marks.iter().map(|mark|serde_json::json!({"range":mark.range,"mosaic":mark.mosaic,"points":mark.mark.points,"text":mark.mark.text})).collect::<Vec<_>>(),"format":value.format.extension(),"exporting":value.export.is_some(),"export_progress":value.export_progress,"status":value.status,"preview":[frame.left,frame.top,frame.right,frame.bottom],"track":[geo.track.left,geo.track.top,geo.track.right,geo.track.bottom],"controls":controls});
+        let selection = if value.selector.is_null() {
+            serde_json::Value::Null
+        } else {
+            let v = &*view(value.selector);
+            let bar = toolbar::layout(value.selector, v);
+            serde_json::json!({"hwnd":value.selector as usize,"selection":[v.selection.left,v.selection.top,v.selection.right,v.selection.bottom],"start":v.start,"point":v.point,"dragging":v.dragging,"bounds":[bar.bounds.left,bar.bounds.top,bar.bounds.right,bar.bounds.bottom],"buttons":bar.buttons.iter().map(|(id,r)|serde_json::json!({"id":id,"bounds":[r.left,r.top,r.right,r.bottom]})).collect::<Vec<_>>()})
+        };
+        let report = serde_json::json!({"selector":selection,"frame_visible":IsWindowVisible(value.frame)!=0,"system_audio":!value.preferences.system_off,"microphone":!value.preferences.microphone_off,"stage":stage,"version":env!("CARGO_PKG_VERSION"),"dpi":GetDpiForWindow(hwnd),"client":[rect.right,rect.bottom],"region":[value.region.left,value.region.top,value.region.right,value.region.bottom],"recorded_frames":value.recorded,"capture":value.diagnostics,"clip":value.clip,"current":value.current,"temporary":value.temporary,"decoded_frame":value.decoded_frame,"range":[range.start,range.end],"trim":[value.trim.start,value.trim.end],"trim_mode":value.trim_mode,"marks":value.marks.iter().map(|mark|serde_json::json!({"range":mark.range,"mosaic":mark.mosaic,"points":mark.mark.points,"text":mark.mark.text})).collect::<Vec<_>>(),"format":value.format.extension(),"exporting":value.export.is_some(),"export_progress":value.export_progress,"status":value.status,"preview":[frame.left,frame.top,frame.right,frame.bottom],"track":[geo.track.left,geo.track.top,geo.track.right,geo.track.bottom],"controls":controls});
         let _ = write_json(
             &(*value.app).root.join(".recording-diagnostics.json"),
             &report,
         );
+    }
+}
+
+pub(super) unsafe fn annotation_menu(hwnd: HWND) -> Result<()> {
+    unsafe {
+        let items = {
+            let value = &*data(hwnd);
+            value
+                .marks
+                .iter()
+                .enumerate()
+                .map(|(i, m)| {
+                    let name = if m.mosaic {
+                        "马赛克"
+                    } else {
+                        match m.mark.tool {
+                            Tool::Arrow => "箭头",
+                            Tool::Rect => "矩形",
+                            Tool::Text => "文字",
+                            _ => "画笔",
+                        }
+                    };
+                    (
+                        i,
+                        format!("{} · {}–{} 帧", name, m.range[0] + 1, m.range[1] + 1),
+                        value.selected == Some(i),
+                    )
+                })
+                .collect::<Vec<_>>()
+        };
+        let menu = CreatePopupMenu();
+        for (index, label, checked) in &items {
+            AppendMenuW(
+                menu,
+                MF_STRING | if *checked { MF_CHECKED } else { 0 },
+                5000 + index,
+                wide(label).as_ptr(),
+            );
+        }
+        if items.is_empty() {
+            AppendMenuW(menu, MF_STRING | MF_GRAYED, 1, wide("暂无标注").as_ptr());
+        }
+        let mut r = RECT::default();
+        GetWindowRect(GetDlgItem(hwnd, 308), &mut r);
+        let selected = TrackPopupMenu(
+            menu,
+            TPM_RETURNCMD | TPM_RIGHTBUTTON,
+            r.left,
+            r.bottom,
+            0,
+            hwnd,
+            null(),
+        );
+        DestroyMenu(menu);
+        if selected >= 5000 {
+            super::command(hwnd, selected as usize)?;
+        }
+        Ok(())
     }
 }
