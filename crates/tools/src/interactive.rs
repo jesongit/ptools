@@ -21,6 +21,17 @@ pub struct Invocation {
     pub region: Option<[i32; 4]>,
 }
 
+impl Invocation {
+    fn valid(&self) -> bool {
+        self.protocol_version == 2
+            && self.data_dir.is_absolute()
+            && (self.operation == "invoke"
+                || (self.operation == "prepare"
+                    && self.action == "capture"
+                    && self.region.is_none()))
+    }
+}
+
 pub fn read_invocations(hwnd: HWND) {
     let window = hwnd as usize;
     std::thread::spawn(move || {
@@ -37,9 +48,7 @@ pub fn read_invocations(hwnd: HWND) {
                 }
                 Ok(_) if bytes.len() <= 65536 && bytes.last() == Some(&b'\n') => {
                     if let Ok(request) = serde_json::from_slice::<Invocation>(&bytes)
-                        && request.protocol_version == 2
-                        && request.operation == "invoke"
-                        && request.data_dir.is_absolute()
+                        && request.valid()
                     {
                         let ptr = Box::into_raw(Box::new(request));
                         if unsafe { PostMessageW(window as HWND, WM_INVOKE, 0, ptr as isize) } == 0
@@ -60,4 +69,31 @@ pub fn read_invocations(hwnd: HWND) {
             }
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn prepare_is_limited_to_the_capture_action_without_a_region() {
+        let mut request = Invocation {
+            protocol_version: 2,
+            operation: "prepare".into(),
+            action: "capture".into(),
+            data_dir: std::env::temp_dir(),
+            region: None,
+        };
+        assert!(request.valid());
+        request.action = "pin".into();
+        assert!(!request.valid());
+        request.action = "capture".into();
+        request.region = Some([0, 0, 100, 100]);
+        assert!(!request.valid());
+        request.region = None;
+        request.operation = "unknown".into();
+        assert!(!request.valid());
+        request.operation = "prepare".into();
+        request.data_dir = "relative".into();
+        assert!(!request.valid());
+    }
 }

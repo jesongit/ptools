@@ -1086,6 +1086,7 @@ mod tests {
                 windows: HashSet::new(),
                 busy: false,
                 delayed: false,
+                keep_warm: false,
             };
             let owner = pin(
                 &mut state,

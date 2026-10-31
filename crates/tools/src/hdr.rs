@@ -17,7 +17,10 @@ use windows::{
         Graphics::{
             Direct3D::D3D_DRIVER_TYPE_HARDWARE,
             Direct3D11::*,
-            Dxgi::{Common::*, IDXGIDevice},
+            Dxgi::{
+                Common::*, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, DXGI_MEMORY_SEGMENT_GROUP_NON_LOCAL,
+                DXGI_QUERY_VIDEO_MEMORY_INFO, IDXGIAdapter3, IDXGIDevice, IDXGIDevice3,
+            },
         },
         System::WinRT::{
             Direct3D11::{CreateDirect3D11DeviceFromDXGIDevice, IDirect3DDxgiInterfaceAccess},
@@ -41,13 +44,121 @@ struct CaptureDevice {
     context: ID3D11DeviceContext,
     winrt: IDirect3DDevice,
 }
-// Retain the device only while this on-demand plugin process exists. Sessions,
+// Retain only the device and item metadata in the host-owned standby process. Sessions,
 // pools and frames still close after each sample; there is no background capture.
 thread_local! { static DEVICE: RefCell<Option<CaptureDevice>> = const { RefCell::new(None) }; }
+thread_local! {
+    static ITEMS: RefCell<Vec<(HMONITOR, RECT, GraphicsCaptureItem)>> = const { RefCell::new(Vec::new()) };
+    static ACTIVITY: RefCell<Activity> = RefCell::new(Activity::default());
+}
+#[derive(Default, serde::Serialize)]
+struct Activity {
+    devices_created: u64,
+    sessions_started: u64,
+    frames_received: u64,
+    active_sessions: u64,
+    prewarm_ms: Option<u64>,
+    prewarm_error: Option<String>,
+    last_capture_ms: Option<u64>,
+    idle_trims: u64,
+}
+pub(super) fn diagnostics() -> serde_json::Value {
+    let memory = DEVICE.with_borrow(|cache| -> Option<serde_json::Value> {
+        unsafe {
+            let dxgi: IDXGIDevice = cache.as_ref()?.device.cast().ok()?;
+            let adapter: IDXGIAdapter3 = dxgi.GetAdapter().ok()?.cast().ok()?;
+            let mut local = DXGI_QUERY_VIDEO_MEMORY_INFO::default();
+            let mut shared = DXGI_QUERY_VIDEO_MEMORY_INFO::default();
+            adapter
+                .QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &mut local)
+                .ok()?;
+            adapter
+                .QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_NON_LOCAL, &mut shared)
+                .ok()?;
+            Some(
+                serde_json::json!({"local_current_usage_bytes":local.CurrentUsage,
+            "non_local_current_usage_bytes":shared.CurrentUsage,"local_budget_bytes":local.Budget,
+            "scope":"DXGI per-process budget usage on the capture device adapter"}),
+            )
+        }
+    });
+    serde_json::json!({
+        "activity":ACTIVITY.with_borrow(|value| serde_json::to_value(value).unwrap()),
+        "cached_device":DEVICE.with_borrow(|value| value.is_some()),
+        "cached_items":ITEMS.with_borrow(|value| value.len()),
+        "adapter_memory":memory
+    })
+}
 pub(super) fn shutdown() {
     // Release COM/GPU objects while the message thread's apartment is alive,
     // rather than during thread-local destruction after CoUninitialize.
+    ITEMS.with_borrow_mut(Vec::clear);
+    OUTPUTS.with_borrow_mut(|cache| *cache = None);
     DEVICE.with_borrow_mut(|cache| *cache = None);
+}
+/// Keep the device while releasing the driver's deferred temporary allocations.
+/// Called once after the last window closes and the short idle grace period ends.
+pub(super) unsafe fn idle() {
+    DEVICE.with_borrow(|cache| {
+        if let Some(device) = cache {
+            device.context.ClearState();
+            device.context.Flush();
+            let _ = device.winrt.Trim();
+            if let Ok(dxgi) = device.device.cast::<IDXGIDevice3>() {
+                dxgi.Trim();
+            }
+            ACTIVITY.with_borrow_mut(|value| value.idle_trims += 1);
+        }
+    });
+}
+/// Prepares device and monitor metadata only. Never creates a frame pool or session.
+pub(super) unsafe fn prewarm() -> Result<(), String> {
+    let clock = Instant::now();
+    let result = (|| {
+        let displays = outputs()?;
+        if displays.is_empty() {
+            shutdown();
+        } else {
+            capture_device().map_err(|e| e.to_string())?;
+            for output in &displays {
+                capture_item(output).map_err(|e| e.to_string())?;
+            }
+        }
+        OUTPUTS.with_borrow_mut(|cache| *cache = Some((Instant::now(), displays)));
+        Ok(())
+    })();
+    if result.is_err() {
+        shutdown();
+    }
+    ACTIVITY.with_borrow_mut(|value| {
+        value.prewarm_ms = Some(clock.elapsed().as_millis() as u64);
+        value.prewarm_error = result.as_ref().err().cloned();
+    });
+    result
+}
+
+unsafe fn capture_item(output: &Output) -> windows::core::Result<GraphicsCaptureItem> {
+    ITEMS.with_borrow_mut(|cache| {
+        let same = |rect: &RECT| {
+            rect.left == output.rect.left
+                && rect.top == output.rect.top
+                && rect.right == output.rect.right
+                && rect.bottom == output.rect.bottom
+        };
+        if let Some((_, _, item)) = cache
+            .iter()
+            .find(|(monitor, rect, _)| *monitor == output.monitor && same(rect))
+        {
+            return Ok(item.clone());
+        }
+        let interop: IGraphicsCaptureItemInterop =
+            factory::<GraphicsCaptureItem, IGraphicsCaptureItemInterop>()?;
+        let item: GraphicsCaptureItem =
+            interop.CreateForMonitor(windows::Win32::Graphics::Gdi::HMONITOR(output.monitor))?;
+        cache.retain(|(monitor, _, _)| *monitor != output.monitor);
+        cache.push((output.monitor, output.rect, item.clone()));
+        Ok(item)
+    })
 }
 unsafe fn capture_device() -> windows::core::Result<CaptureDevice> {
     DEVICE.with_borrow_mut(|cache| {
@@ -77,6 +188,7 @@ unsafe fn capture_device() -> windows::core::Result<CaptureDevice> {
             winrt,
         };
         *cache = Some(created.clone());
+        ACTIVITY.with_borrow_mut(|value| value.devices_created += 1);
         Ok(created)
     })
 }
@@ -246,9 +358,12 @@ pub unsafe fn correct(image: &mut RgbaImage, region: RECT) -> Result<(), String>
     Ok(())
 }
 unsafe fn capture(output: &Output, region: RECT) -> Result<RgbaImage, String> {
+    let clock = Instant::now();
     let result = capture_inner(output, region);
+    ACTIVITY
+        .with_borrow_mut(|value| value.last_capture_ms = Some(clock.elapsed().as_millis() as u64));
     if result.is_err() {
-        DEVICE.with_borrow_mut(|cache| *cache = None);
+        shutdown();
     }
     result.map_err(|e| e.to_string())
 }
@@ -277,10 +392,7 @@ unsafe fn capture_inner(output: &Output, region: RECT) -> windows::core::Result<
         winrt,
     } = capture_device()?;
     stamp("device");
-    let interop: IGraphicsCaptureItemInterop =
-        factory::<GraphicsCaptureItem, IGraphicsCaptureItemInterop>()?;
-    let item: GraphicsCaptureItem =
-        interop.CreateForMonitor(windows::Win32::Graphics::Gdi::HMONITOR(output.monitor))?;
+    let item = capture_item(output)?;
     let pool = Direct3D11CaptureFramePool::CreateFreeThreaded(
         &winrt,
         DirectXPixelFormat::R16G16B16A16Float,
@@ -296,12 +408,17 @@ unsafe fn capture_inner(output: &Output, region: RECT) -> windows::core::Result<
         fn drop(&mut self) {
             let _ = self.0.Close();
             let _ = self.1.Close();
+            ACTIVITY.with_borrow_mut(|value| value.active_sessions = 0);
         }
     }
     let _session = Session(session.clone(), pool.clone());
     // Cursor compositing remains the screenshot plugin's existing export option.
     session.SetIsCursorCaptureEnabled(false)?;
     session.StartCapture()?;
+    ACTIVITY.with_borrow_mut(|value| {
+        value.sessions_started += 1;
+        value.active_sessions = 1;
+    });
     stamp("session");
     let start = Instant::now();
     let frame = loop {
@@ -316,7 +433,15 @@ unsafe fn capture_inner(output: &Output, region: RECT) -> windows::core::Result<
         }
         std::thread::sleep(Duration::from_millis(2));
     };
-    let surface = frame.Surface()?;
+    struct Frame(windows::Graphics::Capture::Direct3D11CaptureFrame);
+    impl Drop for Frame {
+        fn drop(&mut self) {
+            let _ = self.0.Close();
+        }
+    }
+    let frame = Frame(frame);
+    let surface = frame.0.Surface()?;
+    ACTIVITY.with_borrow_mut(|value| value.frames_received += 1);
     stamp("frame");
     let access: IDirect3DDxgiInterfaceAccess = surface.cast()?;
     let texture: ID3D11Texture2D = access.GetInterface()?;
@@ -373,7 +498,12 @@ unsafe fn capture_inner(output: &Output, region: RECT) -> windows::core::Result<
     }
     context.Unmap(&staging, 0);
     stamp("pixels");
-    frame.Close()?;
+    // Release surface references before returning the frame to WGC.
+    drop(staging);
+    drop(texture);
+    drop(access);
+    drop(surface);
+    drop(frame);
     drop(_session);
     stamp("close");
     Ok(image)

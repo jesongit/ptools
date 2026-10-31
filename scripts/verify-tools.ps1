@@ -104,14 +104,18 @@ try {
     Wait-For { $script:hostWindow=@([ToolsWin]::Windows($gui.Id,'', $false) | Where-Object { [ToolsWin]::GetDlgItem($_,201) -ne [IntPtr]::Zero })[0]; $hostWindow -ne $null }
     Wait-For { Test-Path -LiteralPath (Join-Path $dataRoot 'index.json') }
     Start-Sleep -Milliseconds 400
-    Check (@(Get-CimInstance Win32_Process -Filter "ParentProcessId=$($gui.Id) AND Name='ptools-capture.exe'").Count -eq 0) 'Capture never runs during host indexing'
+    Wait-For { $script:prepared=Get-CimInstance Win32_Process -Filter "ParentProcessId=$($gui.Id) AND Name='ptools-capture.exe'"; $null -ne $prepared }
+    $controller=@([ToolsWin]::Windows($prepared.ProcessId,'ptools.capture.controller',$false))[0]
+    [void][ToolsWin]::Send($controller,0x8017,[IntPtr]0,[IntPtr]0)
+    $ready=Get-Content (Join-Path $captureRoot '.capture-diagnostics.json') -Raw|ConvertFrom-Json
+    Check ($ready.keep_warm -and $ready.hdr.activity.sessions_started -eq 0 -and $ready.hdr.activity.frames_received -eq 0) 'Host prepares capture without starting any capture session'
     $results.host_before_tools=Memory $gui
     $watch=[Diagnostics.Stopwatch]::StartNew()
     [void][ToolsWin]::PostMessage($hostWindow,0x0312,[IntPtr]1000,[IntPtr]::Zero)
     Wait-For { $script:record=Get-CimInstance Win32_Process -Filter "ParentProcessId=$($gui.Id) AND Name='ptools-capture.exe'"; $null -ne $record }
     $child=[Diagnostics.Process]::GetProcessById($record.ProcessId); $owned.Add($child)
     Wait-For { $script:overlay=@([ToolsWin]::Windows($child.Id,'ptools.capture.view',$true))[0]; $overlay -ne $null }
-    $results.capture_cold_visible_ms=[Math]::Round($watch.Elapsed.TotalMilliseconds,2)
+    $results.capture_prepared_visible_ms=[Math]::Round($watch.Elapsed.TotalMilliseconds,2)
     # Select 600x300; annotations are drawn into this native surface.
     [void][ToolsWin]::Send($overlay,0x0201,[IntPtr]1,[IntPtr](100 -bor (100 -shl 16)))
     [void][ToolsWin]::Send($overlay,0x0200,[IntPtr]1,[IntPtr](700 -bor (400 -shl 16)))
@@ -119,7 +123,8 @@ try {
     Snapshot $overlay 'capture.png'
     $results.capture_active=Memory $child
     [void][ToolsWin]::PostMessage($overlay,0x0010,[IntPtr]::Zero,[IntPtr]::Zero)
-    Check ($child.WaitForExit(5000)) 'Last capture window closes and process exits'
+    Wait-For { @([ToolsWin]::Windows($child.Id,'ptools.capture.view',$true)).Count -eq 0 }
+    Check (-not $child.HasExited) 'Last capture window closes and prepared process stays idle'
     # Invoke history through the same host; double-click opens a pin in the same child.
     [void][ToolsWin]::PostMessage($hostWindow,0x0312,[IntPtr]1002,[IntPtr]::Zero)
     Wait-For { $script:record=Get-CimInstance Win32_Process -Filter "ParentProcessId=$($gui.Id) AND Name='ptools-capture.exe'"; $null -ne $record }
@@ -135,7 +140,8 @@ try {
     Wait-For { @([ToolsWin]::Windows($child.Id,'ptools.capture.view',$true)).Count -eq 3 }
     Check (@(Get-CimInstance Win32_Process -Filter "ParentProcessId=$($gui.Id) AND Name='ptools-capture.exe'").Count -eq 1) 'Multiple actions and pins reuse one process'
     foreach($h in [ToolsWin]::Windows($child.Id,'ptools.capture.view',$true)) { [void][ToolsWin]::PostMessage($h,0x0010,[IntPtr]::Zero,[IntPtr]::Zero) }
-    Check ($child.WaitForExit(5000)) 'Closing all history and pin windows leaves no resident child'
+    Wait-For { @([ToolsWin]::Windows($child.Id,'ptools.capture.view',$true)).Count -eq 0 }
+    Check (-not $child.HasExited) 'Closing all history and pin windows returns the prepared process to standby'
     # Settings use ordinary native fields; cancel avoids changing credentials or configuration.
     $tool=Start-Tool $capture @('--interactive') -Interactive; $owned.Add($tool)
     Send-Invocation $tool 'settings' $captureRoot

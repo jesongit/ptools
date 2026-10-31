@@ -108,6 +108,8 @@
 {"protocol_version":2,"operation":"invoke","action":"open","data_dir":"C:\\Users\\user\\AppData\\Roaming\\ptools\\plugin-data\\example-tool"}
 ```
 
+随包截图插件例外支持宿主内部的 `operation: "prepare"`：仅允许已声明的 `capture` 动作，不允许 `region`。该调用在子进程预热设备，空闲不抓帧；准备后的截图进程在最后一个窗口关闭后保持待命。普通插件及独立命令行调用不受影响。`stdin` 关闭、停用、卸载及宿主退出继续回收截图进程。`WM_APP+23` 仅在验收工具显式请求时向插件数据目录写入 `.capture-diagnostics.json`，记录预热耗时、缓存和会话/帧计数，不含图像或周期写盘。
+
 同一插件的后续动作写入相同进程。没有 stdout 返回值要求；工具应处理多个调用，在全部窗口关闭后主动退出。stdin 关闭表示宿主退出。宿主通过 Job Object 管理进程树，在停用、卸载或退出时回收。数据目录为绝对路径，独立于插件可执行文件目录；卸载程序文件后保留个人数据。
 
 `hotkey` 是可选默认值。宿主设置 `plugin_hotkeys` 中以 `插件ID:动作ID` 覆盖，可设空字符串取消注册。热键支持 Ctrl、Alt、Shift、Win 与一个字母、数字或 Space；注册失败保留搜索入口。

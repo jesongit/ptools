@@ -32,12 +32,37 @@ impl Sessions {
         action: &str,
         region: Option<[i32; 4]>,
     ) -> Result<()> {
+        self.send(paths, settings, id, action, region, "invoke")
+    }
+
+    pub fn prepare_capture(&mut self, paths: &Paths, settings: &Settings) -> Result<()> {
+        if let Some(session) = self.0.get_mut("capture")
+            && session
+                .child
+                .try_wait()
+                .map_err(|e| e.to_string())?
+                .is_none()
+        {
+            return Ok(());
+        }
+        self.send(paths, settings, "capture", "capture", None, "prepare")
+    }
+
+    fn send(
+        &mut self,
+        paths: &Paths,
+        settings: &Settings,
+        id: &str,
+        action: &str,
+        region: Option<[i32; 4]>,
+        operation: &str,
+    ) -> Result<()> {
         if settings.disabled_plugins.contains(id) {
             return Err("插件已停用".into());
         }
         let plugin = load_plugin(&paths.plugins.join(id))?;
         let exe = interactive_executable(&plugin, action)?;
-        let mut request = serde_json::json!({"protocol_version":2,"operation":"invoke","action":action,"data_dir":paths.root.join("plugin-data").join(id)});
+        let mut request = serde_json::json!({"protocol_version":2,"operation":operation,"action":action,"data_dir":paths.root.join("plugin-data").join(id)});
         if let Some(region) = region {
             request["region"] = serde_json::json!(region);
         }
@@ -78,6 +103,39 @@ impl Sessions {
                     );
                 }
                 self.0.insert(id.to_owned(), Session { child, _job: job });
+                if id == "capture" && operation == "invoke" {
+                    let mut prepare = serde_json::to_vec(&serde_json::json!({
+                        "protocol_version":2,"operation":"prepare","action":"capture",
+                        "data_dir":paths.root.join("plugin-data").join(id)
+                    }))
+                    .map_err(|e| e.to_string())?;
+                    prepare.push(b'\n');
+                    if let Err(error) = self
+                        .0
+                        .get_mut(id)
+                        .unwrap()
+                        .child
+                        .stdin
+                        .as_mut()
+                        .unwrap()
+                        .write_all(&prepare)
+                    {
+                        self.stop(id);
+                        if attempt == 1 {
+                            return Err(format!("插件无法接收预热请求：{error}"));
+                        }
+                        continue;
+                    }
+                }
+            }
+            if operation == "invoke" {
+                // Startup prewarming's foreground grant expires on later user input.
+                // Renew it for each real action dispatched to the resident worker.
+                unsafe {
+                    windows_sys::Win32::UI::WindowsAndMessaging::AllowSetForegroundWindow(
+                        self.0.get(id).unwrap().child.id(),
+                    );
+                }
             }
             let result = self
                 .0

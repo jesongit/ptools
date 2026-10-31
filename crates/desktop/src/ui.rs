@@ -433,6 +433,17 @@ unsafe fn sync_plugin_hotkeys(hwnd: HWND) {
         UnregisterHotKey(hwnd, id);
     }
     let (plugins, _) = discover_plugins(&(*s).paths.plugins);
+    let capture_enabled = plugins.iter().any(|plugin| {
+        plugin.manifest.id == "capture"
+            && !(*s).settings.disabled_plugins.contains("capture")
+            && interactive_executable(plugin, "capture").is_ok()
+    });
+    if capture_enabled {
+        // Device preparation happens inside the owned child, never on this UI thread.
+        let _ = (*s).sessions.prepare_capture(&(*s).paths, &(*s).settings);
+    } else {
+        (*s).sessions.stop("capture");
+    }
     let gesture_enabled = plugins.iter().any(|plugin| {
         plugin.manifest.id == "capture"
             && !(*s).settings.disabled_plugins.contains("capture")

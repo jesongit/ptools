@@ -91,6 +91,7 @@ struct App {
     windows: HashSet<usize>,
     busy: bool,
     delayed: bool,
+    keep_warm: bool,
 }
 type Frames = Box<dyn Iterator<Item = image::ImageResult<image::Frame>>>;
 struct Animation {
@@ -2530,7 +2531,10 @@ unsafe fn history(state: &mut App) -> Result<()> {
 
 pub fn run(initial: Option<Invocation>, smoke: bool) -> Result<()> {
     unsafe {
-        windows_sys::Win32::System::Com::CoInitializeEx(null(), 0);
+        windows::Win32::System::WinRT::RoInitialize(
+            windows::Win32::System::WinRT::RO_INIT_MULTITHREADED,
+        )
+        .map_err(|e| e.to_string())?;
         SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         let module = GetModuleHandleW(null());
         let class = wide("ptools.capture.controller");
@@ -2548,6 +2552,7 @@ pub fn run(initial: Option<Invocation>, smoke: bool) -> Result<()> {
             windows: HashSet::new(),
             busy: false,
             delayed: false,
+            keep_warm: false,
         });
         let hwnd = CreateWindowExW(
             0,
@@ -2622,7 +2627,7 @@ pub fn run(initial: Option<Invocation>, smoke: bool) -> Result<()> {
         }
         DestroyWindow(hwnd);
         crate::hdr::shutdown();
-        windows_sys::Win32::System::Com::CoUninitialize();
+        windows::Win32::System::WinRT::RoUninitialize();
         Ok(())
     }
 }
@@ -2647,6 +2652,7 @@ unsafe extern "system" fn controller_proc(
                 return 0;
             }
             let request = Box::from_raw(l as *mut Invocation);
+            KillTimer(hwnd, 5);
             (*state).busy = true;
             let result = (|| -> Result<()> {
                 if (*state).root != request.data_dir {
@@ -2659,6 +2665,10 @@ unsafe extern "system" fn controller_proc(
                     if let Some(key) = crate::translation::load_key(&(*state).root) {
                         (*state).settings.translation.api_key = key;
                     }
+                }
+                if request.operation == "prepare" {
+                    (*state).keep_warm = true;
+                    return crate::hdr::prewarm();
                 }
                 match request.action.as_str() {
                     "capture" => capture(&mut *state, false, false),
@@ -2688,7 +2698,9 @@ unsafe extern "system" fn controller_proc(
                     _ => Err("未知截图动作".into()),
                 }
             })();
-            if let Err(e) = result {
+            if let Err(e) = result
+                && request.operation != "prepare"
+            {
                 alert(hwnd, &e);
             }
             (*state).busy = false;
@@ -2697,14 +2709,36 @@ unsafe extern "system" fn controller_proc(
         }
         WM_IDLE => {
             if !(*state).busy && !(*state).delayed && (*state).windows.is_empty() {
-                SetTimer(hwnd, 5, 150, None);
+                SetTimer(hwnd, 5, if (*state).keep_warm { 2000 } else { 150 }, None);
             }
             return 0;
         }
         WM_TIMER if w == 5 => {
             KillTimer(hwnd, 5);
             if !(*state).busy && !(*state).delayed && (*state).windows.is_empty() {
-                PostQuitMessage(0);
+                if (*state).keep_warm {
+                    GdiFlush();
+                    crate::hdr::idle();
+                } else {
+                    PostQuitMessage(0);
+                }
+            }
+            return 0;
+        }
+        WM_DISPLAYCHANGE => {
+            crate::hdr::shutdown();
+            if (*state).keep_warm {
+                let _ = crate::hdr::prewarm();
+            }
+            return 0;
+        }
+        // Explicit native acceptance probe only; no periodic diagnostics or disk writes.
+        message if message == WM_APP + 23 => {
+            let value = serde_json::json!({"version":env!("CARGO_PKG_VERSION"),
+                "keep_warm":(*state).keep_warm,"open_windows":(*state).windows.len(),
+                "busy":(*state).busy,"delayed":(*state).delayed,"hdr":crate::hdr::diagnostics()});
+            if !(*state).root.as_os_str().is_empty() {
+                let _ = write_json(&(*state).root.join(".capture-diagnostics.json"), &value);
             }
             return 0;
         }
@@ -4403,6 +4437,7 @@ mod tests {
                 windows: HashSet::new(),
                 busy: false,
                 delayed: false,
+                keep_warm: false,
             };
             let first = pin(
                 &mut state,
@@ -4496,6 +4531,7 @@ mod tests {
                 windows: HashSet::new(),
                 busy: false,
                 delayed: false,
+                keep_warm: false,
             };
             let mut data = empty_view(RgbaImage::from_pixel(1000, 700, Rgba([245, 245, 245, 255])));
             data.screen = Some(RECT {
@@ -4584,6 +4620,7 @@ mod tests {
                 windows: HashSet::new(),
                 busy: false,
                 delayed: false,
+                keep_warm: false,
             };
             let hwnd = pin(
                 &mut state,
@@ -4690,6 +4727,7 @@ mod tests {
                 windows: HashSet::new(),
                 busy: false,
                 delayed: false,
+                keep_warm: false,
             };
             let mut data = empty_view(RgbaImage::new(500, 300));
             data.app = &mut state;
@@ -4762,6 +4800,7 @@ mod tests {
                 windows: HashSet::new(),
                 busy: false,
                 delayed: false,
+                keep_warm: false,
             };
             let mut data = empty_view(RgbaImage::from_fn(1000, 700, |x, y| {
                 Rgba([(x % 251) as u8, (y % 251) as u8, 180, 255])
@@ -4900,6 +4939,7 @@ mod tests {
                 windows: HashSet::new(),
                 busy: false,
                 delayed: false,
+                keep_warm: false,
             };
             let desktop = [
                 GetSystemMetrics(SM_CXVIRTUALSCREEN),
@@ -5152,6 +5192,7 @@ mod tests {
                 windows: HashSet::new(),
                 busy: false,
                 delayed: false,
+                keep_warm: false,
             };
             let mut data = empty_view(RgbaImage::from_pixel(1000, 700, Rgba([255, 255, 255, 255])));
             data.app = &mut state;
