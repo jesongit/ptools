@@ -1,0 +1,1684 @@
+{
+  "release_tag": "v0.3.4",
+  "confirmed_visual_baseline": "ptools 0.2.6 / capture 0.2.5; unchanged",
+  "source_base_commit": "b0a203caf89103afea450c55f13c4f2950d3ffdd",
+  "source_dirty": true,
+  "source_files": {
+    "Cargo.toml": "81faf7596d21001e0872a2fdc0dad485fa3d144bd778343735bea46be7bf1554",
+    "Cargo.lock": "7787dbd616c31739bebd2906e48f81fba9e5c6b006304a93c70e71a36b97f758",
+    "crates/desktop/Cargo.toml": "103dfca6eab20f387f817ed7868271249e5256fdf79d385af0bd4308c8d84b61",
+    "crates/desktop/src/app_shell.rs": "921e17359b3ab50bc9285b7ae926a28a78ab37da16668225e5ca32734c2623b6",
+    "crates/desktop/src/ui.rs": "031ddfa8cae975f97e63528ecc8c3344f103036c51457c601c6280edc5b65745",
+    "crates/desktop/src/ui/modern.rs": "1e0591d92e6be161365d39bbf02ceee71a937bfde5c263c708792b7cc10cfe84",
+    "crates/tools/src/capture/recording.rs": "a929f7e0cd9f0757ebaee0c2ea195222980745c33c2cfc494a3398151fdf7c09",
+    "crates/tools/src/capture/recording/ui.rs": "788cfd790ec8cb95449fc7bd3e0494fd706ce3a985bd072817124b7f721fe662",
+    "plugins/capture/plugin.json": "b092a300deaebeb666d833ec431e211f159d18dcac760e83bee2548175f1cdf8",
+    "scripts/verify-app-actions.ps1": "4c357dc44e1daba44c227765484599fcd8a34149c009d0a809cf693f7b91fe98",
+    "scripts/verify-recording.ps1": "0edfdfa281b3ba819a9ccf2dc527677bdc63237f0ee4f01ebbab4bceb9934faa"
+  },
+  "os": "Windows-11-10.0.26200-SP0",
+  "app_actions": {
+    "status": "passed",
+    "daily": false,
+    "baseline": false,
+    "checks": [
+      {
+        "passed": true,
+        "evidence": null,
+        "name": "Real application index refresh"
+      },
+      {
+        "passed": true,
+        "evidence": null,
+        "name": "Captured target is visible"
+      },
+      {
+        "passed": true,
+        "evidence": null,
+        "name": "First context waits for actual native capabilities"
+      },
+      {
+        "passed": true,
+        "evidence": {
+          "dpi": 168,
+          "work_area": {
+            "Location": {
+              "IsEmpty": true,
+              "X": 0,
+              "Y": 0
+            },
+            "Size": {
+              "IsEmpty": false,
+              "Width": 3840,
+              "Height": 2076
+            },
+            "X": 0,
+            "Y": 0,
+            "Width": 3840,
+            "Height": 2076,
+            "Left": 0,
+            "Top": 0,
+            "Right": 3840,
+            "Bottom": 2076,
+            "IsEmpty": false
+          },
+          "bounds": {
+            "Left": 200,
+            "Top": 1100,
+            "Right": 1530,
+            "Bottom": 1895
+          }
+        },
+        "name": "Launcher fits actual monitor"
+      },
+      {
+        "passed": true,
+        "evidence": null,
+        "name": "Captured target is visible"
+      },
+      {
+        "passed": true,
+        "evidence": {
+          "dpi": 168,
+          "actions": [
+            {
+              "text": "启动应用\tEnter",
+              "id": 410
+            },
+            {
+              "text": "以管理员身份运行\tCtrl+Enter",
+              "id": 411
+            },
+            {
+              "text": "卸载应用…",
+              "id": 412
+            }
+          ]
+        },
+        "name": "Terminal native action labels"
+      },
+      {
+        "passed": true,
+        "evidence": [
+          {
+            "text": "启动应用\tEnter",
+            "id": 410
+          },
+          {
+            "text": "以管理员身份运行\tCtrl+Enter",
+            "id": 411
+          },
+          {
+            "text": "卸载应用…",
+            "id": 412
+          }
+        ],
+        "name": "Native packaged admin action and Ctrl+Enter available"
+      },
+      {
+        "passed": true,
+        "evidence": null,
+        "name": "Captured target is visible"
+      },
+      {
+        "passed": true,
+        "evidence": null,
+        "name": "Context cancellation retains launcher"
+      },
+      {
+        "passed": true,
+        "evidence": null,
+        "name": "Captured target is visible"
+      },
+      {
+        "passed": true,
+        "evidence": null,
+        "name": "Uninstall No button available; cancellation only"
+      },
+      {
+        "passed": true,
+        "evidence": null,
+        "name": "Cancelled uninstall retains launcher"
+      },
+      {
+        "passed": true,
+        "evidence": null,
+        "name": "Traditional path location and copy preserved"
+      },
+      {
+        "passed": true,
+        "evidence": null,
+        "name": "Captured target is visible"
+      },
+      {
+        "passed": true,
+        "evidence": null,
+        "name": "Captured target is visible"
+      },
+      {
+        "passed": true,
+        "evidence": {
+          "dpi": 96,
+          "work_area": {
+            "Location": {
+              "IsEmpty": false,
+              "X": 3840,
+              "Y": 535
+            },
+            "Size": {
+              "IsEmpty": false,
+              "Width": 1920,
+              "Height": 1032
+            },
+            "X": 3840,
+            "Y": 535,
+            "Width": 1920,
+            "Height": 1032,
+            "Left": 3840,
+            "Top": 535,
+            "Right": 5760,
+            "Bottom": 1567,
+            "IsEmpty": false
+          },
+          "bounds": {
+            "Left": 4040,
+            "Top": 675,
+            "Right": 4800,
+            "Bottom": 1129
+          }
+        },
+        "name": "Launcher fits actual monitor"
+      },
+      {
+        "passed": true,
+        "evidence": null,
+        "name": "Captured target is visible"
+      },
+      {
+        "passed": true,
+        "evidence": {
+          "dpi": 96,
+          "actions": [
+            {
+              "text": "启动应用\tEnter",
+              "id": 410
+            },
+            {
+              "text": "以管理员身份运行\tCtrl+Enter",
+              "id": 411
+            },
+            {
+              "text": "卸载应用…",
+              "id": 412
+            }
+          ]
+        },
+        "name": "Terminal native action labels"
+      },
+      {
+        "passed": true,
+        "evidence": [
+          {
+            "text": "启动应用\tEnter",
+            "id": 410
+          },
+          {
+            "text": "以管理员身份运行\tCtrl+Enter",
+            "id": 411
+          },
+          {
+            "text": "卸载应用…",
+            "id": 412
+          }
+        ],
+        "name": "Native packaged admin action and Ctrl+Enter available"
+      },
+      {
+        "passed": true,
+        "evidence": null,
+        "name": "Captured target is visible"
+      },
+      {
+        "passed": true,
+        "evidence": null,
+        "name": "Context cancellation retains launcher"
+      },
+      {
+        "passed": true,
+        "evidence": null,
+        "name": "Captured target is visible"
+      },
+      {
+        "passed": true,
+        "evidence": null,
+        "name": "Uninstall No button available; cancellation only"
+      },
+      {
+        "passed": true,
+        "evidence": null,
+        "name": "Cancelled uninstall retains launcher"
+      },
+      {
+        "passed": true,
+        "evidence": null,
+        "name": "Traditional path location and copy preserved"
+      },
+      {
+        "passed": true,
+        "evidence": null,
+        "name": "Captured target is visible"
+      },
+      {
+        "passed": true,
+        "evidence": null,
+        "name": "Captured target is visible"
+      },
+      {
+        "passed": true,
+        "evidence": null,
+        "name": "Windows Terminal remains installed"
+      }
+    ],
+    "frames": [
+      "cold-context.png",
+      "terminal-168.png",
+      "context-168.png",
+      "uninstall-confirm-168.png",
+      "traditional-168.png",
+      "tray-168.png",
+      "terminal-96.png",
+      "context-96.png",
+      "uninstall-confirm-96.png",
+      "traditional-96.png",
+      "tray-96.png"
+    ],
+    "limits": [
+      "Real installed Windows Terminal; elevated launch and Windows uninstall are not invoked.",
+      "Uninstall is cancelled at ptools confirmation. Native menu availability is verified separately without invocation."
+    ],
+    "runtime": {
+      "worktree": [
+        " M Cargo.lock",
+        " M Cargo.toml",
+        " M DESIGN.md",
+        " M PRODUCT.md",
+        " M README.md",
+        " M THIRD_PARTY_NOTICES.txt",
+        " M crates/desktop/Cargo.toml",
+        " M crates/desktop/src/main.rs",
+        " M crates/desktop/src/ui.rs",
+        " M crates/desktop/src/ui/modern.rs",
+        " M crates/tools/src/capture/recording.rs",
+        " M crates/tools/src/capture/recording/ui.rs",
+        " M docs/updating.md",
+        " M plugins/capture/plugin.json",
+        " M scripts/verify-recording.ps1",
+        "?? crates/desktop/src/app_shell.rs",
+        "?? docs/releases/v0.3.4.md",
+        "?? scripts/verify-app-actions.ps1"
+      ],
+      "git_head": "b0a203caf89103afea450c55f13c4f2950d3ffdd",
+      "data": "D:\\code\\ptools\\artifacts\\app-actions-20261101-123815\\host-data",
+      "sha256": "387CB80DAB0363AC6D2C87CAA03A59904BFA7C5265C81806EAB4918133B2000F",
+      "exe": "D:\\code\\ptools\\dist\\release-0.3.4\\ptools\\ptools.exe",
+      "pid": 25188,
+      "version": "0.3.4"
+    }
+  },
+  "before_app_actions": {
+    "status": "passed",
+    "daily": false,
+    "baseline": true,
+    "checks": [
+      {
+        "passed": true,
+        "evidence": null,
+        "name": "Real application index refresh"
+      },
+      {
+        "passed": true,
+        "evidence": {
+          "bounds": {
+            "Left": 200,
+            "Top": 1100,
+            "Right": 1530,
+            "Bottom": 1895
+          },
+          "dpi": 168,
+          "work_area": {
+            "Location": {
+              "IsEmpty": true,
+              "X": 0,
+              "Y": 0
+            },
+            "Size": {
+              "IsEmpty": false,
+              "Width": 3840,
+              "Height": 2076
+            },
+            "X": 0,
+            "Y": 0,
+            "Width": 3840,
+            "Height": 2076,
+            "Left": 0,
+            "Top": 0,
+            "Right": 3840,
+            "Bottom": 2076,
+            "IsEmpty": false
+          }
+        },
+        "name": "Launcher fits actual monitor"
+      },
+      {
+        "passed": true,
+        "evidence": null,
+        "name": "Captured target is visible"
+      },
+      {
+        "passed": true,
+        "evidence": {
+          "actions": [
+            {
+              "id": 410,
+              "text": "启动应用\tEnter"
+            }
+          ],
+          "dpi": 168
+        },
+        "name": "Terminal native action labels"
+      },
+      {
+        "passed": true,
+        "evidence": {
+          "bounds": {
+            "Left": 4040,
+            "Top": 675,
+            "Right": 4800,
+            "Bottom": 1129
+          },
+          "dpi": 96,
+          "work_area": {
+            "Location": {
+              "IsEmpty": false,
+              "X": 3840,
+              "Y": 535
+            },
+            "Size": {
+              "IsEmpty": false,
+              "Width": 1920,
+              "Height": 1032
+            },
+            "X": 3840,
+            "Y": 535,
+            "Width": 1920,
+            "Height": 1032,
+            "Left": 3840,
+            "Top": 535,
+            "Right": 5760,
+            "Bottom": 1567,
+            "IsEmpty": false
+          }
+        },
+        "name": "Launcher fits actual monitor"
+      },
+      {
+        "passed": true,
+        "evidence": null,
+        "name": "Captured target is visible"
+      },
+      {
+        "passed": true,
+        "evidence": {
+          "actions": [
+            {
+              "id": 410,
+              "text": "启动应用\tEnter"
+            }
+          ],
+          "dpi": 96
+        },
+        "name": "Terminal native action labels"
+      },
+      {
+        "passed": true,
+        "evidence": null,
+        "name": "Windows Terminal remains installed"
+      }
+    ],
+    "frames": [
+      "terminal-168.png",
+      "terminal-96.png"
+    ],
+    "limits": [
+      "Real installed Windows Terminal; elevated launch and Windows uninstall are not invoked.",
+      "Uninstall is cancelled at ptools confirmation. Native menu availability is verified separately without invocation."
+    ],
+    "runtime": {
+      "worktree": [
+        " M Cargo.lock",
+        " M Cargo.toml",
+        " M DESIGN.md",
+        " M PRODUCT.md",
+        " M README.md",
+        " M crates/desktop/Cargo.toml",
+        " M crates/desktop/src/main.rs",
+        " M crates/desktop/src/ui.rs",
+        " M crates/desktop/src/ui/modern.rs",
+        " M crates/tools/src/capture/recording.rs",
+        " M crates/tools/src/capture/recording/ui.rs",
+        " M docs/updating.md",
+        " M plugins/capture/plugin.json",
+        " M scripts/verify-recording.ps1",
+        "?? crates/desktop/src/app_shell.rs",
+        "?? docs/releases/v0.3.4.md",
+        "?? scripts/verify-app-actions.ps1"
+      ],
+      "data": "D:\\code\\ptools\\artifacts\\app-actions-20261101-121720\\host-data",
+      "exe": "D:\\code\\ptools\\dist\\release-0.3.3\\ptools\\ptools.exe",
+      "pid": 36600,
+      "git_head": "b0a203caf89103afea450c55f13c4f2950d3ffdd",
+      "version": "0.3.3",
+      "sha256": "72ED776C3CD4B14ECF5BC6448509F5971DADDEBEBD7398CA118ED6E5CA0250E3"
+    }
+  },
+  "recording_cases": {
+    "168": {
+      "case": "D:\\code\\ptools\\artifacts\\recording-20261101-123047",
+      "pid": 51392,
+      "exe": "D:\\code\\ptools\\dist\\release-0.3.4\\ptools\\plugins\\capture\\ptools-capture.exe",
+      "version": "0.3.4",
+      "sha256": "34C361FEB05BB7E68D02039970CF17E81DD8D326382055EAA1D808D4F5C51949",
+      "editor_state": {
+        "capture": {
+          "audio": {
+            "sources": [
+              {
+                "channels": 2,
+                "device_frames": 189120,
+                "peak": 0.3241434693336487,
+                "rate": 48000
+              },
+              {
+                "channels": 2,
+                "device_frames": 188160,
+                "peak": 0.00026391149731352925,
+                "rate": 48000
+              }
+            ],
+            "written_frames": 192000
+          },
+          "capture": {
+            "activity": {
+              "active_sessions": 0,
+              "devices_created": 1,
+              "frames_received": 53,
+              "idle_trims": 2,
+              "last_capture_ms": null,
+              "prewarm_error": null,
+              "prewarm_ms": null,
+              "sessions_started": 2
+            },
+            "adapter_memory": null,
+            "cached_device": false,
+            "cached_items": 0
+          }
+        },
+        "client": [
+          1505,
+          1033
+        ],
+        "clip": {
+          "audio": true,
+          "directory": "D:\\code\\ptools\\artifacts\\recording-20261101-123047\\data\\recordings\\1793507449571111900-51392",
+          "frames": 60,
+          "height": 430,
+          "width": 820
+        },
+        "controls": [
+          {
+            "bounds": [
+              57,
+              1988,
+              113,
+              2044
+            ],
+            "enabled": true,
+            "id": 201,
+            "label": "重新录制",
+            "visible": true
+          },
+          {
+            "bounds": [
+              29,
+              1043,
+              30,
+              1044
+            ],
+            "enabled": true,
+            "id": 202,
+            "label": "当前屏幕",
+            "visible": false
+          },
+          {
+            "bounds": [
+              29,
+              1043,
+              30,
+              1044
+            ],
+            "enabled": true,
+            "id": 205,
+            "label": "开始录制",
+            "visible": false
+          },
+          {
+            "bounds": [
+              29,
+              1043,
+              30,
+              1044
+            ],
+            "enabled": true,
+            "id": 206,
+            "label": "上次录制",
+            "visible": false
+          },
+          {
+            "bounds": [
+              246,
+              1054,
+              302,
+              1110
+            ],
+            "enabled": false,
+            "id": 210,
+            "label": "暂停",
+            "visible": false
+          },
+          {
+            "bounds": [
+              316,
+              1054,
+              372,
+              1110
+            ],
+            "enabled": true,
+            "id": 211,
+            "label": "结束",
+            "visible": false
+          },
+          {
+            "bounds": [
+              57,
+              1924,
+              113,
+              1981
+            ],
+            "enabled": true,
+            "id": 400,
+            "label": "播放",
+            "visible": true
+          },
+          {
+            "bounds": [
+              988,
+              1992,
+              1075,
+              2044
+            ],
+            "enabled": true,
+            "id": 402,
+            "label": "GIF",
+            "visible": true
+          },
+          {
+            "bounds": [
+              1079,
+              1992,
+              1166,
+              2044
+            ],
+            "enabled": true,
+            "id": 403,
+            "label": "MP4",
+            "visible": true
+          },
+          {
+            "bounds": [
+              1187,
+              1988,
+              1338,
+              2048
+            ],
+            "enabled": true,
+            "id": 404,
+            "label": "复制",
+            "visible": true
+          },
+          {
+            "bounds": [
+              1359,
+              1988,
+              1506,
+              2048
+            ],
+            "enabled": true,
+            "id": 405,
+            "label": "保存…",
+            "visible": true
+          },
+          {
+            "bounds": [
+              170,
+              1212,
+              253,
+              1268
+            ],
+            "enabled": true,
+            "id": 407,
+            "label": "整段",
+            "visible": false
+          },
+          {
+            "bounds": [
+              82,
+              1593,
+              138,
+              1649
+            ],
+            "enabled": true,
+            "id": 308,
+            "label": "标注列表",
+            "visible": true
+          },
+          {
+            "bounds": [
+              29,
+              1043,
+              30,
+              1044
+            ],
+            "enabled": true,
+            "id": 203,
+            "label": "电脑声音",
+            "visible": false
+          },
+          {
+            "bounds": [
+              29,
+              1043,
+              30,
+              1044
+            ],
+            "enabled": true,
+            "id": 204,
+            "label": "麦克风",
+            "visible": false
+          },
+          {
+            "bounds": [
+              82,
+              1145,
+              138,
+              1201
+            ],
+            "enabled": true,
+            "id": 300,
+            "label": "选择 · V",
+            "visible": true
+          },
+          {
+            "bounds": [
+              82,
+              1257,
+              138,
+              1313
+            ],
+            "enabled": true,
+            "id": 301,
+            "label": "箭头 · A",
+            "visible": true
+          },
+          {
+            "bounds": [
+              82,
+              1201,
+              138,
+              1257
+            ],
+            "enabled": true,
+            "id": 302,
+            "label": "矩形 · R",
+            "visible": true
+          },
+          {
+            "bounds": [
+              82,
+              1313,
+              138,
+              1369
+            ],
+            "enabled": true,
+            "id": 303,
+            "label": "文字 · T",
+            "visible": true
+          },
+          {
+            "bounds": [
+              82,
+              1369,
+              138,
+              1425
+            ],
+            "enabled": true,
+            "id": 304,
+            "label": "画笔 · P",
+            "visible": true
+          },
+          {
+            "bounds": [
+              82,
+              1425,
+              138,
+              1481
+            ],
+            "enabled": true,
+            "id": 305,
+            "label": "固定区域马赛克 · M",
+            "visible": true
+          },
+          {
+            "bounds": [
+              82,
+              1481,
+              138,
+              1537
+            ],
+            "enabled": true,
+            "id": 306,
+            "label": "撤销 · Ctrl+Z",
+            "visible": true
+          },
+          {
+            "bounds": [
+              82,
+              1537,
+              138,
+              1593
+            ],
+            "enabled": true,
+            "id": 307,
+            "label": "重做 · Ctrl+Y",
+            "visible": true
+          },
+          {
+            "bounds": [
+              184,
+              1278,
+              240,
+              1334
+            ],
+            "enabled": true,
+            "id": 320,
+            "label": "标注颜色 1",
+            "visible": false
+          },
+          {
+            "bounds": [
+              184,
+              1341,
+              240,
+              1397
+            ],
+            "enabled": true,
+            "id": 321,
+            "label": "标注颜色 2",
+            "visible": false
+          },
+          {
+            "bounds": [
+              184,
+              1404,
+              240,
+              1460
+            ],
+            "enabled": true,
+            "id": 322,
+            "label": "标注颜色 3",
+            "visible": false
+          },
+          {
+            "bounds": [
+              184,
+              1467,
+              240,
+              1523
+            ],
+            "enabled": true,
+            "id": 323,
+            "label": "标注颜色 4",
+            "visible": false
+          },
+          {
+            "bounds": [
+              184,
+              1530,
+              240,
+              1586
+            ],
+            "enabled": true,
+            "id": 324,
+            "label": "标注颜色 5",
+            "visible": false
+          },
+          {
+            "bounds": [
+              184,
+              1593,
+              240,
+              1649
+            ],
+            "enabled": true,
+            "id": 325,
+            "label": "标注颜色 6",
+            "visible": false
+          },
+          {
+            "bounds": [
+              170,
+              1663,
+              253,
+              1719
+            ],
+            "enabled": true,
+            "id": 326,
+            "label": "3px",
+            "visible": false
+          },
+          {
+            "bounds": [
+              184,
+              1733,
+              240,
+              1789
+            ],
+            "enabled": false,
+            "id": 327,
+            "label": "删除",
+            "visible": false
+          },
+          {
+            "bounds": [
+              1467,
+              1052,
+              1520,
+              1104
+            ],
+            "enabled": true,
+            "id": 900,
+            "label": "close",
+            "visible": true
+          },
+          {
+            "bounds": [
+              187,
+              1992,
+              369,
+              2044
+            ],
+            "enabled": true,
+            "id": 410,
+            "label": "640 px",
+            "visible": true
+          },
+          {
+            "bounds": [
+              446,
+              1992,
+              572,
+              2044
+            ],
+            "enabled": true,
+            "id": 411,
+            "label": "10 fps",
+            "visible": true
+          },
+          {
+            "bounds": [
+              170,
+              1190,
+              428,
+              1652
+            ],
+            "enabled": true,
+            "id": 430,
+            "label": "",
+            "visible": false
+          }
+        ],
+        "countdown_paints": 64,
+        "current": 29,
+        "decoded_frame": 29,
+        "dpi": 168,
+        "export_progress": 100,
+        "exporting": false,
+        "finish_hotkey": false,
+        "format": "mp4",
+        "frame_owner": 0,
+        "frame_visible": false,
+        "marks": [
+          {
+            "mosaic": false,
+            "points": [
+              [
+                286,
+                94
+              ],
+              [
+                655,
+                279
+              ]
+            ],
+            "range": [
+              29,
+              29
+            ],
+            "text": ""
+          },
+          {
+            "mosaic": true,
+            "points": [
+              [
+                311,
+                163
+              ],
+              [
+                500,
+                301
+              ]
+            ],
+            "range": [
+              0,
+              59
+            ],
+            "text": ""
+          }
+        ],
+        "microphone": true,
+        "panel": "none",
+        "panel_scroll": 0,
+        "preview": [
+          28,
+          89,
+          1477,
+          849
+        ],
+        "rail": [
+          42,
+          91,
+          119,
+          616
+        ],
+        "rail_scroll": 0,
+        "range": [
+          13,
+          43
+        ],
+        "range_target": "clip",
+        "recorded_frames": 60,
+        "region": [
+          140,
+          1120,
+          960,
+          1550
+        ],
+        "selector": null,
+        "side": [
+          130,
+          102,
+          235,
+          102
+        ],
+        "stage": "editor",
+        "status": "",
+        "system_audio": true,
+        "temporary": null,
+        "track": [
+          105,
+          906,
+          1351,
+          911
+        ],
+        "trim": [
+          13,
+          43
+        ],
+        "trim_mode": true,
+        "version": "0.3.4"
+      },
+      "checks": 133,
+      "media_analysis": {
+        "log": "artifacts/v034-media-primary-final.log",
+        "passed": true
+      },
+      "dynamic_case": "D:\\code\\ptools\\artifacts\\recording-20261101-122314"
+    },
+    "96": {
+      "case": "D:\\code\\ptools\\artifacts\\recording-20261101-123306",
+      "pid": 56596,
+      "exe": "D:\\code\\ptools\\dist\\release-0.3.4\\ptools\\plugins\\capture\\ptools-capture.exe",
+      "version": "0.3.4",
+      "sha256": "34C361FEB05BB7E68D02039970CF17E81DD8D326382055EAA1D808D4F5C51949",
+      "editor_state": {
+        "capture": {
+          "audio": {
+            "sources": [
+              {
+                "channels": 2,
+                "device_frames": 190080,
+                "peak": 0.43278956413269043,
+                "rate": 48000
+              },
+              {
+                "channels": 2,
+                "device_frames": 189120,
+                "peak": 0.00041259152931161225,
+                "rate": 48000
+              }
+            ],
+            "written_frames": 192000
+          },
+          "capture": {
+            "activity": {
+              "active_sessions": 0,
+              "devices_created": 1,
+              "frames_received": 57,
+              "idle_trims": 2,
+              "last_capture_ms": null,
+              "prewarm_error": null,
+              "prewarm_ms": null,
+              "sessions_started": 2
+            },
+            "adapter_memory": null,
+            "cached_device": false,
+            "cached_items": 0
+          }
+        },
+        "client": [
+          860,
+          590
+        ],
+        "clip": {
+          "audio": true,
+          "directory": "D:\\code\\ptools\\artifacts\\recording-20261101-123306\\data\\recordings\\1793507588830327900-56596",
+          "frames": 60,
+          "height": 430,
+          "width": 820
+        },
+        "controls": [
+          {
+            "bounds": [
+              4284,
+              1517,
+              4316,
+              1549
+            ],
+            "enabled": true,
+            "id": 201,
+            "label": "重新录制",
+            "visible": true
+          },
+          {
+            "bounds": [
+              4268,
+              977,
+              4269,
+              978
+            ],
+            "enabled": true,
+            "id": 202,
+            "label": "当前屏幕",
+            "visible": false
+          },
+          {
+            "bounds": [
+              4268,
+              977,
+              4269,
+              978
+            ],
+            "enabled": true,
+            "id": 205,
+            "label": "开始录制",
+            "visible": false
+          },
+          {
+            "bounds": [
+              4268,
+              977,
+              4269,
+              978
+            ],
+            "enabled": true,
+            "id": 206,
+            "label": "上次录制",
+            "visible": false
+          },
+          {
+            "bounds": [
+              4392,
+              983,
+              4424,
+              1015
+            ],
+            "enabled": false,
+            "id": 210,
+            "label": "暂停",
+            "visible": false
+          },
+          {
+            "bounds": [
+              4432,
+              983,
+              4464,
+              1015
+            ],
+            "enabled": true,
+            "id": 211,
+            "label": "结束",
+            "visible": false
+          },
+          {
+            "bounds": [
+              4284,
+              1481,
+              4316,
+              1513
+            ],
+            "enabled": true,
+            "id": 400,
+            "label": "播放",
+            "visible": true
+          },
+          {
+            "bounds": [
+              4816,
+              1519,
+              4866,
+              1549
+            ],
+            "enabled": true,
+            "id": 402,
+            "label": "GIF",
+            "visible": true
+          },
+          {
+            "bounds": [
+              4868,
+              1519,
+              4918,
+              1549
+            ],
+            "enabled": true,
+            "id": 403,
+            "label": "MP4",
+            "visible": true
+          },
+          {
+            "bounds": [
+              4930,
+              1517,
+              5016,
+              1551
+            ],
+            "enabled": true,
+            "id": 404,
+            "label": "复制",
+            "visible": true
+          },
+          {
+            "bounds": [
+              5028,
+              1517,
+              5112,
+              1551
+            ],
+            "enabled": true,
+            "id": 405,
+            "label": "保存…",
+            "visible": true
+          },
+          {
+            "bounds": [
+              4348,
+              1073,
+              4396,
+              1105
+            ],
+            "enabled": true,
+            "id": 407,
+            "label": "整段",
+            "visible": false
+          },
+          {
+            "bounds": [
+              4298,
+              1291,
+              4330,
+              1323
+            ],
+            "enabled": true,
+            "id": 308,
+            "label": "标注列表",
+            "visible": true
+          },
+          {
+            "bounds": [
+              4268,
+              977,
+              4269,
+              978
+            ],
+            "enabled": true,
+            "id": 203,
+            "label": "电脑声音",
+            "visible": false
+          },
+          {
+            "bounds": [
+              4268,
+              977,
+              4269,
+              978
+            ],
+            "enabled": true,
+            "id": 204,
+            "label": "麦克风",
+            "visible": false
+          },
+          {
+            "bounds": [
+              4298,
+              1035,
+              4330,
+              1067
+            ],
+            "enabled": true,
+            "id": 300,
+            "label": "选择 · V",
+            "visible": true
+          },
+          {
+            "bounds": [
+              4298,
+              1099,
+              4330,
+              1131
+            ],
+            "enabled": true,
+            "id": 301,
+            "label": "箭头 · A",
+            "visible": true
+          },
+          {
+            "bounds": [
+              4298,
+              1067,
+              4330,
+              1099
+            ],
+            "enabled": true,
+            "id": 302,
+            "label": "矩形 · R",
+            "visible": true
+          },
+          {
+            "bounds": [
+              4298,
+              1131,
+              4330,
+              1163
+            ],
+            "enabled": true,
+            "id": 303,
+            "label": "文字 · T",
+            "visible": true
+          },
+          {
+            "bounds": [
+              4298,
+              1163,
+              4330,
+              1195
+            ],
+            "enabled": true,
+            "id": 304,
+            "label": "画笔 · P",
+            "visible": true
+          },
+          {
+            "bounds": [
+              4298,
+              1195,
+              4330,
+              1227
+            ],
+            "enabled": true,
+            "id": 305,
+            "label": "固定区域马赛克 · M",
+            "visible": true
+          },
+          {
+            "bounds": [
+              4298,
+              1227,
+              4330,
+              1259
+            ],
+            "enabled": true,
+            "id": 306,
+            "label": "撤销 · Ctrl+Z",
+            "visible": true
+          },
+          {
+            "bounds": [
+              4298,
+              1259,
+              4330,
+              1291
+            ],
+            "enabled": true,
+            "id": 307,
+            "label": "重做 · Ctrl+Y",
+            "visible": true
+          },
+          {
+            "bounds": [
+              4356,
+              1111,
+              4388,
+              1143
+            ],
+            "enabled": true,
+            "id": 320,
+            "label": "标注颜色 1",
+            "visible": false
+          },
+          {
+            "bounds": [
+              4356,
+              1147,
+              4388,
+              1179
+            ],
+            "enabled": true,
+            "id": 321,
+            "label": "标注颜色 2",
+            "visible": false
+          },
+          {
+            "bounds": [
+              4356,
+              1183,
+              4388,
+              1215
+            ],
+            "enabled": true,
+            "id": 322,
+            "label": "标注颜色 3",
+            "visible": false
+          },
+          {
+            "bounds": [
+              4356,
+              1219,
+              4388,
+              1251
+            ],
+            "enabled": true,
+            "id": 323,
+            "label": "标注颜色 4",
+            "visible": false
+          },
+          {
+            "bounds": [
+              4356,
+              1255,
+              4388,
+              1287
+            ],
+            "enabled": true,
+            "id": 324,
+            "label": "标注颜色 5",
+            "visible": false
+          },
+          {
+            "bounds": [
+              4356,
+              1291,
+              4388,
+              1323
+            ],
+            "enabled": true,
+            "id": 325,
+            "label": "标注颜色 6",
+            "visible": false
+          },
+          {
+            "bounds": [
+              4348,
+              1331,
+              4396,
+              1363
+            ],
+            "enabled": true,
+            "id": 326,
+            "label": "3px",
+            "visible": false
+          },
+          {
+            "bounds": [
+              4356,
+              1371,
+              4388,
+              1403
+            ],
+            "enabled": false,
+            "id": 327,
+            "label": "删除",
+            "visible": false
+          },
+          {
+            "bounds": [
+              5090,
+              982,
+              5120,
+              1012
+            ],
+            "enabled": true,
+            "id": 900,
+            "label": "close",
+            "visible": true
+          },
+          {
+            "bounds": [
+              4358,
+              1519,
+              4462,
+              1549
+            ],
+            "enabled": true,
+            "id": 410,
+            "label": "640 px",
+            "visible": true
+          },
+          {
+            "bounds": [
+              4506,
+              1519,
+              4578,
+              1549
+            ],
+            "enabled": true,
+            "id": 411,
+            "label": "10 fps",
+            "visible": true
+          },
+          {
+            "bounds": [
+              4348,
+              1061,
+              4496,
+              1326
+            ],
+            "enabled": true,
+            "id": 430,
+            "label": "",
+            "visible": false
+          }
+        ],
+        "countdown_paints": 65,
+        "current": 29,
+        "decoded_frame": 29,
+        "dpi": 96,
+        "export_progress": 100,
+        "exporting": false,
+        "finish_hotkey": false,
+        "format": "mp4",
+        "frame_owner": 0,
+        "frame_visible": false,
+        "marks": [
+          {
+            "mosaic": false,
+            "points": [
+              [
+                287,
+                94
+              ],
+              [
+                655,
+                279
+              ]
+            ],
+            "range": [
+              29,
+              29
+            ],
+            "text": ""
+          },
+          {
+            "mosaic": true,
+            "points": [
+              [
+                311,
+                163
+              ],
+              [
+                500,
+                301
+              ]
+            ],
+            "range": [
+              0,
+              59
+            ],
+            "text": ""
+          }
+        ],
+        "microphone": true,
+        "panel": "none",
+        "panel_scroll": 0,
+        "preview": [
+          16,
+          51,
+          844,
+          485
+        ],
+        "rail": [
+          24,
+          52,
+          68,
+          352
+        ],
+        "rail_scroll": 0,
+        "range": [
+          13,
+          43
+        ],
+        "range_target": "clip",
+        "recorded_frames": 60,
+        "region": [
+          3980,
+          675,
+          4800,
+          1105
+        ],
+        "selector": null,
+        "side": [
+          74,
+          58,
+          134,
+          58
+        ],
+        "stage": "editor",
+        "status": "",
+        "system_audio": true,
+        "temporary": null,
+        "track": [
+          60,
+          518,
+          772,
+          521
+        ],
+        "trim": [
+          13,
+          43
+        ],
+        "trim_mode": true,
+        "version": "0.3.4"
+      },
+      "checks": 133,
+      "media_analysis": {
+        "log": "artifacts/v034-media-secondary-final.log",
+        "passed": true
+      },
+      "dynamic_case": "D:\\code\\ptools\\artifacts\\recording-20261101-122516"
+    }
+  },
+  "plugins": {
+    "capture": "0.3.4",
+    "applications": "0.1.6"
+  },
+  "assets": {
+    "before-export-168dpi.png": "ba94eda0c42f52cc9e4aad9ed6fc9b3a8c120fd61bcd4deb007dd635c247761f",
+    "before-export-96dpi.png": "a1a56c791bc67925f65c27f886d16a2945dcc6de337d1404fcef82e2c0ece35b",
+    "before-terminal-168dpi.png": "3ce79a17f4aa8231ecb85cc7952ed3802d348b154bbdf50ea5bdd4e9409ce2a7",
+    "before-terminal-96dpi.png": "7720138d59e501cfd4cddb234bbbc67574976400a4d798e3113e5f9d9332bac7",
+    "context-168dpi.png": "b70fccbff3d0e435f2badf39181784674e1f5d95ee95da235702a43edc19e7bb",
+    "context-96dpi.png": "5316d30d9ec28877355a6c01808564ab95780484c04ecebc77f7a9eff2f0d887",
+    "editor-168dpi.png": "cdbd5a0039ebe743096fadf5f1921ef664ef6ad0144d35ccb00eb42093357840",
+    "editor-96dpi.png": "ced9bfd9afaefe1b46b926e753e4f4a9fd12a291b612a184977bc8bb98567632",
+    "first-context-168dpi.png": "f8f5eb7e26c14c4f03d0fe8a0abf122651f04cb249922ef4a3c025e876aac7fc",
+    "parameter-menu-410-168dpi.png": "59b0dfcd44d3db45f94c54c0a6980033c2a13096004ad2f54b2a8b75473cbbfb",
+    "parameter-menu-410-96dpi.png": "93f26549e5f56a396c410d3eed5cf8db105c70c4f2deb5bd23c53febc949acb8",
+    "parameter-menu-411-168dpi.png": "e7cec51d969868393c215a4cea637b84cc99cff57c0fa9f4b018966108afb21a",
+    "parameter-menu-411-96dpi.png": "0ee4c1ce8220531e38716c9818d3390fcc9093996a4ea9eb69db97203a1d67e1",
+    "parameters-168dpi.png": "8a9853b380cd135f4044e0148ce6c99f35597daffb6727e8fce1f160c83ef718",
+    "parameters-96dpi.png": "2e86d867bc706e36b3acbd923b183b832a8413a12b89e291d494e6194d900d37",
+    "terminal-168dpi.png": "79a0341b60ca4e574f9bfcbc120bfb1810b9d7e2d23ef5bd35f884db8c41d6a2",
+    "terminal-96dpi.png": "f507d1cd8ad30e02d11b8c132171f6017f897eff7a9ac4644f35ffe9d623eb25",
+    "traditional-168dpi.png": "a8564719575e4967ac1f90a8914ca01204388fb06e698ae2e220ca8b247e2bf7",
+    "traditional-96dpi.png": "c3f58540b6b8e7f517cee4dc1f31fd0d6e075437d6977a00c93993ed026f0f2f",
+    "tray-168dpi.png": "5c45d1d10b9258f50642d983f9b6873a59ed83d74a3347d3c368b01318d5d38a",
+    "tray-96dpi.png": "b8d07c1bb3fd4342a847af7edc1624a3ac270e1ca51bdcaa598aacc1b1569834",
+    "uninstall-confirm-168dpi.png": "28439e4ba822fc832d6df3cac39179d630c25d299b3c5932089eac866d58b004",
+    "uninstall-confirm-96dpi.png": "b03e464258a71cc0a2f1707d48431ffda0dbefed516885a9d24cfa5771eb7b87",
+    "tool-switches-96dpi.mp4": "9bd48c34c26d4587ca198e11adc8de020cf3110407ff13e6ab878dd87cc42c1e"
+  },
+  "limits": [
+    "Actual elevation/UAC and actual Windows uninstall were not invoked. Uninstall was cancelled at ptools confirmation.",
+    "Native input/menu selection and real GIF/MP4 dimensions, frame count, marking range and audio packets were checked; human speech intelligibility is not asserted.",
+    "Tool switch dynamic evidence covers the selected glyph and property palette only; not every pixel or other windows.",
+    "These are verification images, not a newly confirmed design baseline."
+  ]
+}

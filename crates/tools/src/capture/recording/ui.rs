@@ -184,30 +184,8 @@ pub(super) unsafe fn create_controls(hwnd: HWND) {
         add(hwnd, 327, "删除", BS_OWNERDRAW as u32);
         let close = add(hwnd, 900, "close", BS_PUSHBUTTON as u32);
         theme::button(close, theme::ICON_BUTTON);
-        let width = child(
-            hwnd,
-            "COMBOBOX",
-            "",
-            CBS_DROPDOWNLIST as u32 | WS_VSCROLL,
-            410,
-            [0, 0, 1, 1],
-        );
-        for label in ["原始尺寸", "1280 px", "960 px", "640 px"] {
-            SendMessageW(width, CB_ADDSTRING, 0, wide(label).as_ptr() as isize);
-        }
-        SendMessageW(width, CB_SETCURSEL, 2, 0);
-        let fps = child(
-            hwnd,
-            "COMBOBOX",
-            "",
-            CBS_DROPDOWNLIST as u32 | WS_VSCROLL,
-            411,
-            [0, 0, 1, 1],
-        );
-        for label in ["15 fps", "10 fps", "5 fps"] {
-            SendMessageW(fps, CB_ADDSTRING, 0, wide(label).as_ptr() as isize);
-        }
-        SendMessageW(fps, CB_SETCURSEL, 0, 0);
+        add(hwnd, 410, "960 px", BS_OWNERDRAW as u32);
+        add(hwnd, 411, "15 fps", BS_OWNERDRAW as u32);
         child(
             hwnd,
             "LISTBOX",
@@ -509,7 +487,7 @@ unsafe fn apply_layout(hwnd: HWND, controls: &[(i32, RECT, bool)]) {
                 && (old.left != rect.left
                     || old.top != rect.top
                     || old.right != rect.right
-                    || (![410, 411].contains(&id) && old.bottom != rect.bottom));
+                    || old.bottom != rect.bottom);
             if !moved && was_visible == show {
                 continue;
             }
@@ -686,7 +664,7 @@ pub(super) unsafe fn layout(hwnd: HWND) {
                     unit(90),
                     geo.footer + unit(2),
                     unit(194),
-                    geo.footer + unit(180),
+                    geo.footer + unit(32),
                 ),
                 editor,
             ),
@@ -696,7 +674,7 @@ pub(super) unsafe fn layout(hwnd: HWND) {
                     unit(238),
                     geo.footer + unit(2),
                     unit(310),
-                    geo.footer + unit(180),
+                    geo.footer + unit(32),
                 ),
                 editor,
             ),
@@ -770,6 +748,16 @@ pub(super) unsafe fn layout(hwnd: HWND) {
                 },
             );
         label_control(hwnd, 326, &format!("{property}px"));
+        label_control(
+            hwnd,
+            410,
+            &if value.output_width == value.clip.as_ref().map_or(0, |clip| clip.width) {
+                "原始尺寸".into()
+            } else {
+                format!("{} px", value.output_width)
+            },
+        );
+        label_control(hwnd, 411, &format!("{} fps", value.output_fps));
         for (id, role) in [
             (205, theme::PRIMARY_BUTTON),
             (
@@ -1154,8 +1142,6 @@ pub(super) unsafe fn paint(hwnd: HWND, message: u32, w: WPARAM) {
                 format!("导出 {}%", value.export_progress)
             } else if !value.status.is_empty() {
                 value.status.clone()
-            } else if value.format == Format::Gif {
-                "GIF 无声".into()
             } else {
                 String::new()
             };
@@ -1307,7 +1293,42 @@ unsafe fn draw_button(hwnd: HWND, item: &DRAWITEMSTRUCT) {
         } else {
             theme::TEXT
         };
-        if [201, 210, 211, 326, 400, 407, 327, 308, 404, 405].contains(&id) {
+        if [410, 411].contains(&id) {
+            text_at(
+                dc,
+                value.font,
+                &text(item.hwndItem),
+                r(
+                    rect.left + s(hwnd, 10),
+                    rect.top,
+                    rect.right - s(hwnd, 24),
+                    rect.bottom,
+                ),
+                ink,
+                DT_SINGLELINE | DT_VCENTER,
+            );
+            let pen = CreatePen(PS_SOLID, s(hwnd, 1).max(1), ink);
+            let old = SelectObject(dc, pen);
+            let cx = rect.right - s(hwnd, 13);
+            let cy = (rect.top + rect.bottom) / 2;
+            let points = [
+                POINT {
+                    x: cx - s(hwnd, 3),
+                    y: cy - s(hwnd, 1),
+                },
+                POINT {
+                    x: cx,
+                    y: cy + s(hwnd, 2),
+                },
+                POINT {
+                    x: cx + s(hwnd, 3),
+                    y: cy - s(hwnd, 1),
+                },
+            ];
+            Polyline(dc, points.as_ptr(), 3);
+            SelectObject(dc, old);
+            DeleteObject(pen);
+        } else if [201, 210, 211, 326, 400, 407, 327, 308, 404, 405].contains(&id) {
             let kind = match id {
                 201 => "refresh",
                 210 => {
@@ -1849,6 +1870,65 @@ pub(super) unsafe fn key(hwnd: HWND, key: usize) {
                 },
             );
         }
+    }
+}
+pub(super) unsafe fn parameter_menu(hwnd: HWND, id: usize) -> Option<u32> {
+    unsafe {
+        let v = &*data(hwnd);
+        let labels: &[&str] = if id == 410 {
+            &["原始尺寸", "1280 px", "960 px", "640 px"]
+        } else {
+            &["15 fps", "10 fps", "5 fps"]
+        };
+        let current = if id == 410 {
+            if v.clip
+                .as_ref()
+                .is_some_and(|clip| v.output_width == clip.width)
+            {
+                0
+            } else {
+                match v.output_width {
+                    1280 => 1,
+                    960 => 2,
+                    640 => 3,
+                    _ => 0,
+                }
+            }
+        } else {
+            match v.output_fps {
+                15 => 0,
+                10 => 1,
+                _ => 2,
+            }
+        };
+        let menu = CreatePopupMenu();
+        for (i, label) in labels.iter().enumerate() {
+            theme::menu_item(
+                menu,
+                i + 1,
+                label,
+                "",
+                i == current,
+                true,
+                false,
+                GetDpiForWindow(hwnd),
+                false,
+            );
+        }
+        let mut rect = RECT::default();
+        GetWindowRect(GetDlgItem(hwnd, id as i32), &mut rect);
+        let chosen = TrackPopupMenu(
+            menu,
+            TPM_RETURNCMD | TPM_LEFTALIGN | TPM_BOTTOMALIGN,
+            rect.left,
+            rect.top,
+            0,
+            hwnd,
+            null(),
+        ) as u32;
+        DestroyMenu(menu);
+        theme::menu_clear();
+        chosen.checked_sub(1)
     }
 }
 pub(super) unsafe fn save_dialog(hwnd: HWND, format: Format) -> Option<PathBuf> {

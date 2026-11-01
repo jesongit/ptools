@@ -53,6 +53,8 @@ enum Operation {
     Execute,
     Copy,
     AppAdmin,
+    AppUninstall,
+    AppSettings,
     AppLocation,
     AppCopy,
     Expression,
@@ -69,6 +71,9 @@ enum Operation {
 }
 #[derive(Default)]
 pub(super) struct Modern {
+    shell_actions: HashMap<String, Vec<crate::app_shell::Kind>>,
+    shell_pending: std::collections::HashSet<String>,
+    shell_menu: Option<(String, LPARAM, String)>,
     buttons: Vec<HWND>,
     close: HWND,
     result_font: HFONT,
@@ -188,6 +193,69 @@ pub(super) fn path(row: &Row) -> Option<String> {
     }
 }
 
+fn app_id(row: &Row) -> Option<String> {
+    match &row.action {
+        Action::Launch(item) => match &item.entry.target {
+            Target::App { app_id } => Some(app_id.clone()),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+pub(super) unsafe fn shell_commands_ready(
+    hwnd: HWND,
+    id: String,
+    commands: Vec<crate::app_shell::Kind>,
+) {
+    unsafe {
+        let s = state(hwnd);
+        (*s).modern.shell_pending.remove(&id);
+        (*s).modern.shell_actions.insert(id.clone(), commands);
+        sync(hwnd);
+        InvalidateRect(hwnd, null(), 0);
+        if (*s)
+            .modern
+            .shell_menu
+            .as_ref()
+            .is_some_and(|request| request.0 == id)
+        {
+            let (_, point, query) = (*s).modern.shell_menu.take().unwrap();
+            if selected(hwnd).and_then(|row| app_id(&row)).as_ref() == Some(&id)
+                && (*s).input.text == query
+                && IsWindowVisible(hwnd) != 0
+                && GetForegroundWindow() == hwnd
+            {
+                PostMessageW(hwnd, WM_CONTEXTMENU, (*s).list as usize, point);
+            }
+        }
+    }
+}
+unsafe fn app_command(hwnd: HWND, kind: crate::app_shell::Kind) {
+    unsafe {
+        let s = state(hwnd);
+        let Some(row) = selected(hwnd) else { return };
+        let Some(id) = app_id(&row) else { return };
+        if kind == crate::app_shell::Kind::Uninstall
+            && !alert(
+                hwnd,
+                &format!(
+                    "卸载应用“{}”？\n\n确认后将交给 Windows 的卸载流程。",
+                    row.title
+                ),
+                true,
+            )
+        {
+            return;
+        }
+        let tx = (*s).tx.clone();
+        let owner = hwnd as usize;
+        std::thread::spawn(move || {
+            let result = crate::app_shell::invoke(&id, kind, owner);
+            let _ = tx.send(Event::ShellInvoked(result));
+            PostMessageW(owner as HWND, WM_WORK, 0, 0);
+        });
+    }
+}
 pub(super) unsafe fn split(hwnd: HWND, width: i32) -> i32 {
     let s = state(hwnd);
     width
@@ -322,6 +390,28 @@ pub(super) unsafe fn sync(hwnd: HWND) {
                 (Operation::AppCopy, "复制完整路径\tCtrl+Shift+C"),
             ]);
             details = p;
+        } else if let Some(id) = app_id(&row) {
+            if let Some(commands) = (*s).modern.shell_actions.get(&id) {
+                for kind in commands {
+                    actions.push(match kind {
+                        crate::app_shell::Kind::Admin => {
+                            (Operation::AppAdmin, "以管理员身份运行\tCtrl+Enter")
+                        }
+                        crate::app_shell::Kind::Uninstall => (Operation::AppUninstall, "卸载应用…"),
+                        crate::app_shell::Kind::Settings => (Operation::AppSettings, "应用设置"),
+                    });
+                }
+            } else if (*s).modern.shell_pending.len() < 2
+                && (*s).modern.shell_pending.insert(id.clone())
+            {
+                let tx = (*s).tx.clone();
+                let owner = hwnd as usize;
+                std::thread::spawn(move || {
+                    let commands = crate::app_shell::available(&id).unwrap_or_default();
+                    let _ = tx.send(Event::ShellCommands(id, commands));
+                    PostMessageW(owner as HWND, WM_WORK, 0, 0);
+                });
+            }
         } else if matches!(row.action,Action::RecordHotkey(ref target) if !matches!(target,HotkeyTarget::Search))
             && row.subtitle.contains('+')
         {
@@ -352,7 +442,10 @@ pub(super) unsafe fn sync(hwnd: HWND) {
             );
             theme::button(
                 button,
-                if matches!(actions[i].0, Operation::PluginUninstall) {
+                if matches!(
+                    actions[i].0,
+                    Operation::PluginUninstall | Operation::AppUninstall
+                ) {
                     theme::DANGER_ACTION
                 } else if matches!(actions[i].0, Operation::PluginBack) {
                     theme::ACTION_BUTTON
@@ -1108,7 +1201,7 @@ pub(super) unsafe fn paint(hwnd: HWND, printed: Option<HDC>) {
                         DT_WORDBREAK | DT_END_ELLIPSIS,
                     );
                 }
-            } else if path(&row).is_some() {
+            } else if path(&row).is_some() || app_id(&row).is_some() {
                 text(
                     hwnd,
                     dc,
@@ -1325,7 +1418,15 @@ unsafe fn operate(hwnd: HWND, op: Operation) {
         Operation::PluginBack => navigate(hwnd, Page::Plugins),
         Operation::Execute => execute(hwnd),
         Operation::Copy => copy_result(hwnd),
+        Operation::AppUninstall => app_command(hwnd, crate::app_shell::Kind::Uninstall),
+        Operation::AppSettings => app_command(hwnd, crate::app_shell::Kind::Settings),
         Operation::AppAdmin | Operation::AppLocation | Operation::AppCopy => {
+            if matches!(op, Operation::AppAdmin)
+                && selected(hwnd).is_some_and(|row| app_id(&row).is_some())
+            {
+                app_command(hwnd, crate::app_shell::Kind::Admin);
+                return;
+            }
             if let Some(row) = selected(hwnd)
                 && let Some(p) = path(&row)
             {
@@ -1660,6 +1761,84 @@ pub(super) unsafe fn key(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> bool {
     false
 }
 
+pub(super) unsafe fn app_menu(hwnd: HWND, l: LPARAM) -> bool {
+    unsafe {
+        let s = state(hwnd);
+        if !matches!((*s).page, Page::Home) || (*s).input.mode != InputMode::Search {
+            return false;
+        }
+        if !selected(hwnd).is_some_and(|row| matches!(row.action, Action::Launch(_))) {
+            return false;
+        }
+        if let Some(id) = selected(hwnd).and_then(|row| app_id(&row))
+            && !(*s).modern.shell_actions.contains_key(&id)
+        {
+            (*s).modern.shell_menu = Some((id, l, (*s).input.text.clone()));
+            return true;
+        }
+        (*s).modern.shell_menu = None;
+        let ops = (*s).modern.operations.clone();
+        let menu = CreatePopupMenu();
+        for (index, op) in ops.iter().enumerate() {
+            let label = match op {
+                Operation::Execute => "启动应用",
+                Operation::AppAdmin => "管理员运行",
+                Operation::AppUninstall => "卸载应用…",
+                Operation::AppSettings => "应用设置",
+                Operation::AppLocation => "打开所在位置",
+                Operation::AppCopy => "复制完整路径",
+                _ => continue,
+            };
+            theme::menu_item(
+                menu,
+                index + 1,
+                label,
+                match op {
+                    Operation::Execute => "play",
+                    Operation::AppAdmin => "shield",
+                    Operation::AppUninstall => "clear",
+                    Operation::AppSettings => "settings",
+                    Operation::AppLocation => "folder",
+                    Operation::AppCopy => "copy",
+                    _ => "app",
+                },
+                false,
+                true,
+                matches!(op, Operation::AppUninstall),
+                GetDpiForWindow(hwnd),
+                false,
+            );
+        }
+        let mut point = POINT {
+            x: (l as u32 as u16 as i16) as i32,
+            y: ((l as u32 >> 16) as u16 as i16) as i32,
+        };
+        if l == -1 {
+            GetCursorPos(&mut point);
+        }
+        (*s).dialog = true;
+        SetForegroundWindow(hwnd);
+        let chosen = TrackPopupMenu(
+            menu,
+            TPM_RETURNCMD | TPM_RIGHTBUTTON,
+            point.x,
+            point.y,
+            0,
+            hwnd,
+            null(),
+        );
+        DestroyMenu(menu);
+        theme::menu_clear();
+        (*s).dialog = false;
+        PostMessageW(hwnd, WM_NULL, 0, 0);
+        if chosen > 0
+            && let Some(op) = ops.get(chosen as usize - 1)
+        {
+            operate(hwnd, *op);
+        }
+        true
+    }
+}
 pub(super) unsafe fn menu(hwnd: HWND) {
     let s = state(hwnd);
     if matches!((*s).page, Page::Menu) {

@@ -783,7 +783,9 @@ unsafe fn command(hwnd: HWND, id: usize) -> Result<()> {
                 }
             }
             410 => {
-                let selected = SendMessageW(GetDlgItem(hwnd, 410), CB_GETCURSEL, 0, 0);
+                let Some(selected) = ui::parameter_menu(hwnd, 410) else {
+                    return Ok(());
+                };
                 value.output_width = match selected {
                     0 => value.clip.as_ref().map_or(960, |clip| clip.width),
                     1 => 1280,
@@ -792,7 +794,9 @@ unsafe fn command(hwnd: HWND, id: usize) -> Result<()> {
                 };
             }
             411 => {
-                let selected = SendMessageW(GetDlgItem(hwnd, 411), CB_GETCURSEL, 0, 0);
+                let Some(selected) = ui::parameter_menu(hwnd, 411) else {
+                    return Ok(());
+                };
                 value.output_fps = match selected {
                     0 => 15,
                     1 => 10,
@@ -1025,6 +1029,12 @@ unsafe extern "system" fn proc(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM) -
                 ui::paint(hwnd, message, w);
                 return 0;
             }
+            WM_ENTERIDLE => {
+                theme::menu_idle();
+                return 0;
+            }
+            WM_MEASUREITEM if theme::menu_measure(&mut *(l as *mut MEASUREITEMSTRUCT)) => return 1,
+            WM_DRAWITEM if theme::menu_draw(&*(l as *const DRAWITEMSTRUCT)) => return 1,
             WM_DRAWITEM if (*(l as *const DRAWITEMSTRUCT)).CtlID == 430 => {
                 panels::draw_layer(hwnd, &*(l as *const DRAWITEMSTRUCT));
                 return 1;

@@ -117,6 +117,8 @@ struct Row {
     action: Action,
 }
 enum Event {
+    ShellCommands(String, Vec<crate::app_shell::Kind>),
+    ShellInvoked(Result<()>),
     Icon(String, usize),
     Refreshed(Cache, Vec<String>),
     Installed(Result<Manifest>),
@@ -1954,6 +1956,16 @@ unsafe fn handle_events(hwnd: HWND) {
             (*s).busy = false;
         }
         match event {
+            Event::ShellCommands(id, commands) => {
+                modern::shell_commands_ready(hwnd, id, commands);
+            }
+            Event::ShellInvoked(result) => {
+                if let Err(error) = result {
+                    alert(hwnd, &error, false);
+                } else {
+                    ShowWindow(hwnd, SW_HIDE);
+                }
+            }
             Event::UpdateChecked(result) => {
                 (*s).update_busy = false;
                 match result {
@@ -2909,6 +2921,28 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM
             modern::create(hwnd);
             return 0;
         }
+        WM_CONTEXTMENU if w as HWND == (*s).list => {
+            if l != -1 {
+                let mut point = POINT {
+                    x: (l as u32 as u16 as i16) as i32,
+                    y: ((l as u32 >> 16) as u16 as i16) as i32,
+                };
+                ScreenToClient((*s).list, &mut point);
+                let hit = SendMessageW(
+                    (*s).list,
+                    LB_ITEMFROMPOINT,
+                    0,
+                    ((point.y as u32) << 16 | (point.x as u32 & 0xffff)) as isize,
+                );
+                if hit >> 16 == 0 {
+                    SendMessageW((*s).list, LB_SETCURSEL, (hit & 0xffff) as usize, 0);
+                    modern::sync(hwnd);
+                }
+            }
+            if modern::app_menu(hwnd, l) {
+                return 0;
+            }
+        }
         WM_COMMAND => {
             let id = w & 0xffff;
             let event = (w >> 16) & 0xffff;
@@ -3039,11 +3073,17 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM
         }
         WM_MEASUREITEM => {
             let measure = &mut *(l as *mut MEASUREITEMSTRUCT);
+            if theme::menu_measure(measure) {
+                return 1;
+            }
             measure.itemHeight = px(s, 52) as u32;
             return 1;
         }
         WM_DRAWITEM => {
             let draw = &*(l as *const DRAWITEMSTRUCT);
+            if theme::menu_draw(draw) {
+                return 1;
+            }
             if draw.CtlID == MENU_ID as u32 {
                 draw_menu_button(hwnd, draw);
             } else {
