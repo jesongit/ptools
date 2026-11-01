@@ -1,0 +1,53 @@
+{
+  "version": "0.3.8",
+  "release_commit": "baf3e04e12ffbee04ad3cfcaea83f2615146541a",
+  "tag": "v0.3.8",
+  "release_url": "http://192.168.31.10:13000/posase/ptools/releases/tag/v0.3.8",
+  "published_at": "2026-11-01T13:41:59Z",
+  "draft": false,
+  "assets": [
+    {
+      "name": "SHA256SUMS.txt",
+      "size": 281,
+      "browser_download_url": "http://192.168.31.10:13000/posase/ptools/releases/download/v0.3.8/SHA256SUMS.txt"
+    },
+    {
+      "name": "applications-0.1.7.ptplugin",
+      "size": 330431,
+      "browser_download_url": "http://192.168.31.10:13000/posase/ptools/releases/download/v0.3.8/applications-0.1.7.ptplugin"
+    },
+    {
+      "name": "capture-0.3.6.ptplugin",
+      "size": 1506680,
+      "browser_download_url": "http://192.168.31.10:13000/posase/ptools/releases/download/v0.3.8/capture-0.3.6.ptplugin"
+    },
+    {
+      "name": "ptools-0.3.8-windows-x64.zip",
+      "size": 3367598,
+      "browser_download_url": "http://192.168.31.10:13000/posase/ptools/releases/download/v0.3.8/ptools-0.3.8-windows-x64.zip"
+    }
+  ],
+  "checksum_lines": [
+    "b9a47342cd43fda5a802a2976e63a64668c9508bc0b1008449d5dd53e04425aa  ptools-0.3.8-windows-x64.zip",
+    "608344426c82320fff6c15cbea6eaf34d655dc1af00c75a3e49fe4ac44339525  applications-0.1.7.ptplugin",
+    "43ec0c48f24a5d221d16315332eac9ff5232a227403713fa4fab60e0441b28fe  capture-0.3.6.ptplugin"
+  ],
+  "verification": "publish-release.ps1 completed twice; published assets downloaded and hashes verified; no replacement of existing differing assets",
+  "run_updated": false,
+  "run_sha256": "5d3d11a569fbd44037fb139437dfd78cc688f3ef25b8a8dc8c6a404b25447d5d",
+  "final_processes": [
+    {
+      "ProcessId": 51048,
+      "ParentProcessId": 12012,
+      "ExecutablePath": "D:\\code\\ptools\\run\\ptools.exe",
+      "CreationDate": "2026-11-01T19:40:26.501355+08:00"
+    },
+    {
+      "ProcessId": 47876,
+      "ParentProcessId": 51048,
+      "ExecutablePath": "D:\\code\\ptools\\run\\data\\plugins\\capture\\ptools-capture.exe",
+      "CreationDate": "2026-11-01T19:40:26.636437+08:00"
+    }
+  ],
+  "run_scope": "Daily 0.3.6 host left running; no updater, copy, restart or cleanup. Run feature acceptance intentionally omitted."
+}

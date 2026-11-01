@@ -31,3 +31,7 @@
 run 仅做只读核对：PID 51048 / capture 47876，创建时间仍为 19:40:26，主程序哈希与任务开始相同；portable.flag、run/data 及启用的启动路径保持。21 个旧更新目录不在本次处理范围。运行版本仍为已有 0.3.6，本次没有 run 新功能验收。
 
 操作参考：[Snipaste 的历史回放](https://zh.snipaste.com/)、[VS Code 快捷键设置](https://code.visualstudio.com/docs/configure/keybindings)。只借鉴操作规则，继续沿用当前原生风格。
+
+## 发布
+
+已发布 [v0.3.8](http://192.168.31.10:13000/posase/ptools/releases/tag/v0.3.8)，源提交 baf3e04e12ffbee04ad3cfcaea83f2615146541a。完整 Windows ZIP、applications 0.1.7、capture 0.3.6 及 SHA256SUMS.txt 四个附件二次下载验证通过，明细见 [交付记录](delivery.json)。仅发布，run 未更新。
