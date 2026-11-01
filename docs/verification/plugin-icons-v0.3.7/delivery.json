@@ -1,0 +1,94 @@
+{
+  "version": "0.3.7",
+  "commit": "32d27da20e3a096ec7f1bf50eb138996844b473c",
+  "release": "http://192.168.31.10:13000/posase/ptools/releases/tag/v0.3.7",
+  "assets": "4 assets re-downloaded and SHA256 verified",
+  "published_isolated_gui_update": {
+    "status": "passed",
+    "version": "0.3.7",
+    "cases": [],
+    "requests": [],
+    "program_sha256": "c7ea8c0c64c10af26ae6c4d40f142f5be4a6190a44860bce8c53b48a3be4671c",
+    "scope": "Actual published LAN release; isolated 0.3.6 GUI download/checksum/confirmation/old helper/restart into 0.3.7; legacy work consolidated; daily run untouched",
+    "old_pid": 41420,
+    "new_pid": 17596,
+    "backup_sha256": "5d3d11a569fbd44037fb139437dfd78cc688f3ef25b8a8dc8c6a404b25447d5d"
+  },
+  "run": {
+    "agent_action": "not updated, not started/restarted, not cleaned; current data never restored from snapshot",
+    "version": "0.3.6",
+    "program_sha256": "5d3d11a569fbd44037fb139437dfd78cc688f3ef25b8a8dc8c6a404b25447d5d",
+    "baseline_files": 221,
+    "unchanged_files": 213,
+    "metadata_changes_during_use": [
+      "run\\data\\index.json",
+      "run\\data\\index.json.bak",
+      "run\\data\\settings.json",
+      "run\\data\\settings.json.bak",
+      "run\\data\\plugin-data\\capture\\history-ocr.json",
+      "run\\data\\plugin-data\\capture\\history-ocr.json.bak",
+      "run\\data\\plugin-data\\capture\\images\\index.json",
+      "run\\data\\plugin-data\\capture\\images\\index.json.bak"
+    ],
+    "all_original_files_still_present": true,
+    "program_and_plugin_hashes_preserved": true,
+    "processes": [
+      {
+        "ProcessId": 51048,
+        "ParentProcessId": 12012,
+        "ExecutablePath": "D:\\code\\ptools\\run\\ptools.exe",
+        "CommandLine": "\"D:\\code\\ptools\\run\\ptools.exe\" ",
+        "CreationDate": "2026-11-01T19:40:26.501355+08:00"
+      },
+      {
+        "ProcessId": 47876,
+        "ParentProcessId": 51048,
+        "ExecutablePath": "D:\\code\\ptools\\run\\data\\plugins\\capture\\ptools-capture.exe",
+        "CommandLine": "\"D:\\code\\ptools\\run\\data\\plugins\\capture\\ptools-capture.exe\" --interactive",
+        "CreationDate": "2026-11-01T19:40:26.636437+08:00"
+      }
+    ],
+    "startup_preserved": true,
+    "portable_flag_preserved": true,
+    "legacy_directories_retained": [
+      ".ptools-update-1793183198-31864",
+      ".ptools-update-1793184621-22344",
+      ".ptools-update-1793187468-52872",
+      ".ptools-update-1793189509-49860",
+      ".ptools-update-1793216918-40188",
+      ".ptools-update-1793217250-42668",
+      ".ptools-update-1793227696-37652",
+      ".ptools-update-1793260950-42076",
+      ".ptools-update-1793271790-43600",
+      ".ptools-update-1793282874-25508",
+      ".ptools-update-1793360742-41932",
+      ".ptools-update-1793429448-18944",
+      ".ptools-update-1793441378-9764",
+      ".ptools-update-1793468641-55748",
+      ".ptools-update-1793489069-56820",
+      ".ptools-update-1793497409-33296",
+      ".ptools-update-1793504674-8200",
+      ".ptools-update-1793508189-40172",
+      ".ptools-update-1793509902-17824",
+      ".ptools-update-1793513762-42576",
+      ".ptools-update-1793513793-38412"
+    ]
+  },
+  "plugins": {
+    "applications": "0.1.7",
+    "capture": "0.3.5"
+  },
+  "verification": {
+    "tests": 129,
+    "ignored": 5,
+    "native_icons_two_screens": "passed",
+    "new_and_legacy_update_storage": "passed",
+    "same_version_repair_regression": "passed"
+  },
+  "limits": [
+    "New version not accepted on daily run because user requested no update. Native acceptance used isolated data.",
+    "Daily instance was opened during this task; index/settings/history metadata changed while it was used. No claim of all-data byte identity; no snapshot restore performed.",
+    "Unknown, linked, in-use or incomplete historical workspaces retained conservatively.",
+    "Untouched user-created test/ distribution remains untracked."
+  ]
+}
