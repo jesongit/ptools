@@ -115,3 +115,66 @@
 `hotkey` 是可选默认值。宿主设置 `plugin_hotkeys` 中以 `插件ID:动作ID` 覆盖，可设空字符串取消注册。热键支持 F1–F24 单键，或 Ctrl、Alt、Shift、Win 与一个功能键、字母、数字或 Space；F12 为系统保留键，不用于全局注册。注册失败保留搜索入口。截图内回溯键在配套宿主的截图插件快捷键页单独设置，不作为插件 actions，也不全局注册。
 
 随包截图插件的 `quick` 动作支持可选 `region: [x, y, width, height]`，使用虚拟桌面的物理像素坐标，X / Y 可为负数。Win + 左键拖动完成后宿主将区域随调用传入，插件直接截取、复制并贴图；没有 `region` 时打开框选界面。此字段不会附加到其他插件的普通动作。宿主只在安装并启用声明了 `quick` 的截图插件时注册手势；旧清单不会启用手势。
+
+
+## 本体开发与验证
+
+以下内容面向开发者，命令在源码仓库根目录运行。ptools 使用 Rust / Win32，随包提供应用启动与截图贴图插件，无需 WebView、Node 或常驻脚本引擎。普通用户可直接下载完整包，使用方法见软件首页 README。
+
+### 构建
+
+需要 Windows x64 和 Rust stable 工具链（GNU 或 MSVC，及对应链接器）。
+
+```powershell
+.\scripts\build.ps1
+```
+
+输出：`dist/ptools/ptools.exe`、便携分发 ZIP，以及 `applications`、`capture` 两个可单独安装的 `.ptplugin` 插件包。
+
+程序、窗口和托盘图标使用 `assets/ptools.ico`。更换 `assets/ptools.png` 后运行 `./scripts/generate-icon.ps1` 重新生成多尺寸 ICO，再构建即可。
+
+```powershell
+.\dist\ptools\ptools.exe --help
+.\dist\ptools\ptools.exe --data-dir D:\temp\ptools-test --refresh-index
+.\dist\ptools\ptools.exe --data-dir D:\temp\ptools-test --search wx
+.\dist\ptools\ptools.exe --data-dir D:\temp\ptools-test --doctor
+```
+
+CLI 操作已运行实例的数据时，请先退出该实例；GUI 内管理不需要退出。`--search`、`--plugins`、`--doctor` 为只读查询。插件协议见本文前面的说明。
+
+### 界面
+
+采用浅色蓝色原生界面：启动器左侧展示搜索、计算或命令结果，右侧提供详情与操作。截图、贴图、图片历史和设置共享主题。所有现有工具保留；工具组右键展开，属性按需显示。当前确认基准为 0.2.6，后续界面开发的参考顺序、共享实现、逐屏核对与验收要求统一见 [界面风格规范](ui-style-guide.md)；历史改版说明仅作追溯。
+
+### 结构
+
+- `crates/ui`：共享颜色令牌、原生控件主题和绘制辅助。
+- `crates/core`：清单、索引、搜索、安装、插件进程协议。
+- `crates/desktop`：Win32 原生窗口、托盘、快捷键、设置、实时计算和命令执行。
+- `crates/applications`：独立应用发现与 Windows 快开插件，刷新后退出。
+- `crates/tools`：截图、贴图、录屏、离线 OCR 等原生工具。
+- `plugins`：两个随包插件的清单。
+
+Windows 10/11 x64 为目标平台；实际验收环境与资源占用记录在源码的 `docs/verification.md`（分发包中的 `verification.md`）。
+
+### 验证
+
+验证脚本需要 PowerShell 7，会创建隔离的数据目录和测试插件，不修改默认的用户设置。
+
+```powershell
+./scripts/verify.ps1
+./scripts/check-package.ps1
+./scripts/verify-tools.ps1
+pwsh -STA -File ./scripts/verify-gesture.ps1
+pwsh -STA -File ./scripts/verify-system-launcher.ps1
+pwsh -STA -File ./scripts/verify-quick-input.ps1 -VerifyClipboard
+pwsh -STA -File ./scripts/verify-capture-selection.ps1
+pwsh -STA -File ./scripts/verify-capture-editing.ps1
+pwsh -STA -File ./scripts/verify-capture-clipboard.ps1
+pwsh -STA -File ./scripts/verify-capture-groups.ps1
+pwsh -STA -File ./scripts/verify-long-capture.ps1
+```
+
+默认界面回归向测试窗口投递 `WM_HOTKEY`，同时单独检查系统热键注册与释放。可在普通桌面前台运行 `./scripts/verify.ps1 -RealKeyboard` 使用真实 `SendInput`；前台游戏、权限差异或输入钩子可能影响按键注入。普通快捷键使用系统 `RegisterHotKey`；Win 拖动截图由宿主的鼠标钩子识别，手势期间临时监听 Win / Esc。手势验收使用隔离窗口和数据目录，结束后恢复剪贴板、鼠标位置和前台窗口。
+
+截图与贴图工具栏使用单行主栏，完整保留标注工具和场景操作，马赛克、复制所选文字、翻译、二维码和设置都有直接按钮。长截图、精确尺寸和全屏仅在截图中显示；贴图另有复制图片和打开原文件，缩放、透明度与位置锁定留在贴图菜单。框选/移动、取色不显示颜色与粗细；标注时下方显示色板和可拖动滑条。滑条基础粗细为 1–32，数值显示当前工具的实际笔触范围或字号；调整只影响后续标注，并自动保存供下次使用。提示在鼠标旁悬浮，靠近屏幕边缘自动调整位置，拖动时收起。
