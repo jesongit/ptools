@@ -44,6 +44,7 @@ const OUTPUT_ID: usize = 205;
 const OUTPUT_STATUS_ID: usize = 206;
 const TIMER_SMOKE: usize = 301;
 const TIMER_UPDATE: usize = 302;
+const TIMER_REPAIR: usize = 303;
 const MAX_ICONS: usize = 64;
 // winresource::set_icon embeds the application icon with resource ID 1.
 const APPLICATION_ICON_ID: usize = 1;
@@ -126,6 +127,7 @@ enum Event {
     CommandFinished(u64, Result<crate::command::CommandResult>),
     UpdateChecked(Result<crate::updater::Check>),
     UpdatePrepared(Result<crate::updater::Prepared>),
+    RepairPrepared(Result<crate::updater::Prepared>),
 }
 
 struct ResultPanel {
@@ -154,6 +156,10 @@ struct State {
     busy: bool,
     update_busy: bool,
     update_candidate: Option<crate::updater::Candidate>,
+    repair_prepared: Option<crate::updater::Prepared>,
+    repair_last_try: u64,
+    repair_last_probe: u64,
+    repair_required: bool,
     update_message: String,
     dialog: bool,
     suppress_edit: bool,
@@ -305,6 +311,10 @@ pub fn run(
             busy: false,
             update_busy: false,
             update_candidate: None,
+            repair_prepared: None,
+            repair_last_try: 0,
+            repair_last_probe: now(),
+            repair_required: false,
             update_message: "内网优先，连接失败时使用 GitHub".into(),
             dialog: false,
             suppress_edit: false,
@@ -396,6 +406,7 @@ pub fn run(
         if !smoke {
             start_update_check(hwnd, false);
             SetTimer(hwnd, TIMER_UPDATE, 24 * 60 * 60 * 1000, None);
+            SetTimer(hwnd, TIMER_REPAIR, 2000, None);
         }
         if smoke {
             SetTimer(hwnd, TIMER_SMOKE, 5000, None);
@@ -1109,7 +1120,7 @@ unsafe fn rebuild(hwnd: HWND) {
                 }
             }
             for (keywords, row) in [
-                ("更新 update gengxin gx", update_row(s)),
+                ("更新 update gengxin gx 修复 repair xiufu xf", update_row(s)),
                 (
                     "插件 plugins chajian cj",
                     command(
@@ -1608,11 +1619,19 @@ unsafe fn start_command(hwnd: HWND) {
 
 unsafe fn update_row(s: *mut State) -> Row {
     let title = if (*s).update_busy {
-        "正在处理更新…".into()
+        if (*s).repair_required {
+            "正在修复…".into()
+        } else {
+            "正在处理更新…".into()
+        }
     } else if let Some(candidate) = &(*s).update_candidate {
         format!("更新到 {}", candidate.version)
     } else {
-        "检查更新".into()
+        if (*s).repair_required {
+            "修复程序".into()
+        } else {
+            "检查更新".into()
+        }
     };
     command(
         &title,
@@ -1623,6 +1642,8 @@ unsafe fn update_row(s: *mut State) -> Row {
         ),
         if (*s).update_busy {
             "请稍候"
+        } else if (*s).repair_required {
+            "修复"
         } else {
             "更新"
         },
@@ -1630,12 +1651,91 @@ unsafe fn update_row(s: *mut State) -> Row {
     )
 }
 
+unsafe fn finish_repair(hwnd: HWND) -> bool {
+    let s = state(hwnd);
+    if (*s).repair_prepared.is_none()
+        || (*s).busy
+        || (*s).command_running
+        || (*s).dialog
+        || (*s).sessions.has_open_windows()
+    {
+        return false;
+    }
+    let result: Result<bool> = (|| {
+        let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+        let issues = crate::repair::issues(exe.parent().ok_or("程序目录不存在")?, &(*s).paths)?;
+        if issues.is_empty() {
+            (*s).repair_prepared.take();
+            (*s).update_busy = false;
+            (*s).update_message = "程序已完整，无需修复".into();
+            (*s).repair_required = false;
+            return Ok(false);
+        }
+        crate::repair::mark_attempt(&(*s).paths, issues)?;
+        (*s).repair_prepared.take().unwrap().launch()?;
+        Ok(true)
+    })();
+    match result {
+        Ok(true) => {
+            DestroyWindow(hwnd);
+            true
+        }
+        Ok(false) => false,
+        Err(error) => {
+            (*s).update_busy = false;
+            (*s).update_message = format!("自动修复未完成：{error}；点击重试");
+            let _ = std::fs::write((*s).paths.root.join("last-repair.txt"), error);
+            false
+        }
+    }
+}
+
 unsafe fn start_update_check(hwnd: HWND, manual: bool) {
     let s = state(hwnd);
-    if (*s).update_busy || (!manual && !(*s).settings.auto_update_check) {
+    let exe_dir = std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(PathBuf::from));
+    let issues = exe_dir
+        .as_ref()
+        .map(|dir| crate::repair::issues(dir, &(*s).paths))
+        .transpose();
+    let issues = match issues {
+        Ok(Some(issues)) => issues,
+        Ok(None) => vec![],
+        Err(error) => {
+            (*s).update_message = format!("完整性检测失败：{error}");
+            return;
+        }
+    };
+    let repair = !issues.is_empty();
+    (*s).repair_required = repair;
+    if (*s).update_busy || (!manual && !repair && !(*s).settings.auto_update_check) {
+        return;
+    }
+    if repair
+        && !manual
+        && (now().saturating_sub((*s).repair_last_try) < crate::repair::RETRY_SECONDS
+            || crate::repair::recent(&(*s).paths, &issues))
+    {
         return;
     }
     (*s).update_busy = true;
+    if repair {
+        (*s).repair_last_try = now();
+        (*s).update_candidate = None;
+        (*s).update_message = "检测到程序不完整，正在下载校验修复包…".into();
+        let paths = (*s).paths.clone();
+        let settings = (*s).settings.clone();
+        let tx = (*s).tx.clone();
+        let window = hwnd as usize;
+        std::thread::spawn(move || {
+            let result = crate::repair::prepare(&paths, &settings);
+            let _ = tx.send(Event::RepairPrepared(result));
+            PostMessageW(window as HWND, WM_WORK, 0, 0);
+        });
+        rebuild(hwnd);
+        return;
+    }
     (*s).update_message = "正在检查：内网优先，GitHub 备用…".into();
     let settings = (*s).settings.clone();
     let tx = (*s).tx.clone();
@@ -1843,11 +1943,11 @@ unsafe fn act(hwnd: HWND, action: Action) {
             }
             (*s).busy = true;
             (*s).status = "正在安装插件…".into();
-            let root = (*s).paths.plugins.clone();
+            let paths = (*s).paths.clone();
             let tx = (*s).tx.clone();
             let window = hwnd as usize;
             std::thread::spawn(move || {
-                let result = install_plugin(&path, &root);
+                let result = crate::bundled::install(&path, &paths);
                 let _ = tx.send(Event::Installed(result));
                 PostMessageW(window as HWND, WM_WORK, 0, 0);
             });
@@ -1864,11 +1964,11 @@ unsafe fn act(hwnd: HWND, action: Action) {
             (*s).busy = true;
             (*s).sessions.stop(&id);
             (*s).status = "正在卸载插件…".into();
-            let root = (*s).paths.plugins.clone();
+            let paths = (*s).paths.clone();
             let tx = (*s).tx.clone();
             let window = hwnd as usize;
             std::thread::spawn(move || {
-                let result = uninstall_plugin(&root, &id);
+                let result = crate::bundled::uninstall(&paths, &id);
                 let _ = tx.send(Event::Uninstalled(id, result));
                 PostMessageW(window as HWND, WM_WORK, 0, 0);
             });
@@ -1975,6 +2075,27 @@ unsafe fn handle_events(hwnd: HWND) {
                     }
                     Err(error) => {
                         (*s).update_message = format!("检查失败：{error}；点击重试");
+                    }
+                }
+                rebuild(hwnd);
+            }
+            Event::RepairPrepared(result) => {
+                match result {
+                    Ok(prepared) => {
+                        (*s).repair_prepared = Some(prepared);
+                        (*s).update_message = "修复包已校验，待当前操作完成后自动重启…".into();
+                        let _ = std::fs::write(
+                            (*s).paths.root.join("last-repair.txt"),
+                            "修复包已校验，等待当前命令和工具窗口结束",
+                        );
+                        if finish_repair(hwnd) {
+                            return;
+                        }
+                    }
+                    Err(error) => {
+                        (*s).update_busy = false;
+                        (*s).update_message = format!("自动修复失败：{error}；点击重试");
+                        let _ = std::fs::write((*s).paths.root.join("last-repair.txt"), &error);
                     }
                 }
                 rebuild(hwnd);
@@ -3153,6 +3274,24 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM
                 SWP_NOZORDER | SWP_NOACTIVATE,
             );
             layout(hwnd);
+            return 0;
+        }
+        WM_TIMER if w == TIMER_REPAIR => {
+            if (*s).repair_prepared.is_some() {
+                finish_repair(hwnd);
+            } else if !(*s).update_busy
+                && now().saturating_sub((*s).repair_last_probe) >= 30
+                && now().saturating_sub((*s).repair_last_try) >= crate::repair::RETRY_SECONDS
+            {
+                (*s).repair_last_probe = now();
+                if let Ok(exe) = std::env::current_exe()
+                    && let Some(dir) = exe.parent()
+                    && crate::repair::issues(dir, &(*s).paths)
+                        .is_ok_and(|issues| !issues.is_empty())
+                {
+                    start_update_check(hwnd, false);
+                }
+            }
             return 0;
         }
         WM_TIMER if w == TIMER_UPDATE => {

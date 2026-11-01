@@ -13,7 +13,7 @@ use std::{
 
 const MAX_PACKAGE: u64 = 128 * 1024 * 1024;
 const MAX_EXPANDED: u64 = 512 * 1024 * 1024;
-const REQUIRED: &[&str] = &[
+pub(super) const REQUIRED: &[&str] = &[
     "ptools.exe",
     "plugins/applications/plugin.json",
     "plugins/applications/ptools-applications.exe",
@@ -260,6 +260,15 @@ fn fetch(url: &str, api: &str, source: &str, limit: u64, timeout: u64) -> Result
 // The relay accepts github.com assets, not api.github.com. Discover the latest
 // published release through its checksum asset, then pin both downloads to vX.Y.Z.
 fn select_proxy(sums: &[u8], current: &str, repo: &str, api: &str) -> Result<Check> {
+    select_proxy_mode(sums, current, repo, api, false)
+}
+fn select_proxy_mode(
+    sums: &[u8],
+    current: &str,
+    repo: &str,
+    api: &str,
+    repair: bool,
+) -> Result<Check> {
     let text = std::str::from_utf8(sums).map_err(|_| "代理校验清单格式错误")?;
     let mut found = None;
     for line in text.lines().filter(|line| !line.trim().is_empty()) {
@@ -287,7 +296,7 @@ fn select_proxy(sums: &[u8], current: &str, repo: &str, api: &str) -> Result<Che
         }
     }
     let (incoming, v, filename) = found.ok_or("代理校验清单缺少完整软件包")?;
-    if incoming <= version(current)? {
+    if incoming < version(current)? || (incoming == version(current)? && !repair) {
         return Ok(Check {
             update: None,
             message: format!("未发现更高版本 · {PROXY_SOURCE}"),
@@ -306,12 +315,27 @@ fn select_proxy(sums: &[u8], current: &str, repo: &str, api: &str) -> Result<Che
         message: format!("发现 {v} · {PROXY_SOURCE}"),
     })
 }
+#[cfg(test)]
 fn check_github_with(
     api: &str,
     current: &str,
+    get: impl FnMut(&str, &str) -> Result<Vec<u8>>,
+) -> Result<Check> {
+    check_github_with_mode(api, current, false, get)
+}
+fn check_github_with_mode(
+    api: &str,
+    current: &str,
+    repair: bool,
     mut get: impl FnMut(&str, &str) -> Result<Vec<u8>>,
 ) -> Result<Check> {
-    match get(api, "GitHub").and_then(|bytes| select(&bytes, current, api, "GitHub")) {
+    match get(api, "GitHub").and_then(|bytes| {
+        if repair {
+            select_mode(&bytes, current, api, "GitHub", true)
+        } else {
+            select(&bytes, current, api, "GitHub")
+        }
+    }) {
         Ok(result) => Ok(result),
         Err(direct) => {
             let Some(repo) = github_repository(api) else {
@@ -319,7 +343,13 @@ fn check_github_with(
             };
             let url = format!("{repo}/releases/latest/download/SHA256SUMS.txt");
             let mut result = get(&url, PROXY_SOURCE)
-                .and_then(|sums| select_proxy(&sums, current, &repo, api))
+                .and_then(|sums| {
+                    if repair {
+                        select_proxy_mode(&sums, current, &repo, api, true)
+                    } else {
+                        select_proxy(&sums, current, &repo, api)
+                    }
+                })
                 .map_err(|error| format!("直连：{direct}；代理：{error}"))?;
             result
                 .message
@@ -329,7 +359,10 @@ fn check_github_with(
     }
 }
 fn check_github(api: &str, current: &str) -> Result<Check> {
-    check_github_with(api, current, |url, source| {
+    check_github_mode(api, current, false)
+}
+fn check_github_mode(api: &str, current: &str, repair: bool) -> Result<Check> {
+    check_github_with_mode(api, current, repair, |url, source| {
         fetch(
             url,
             api,
@@ -351,6 +384,15 @@ fn download_candidate(c: &Candidate) -> Result<Vec<u8>> {
 }
 
 fn select(bytes: &[u8], current: &str, api: &str, source: &str) -> Result<Check> {
+    select_mode(bytes, current, api, source, false)
+}
+fn select_mode(
+    bytes: &[u8],
+    current: &str,
+    api: &str,
+    source: &str,
+    repair: bool,
+) -> Result<Check> {
     let release: Release =
         serde_json::from_slice(bytes).map_err(|_| "更新源没有返回有效的 Release 信息")?;
     if release.draft || release.prerelease {
@@ -358,7 +400,7 @@ fn select(bytes: &[u8], current: &str, api: &str, source: &str) -> Result<Check>
     }
     let incoming = version(&release.tag_name)?;
     let current = version(current)?;
-    if incoming <= current {
+    if incoming < current || (incoming == current && !repair) {
         return Ok(Check {
             update: None,
             message: format!("未发现更高版本 · {source}"),
@@ -387,21 +429,42 @@ fn select(bytes: &[u8], current: &str, api: &str, source: &str) -> Result<Check>
     })
 }
 
-fn check_source(api: &str, source: &str, current: &str) -> Result<Check> {
+fn check_source(api: &str, source: &str, current: &str, repair: bool) -> Result<Check> {
     let bytes = fetch(api, api, source, 2 * 1024 * 1024, 15)?;
-    select(&bytes, current, api, source)
+    if repair {
+        select_mode(&bytes, current, api, source, true)
+    } else {
+        select(&bytes, current, api, source)
+    }
 }
 
 pub fn check(settings: &Settings, current: &str) -> Result<Check> {
-    match check_source(&settings.update_lan_api, "内网", current) {
-        Ok(result) => Ok(result),
-        Err(lan) => match check_github(&settings.update_github_api, current) {
-            Ok(mut result) => {
-                result.message.push_str(&format!("；内网不可用：{lan}"));
-                Ok(result)
+    check_mode(settings, current, false)
+}
+pub fn check_repair(settings: &Settings, current: &str) -> Result<Check> {
+    check_mode(settings, current, true)
+}
+fn check_mode(settings: &Settings, current: &str, repair: bool) -> Result<Check> {
+    match check_source(&settings.update_lan_api, "内网", current, repair) {
+        Ok(result) if !repair || result.update.is_some() => Ok(result),
+        lan => {
+            let detail = match lan {
+                Ok(_) => "内网没有可修复的同版本或更高版本".to_owned(),
+                Err(error) => error,
+            };
+            let github = if repair {
+                check_github_mode(&settings.update_github_api, current, true)
+            } else {
+                check_github(&settings.update_github_api, current)
+            };
+            match github {
+                Ok(mut result) => {
+                    result.message.push_str(&format!("；内网不可用：{detail}"));
+                    Ok(result)
+                }
+                Err(error) => Err(format!("内网：{detail}；GitHub：{error}")),
             }
-            Err(github) => Err(format!("内网：{lan}；GitHub：{github}")),
-        },
+        }
     }
 }
 
@@ -525,6 +588,9 @@ fn extract(bytes: Vec<u8>, stage: &Path) -> Result<Vec<String>> {
         if !files.iter().any(|file| file == required) {
             return Err(format!("更新包缺少 {required}"));
         }
+        if !fs::metadata(stage.join(required)).is_ok_and(|file| file.len() > 0) {
+            return Err(format!("更新包必需文件为空：{required}"));
+        }
     }
     for id in ["applications", "capture"] {
         let plugin = load_plugin(&stage.join("plugins").join(id))?;
@@ -542,6 +608,8 @@ struct Plan {
     data: PathBuf,
     files: Vec<String>,
     version: String,
+    #[serde(default)]
+    repair: bool,
 }
 
 pub struct Prepared {
@@ -566,13 +634,35 @@ impl Prepared {
 }
 
 pub fn prepare(candidate: &Candidate, paths: &Paths, settings: &Settings) -> Result<Prepared> {
+    prepare_mode(candidate, paths, settings, false)
+}
+pub fn prepare_repair(
+    candidate: &Candidate,
+    paths: &Paths,
+    settings: &Settings,
+) -> Result<Prepared> {
+    prepare_mode(candidate, paths, settings, true)
+}
+fn prepare_mode(
+    candidate: &Candidate,
+    paths: &Paths,
+    settings: &Settings,
+    repair: bool,
+) -> Result<Prepared> {
+    if !allowed_version(&candidate.version, env!("CARGO_PKG_VERSION"), repair)? {
+        return Err("不能降级或重复更新；同版本仅用于修复".into());
+    }
     let mut chosen = candidate.clone();
     let bytes = match download_candidate(&chosen) {
         Ok(bytes) => bytes,
         Err(error) if chosen.source == "内网" => {
-            let fallback = check_github(&settings.update_github_api, env!("CARGO_PKG_VERSION"))?
-                .update
-                .ok_or_else(|| format!("内网下载失败：{error}；GitHub 没有可用新版"))?;
+            let fallback = check_github_mode(
+                &settings.update_github_api,
+                env!("CARGO_PKG_VERSION"),
+                repair,
+            )?
+            .update
+            .ok_or_else(|| format!("内网下载失败：{error}；GitHub 没有可用新版"))?;
             if version(&fallback.version)? < version(&chosen.version)? {
                 return Err(format!("内网下载失败：{error}；GitHub 版本低于待更新版本"));
             }
@@ -638,6 +728,7 @@ pub fn prepare(candidate: &Candidate, paths: &Paths, settings: &Settings) -> Res
             data: paths.root.clone(),
             files,
             version: chosen.version,
+            repair,
         })
         .map_err(|e| e.to_string())?,
     )
@@ -645,6 +736,12 @@ pub fn prepare(candidate: &Candidate, paths: &Paths, settings: &Settings) -> Res
     let helper = work.join("update-helper.exe");
     fs::copy(exe, &helper).map_err(|e| e.to_string())?;
     Ok(Prepared { helper, plan })
+}
+
+fn allowed_version(incoming: &str, current: &str, repair: bool) -> Result<bool> {
+    let incoming = version(incoming)?;
+    let current = version(current)?;
+    Ok(incoming > current || (repair && incoming == current))
 }
 
 fn hidden_command(exe: &Path) -> Command {
@@ -739,7 +836,7 @@ pub fn apply(path: &Path) -> Result<()> {
         {
             return Err("更新工作目录不匹配".into());
         }
-        if version(&plan.version)? <= version(env!("CARGO_PKG_VERSION"))? {
+        if !allowed_version(&plan.version, env!("CARGO_PKG_VERSION"), plan.repair)? {
             return Err("不能降级更新".into());
         }
         for name in &plan.files {
@@ -771,10 +868,17 @@ pub fn apply(path: &Path) -> Result<()> {
         Ok(())
     })();
     let report = match &result {
-        Ok(()) => format!("已更新到 {}", plan.version),
+        Ok(()) => format!(
+            "已{}到 {}",
+            if plan.repair { "修复" } else { "更新" },
+            plan.version
+        ),
         Err(e) => e.clone(),
     };
     let _ = fs::write(plan.data.join("last-update.txt"), &report);
+    if plan.repair {
+        let _ = fs::write(plan.data.join("last-repair.txt"), &report);
+    }
     if let Err(error) = &result {
         crate::ui::error_box(error);
         // Restart the restored executable on replacement failure.
@@ -898,6 +1002,28 @@ mod tests {
     }
 
     #[test]
+    fn package_with_empty_required_file_is_rejected_before_replacement() {
+        let stage = std::env::temp_dir().join(format!(
+            "ptools-empty-package-{}-{}",
+            std::process::id(),
+            now()
+        ));
+        let mut writer = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        for name in REQUIRED {
+            writer
+                .start_file(*name, zip::write::SimpleFileOptions::default())
+                .unwrap();
+            if *name != "plugins/capture/ptools-capture.exe" {
+                writer.write_all(b"nonempty").unwrap();
+            }
+        }
+        let bytes = writer.finish().unwrap().into_inner();
+        assert!(extract(bytes, &stage).unwrap_err().contains("必需文件为空"));
+        assert!(stage.starts_with(std::env::temp_dir()));
+        fs::remove_dir_all(stage).unwrap();
+    }
+
+    #[test]
     fn failed_replace_restores_files_and_preserves_user_data() {
         let root = std::env::temp_dir().join(format!(
             "ptools-update-test-{}-{}",
@@ -917,6 +1043,7 @@ mod tests {
             data: root.join("data"),
             files: vec!["ptools.exe".into(), "README.md".into()],
             version: "0.1.10".into(),
+            repair: false,
         };
         assert!(replace(&plan, &work).unwrap_err().contains("已恢复旧版本"));
         assert_eq!(fs::read(root.join("ptools.exe")).unwrap(), b"old");
@@ -1130,6 +1257,50 @@ mod tests {
             .update
             .is_none()
         );
+    }
+
+    #[test]
+    fn same_version_is_only_accepted_for_repair_and_never_downgrades() {
+        let bytes = release(
+            "v0.3.6",
+            &["ptools-0.3.6-windows-x64.zip", "SHA256SUMS.txt"],
+        );
+        assert!(
+            select(&bytes, "0.3.6", "https://example.com", "内网")
+                .unwrap()
+                .update
+                .is_none()
+        );
+        assert!(
+            select_mode(&bytes, "0.3.6", "https://example.com", "内网", true)
+                .unwrap()
+                .update
+                .is_some()
+        );
+        assert!(
+            select_mode(&bytes, "0.3.7", "https://example.com", "内网", true)
+                .unwrap()
+                .update
+                .is_none()
+        );
+        assert!(
+            select_proxy_mode(
+                &proxy_sums("0.3.6"),
+                "0.3.6",
+                "https://github.com/jesongit/ptools",
+                PUBLIC_API,
+                true
+            )
+            .unwrap()
+            .update
+            .is_some()
+        );
+        assert!(allowed_version("0.3.6", "0.3.6", true).unwrap());
+        assert!(!allowed_version("0.3.6", "0.3.6", false).unwrap());
+        assert!(!allowed_version("0.3.5", "0.3.6", true).unwrap());
+        let legacy = serde_json::json!({"parent":1,"target":"fixture","data":"data","files":[],"version":"0.3.7"});
+        let plan: Plan = serde_json::from_value(legacy).unwrap();
+        assert!(!plan.repair);
     }
 
     #[test]

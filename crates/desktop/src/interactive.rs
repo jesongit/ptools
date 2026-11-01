@@ -33,6 +33,55 @@ impl Session {
 pub struct Sessions(HashMap<String, Session>);
 
 impl Sessions {
+    pub fn has_open_windows(&self) -> bool {
+        #[repr(C)]
+        struct Probe {
+            pid: u32,
+            open: u32,
+        }
+        unsafe extern "system" fn check(
+            hwnd: windows_sys::Win32::Foundation::HWND,
+            param: isize,
+        ) -> i32 {
+            unsafe {
+                use windows_sys::Win32::UI::WindowsAndMessaging::{
+                    GetClassNameW, GetWindowThreadProcessId, IsWindowVisible,
+                };
+                let probe = param as *mut Probe;
+                let mut pid = 0;
+                GetWindowThreadProcessId(hwnd, &mut pid);
+                if pid == (*probe).pid {
+                    let mut class = [0u16; 128];
+                    let len = GetClassNameW(hwnd, class.as_mut_ptr(), class.len() as i32);
+                    let class = String::from_utf16_lossy(&class[..len.max(0) as usize]);
+                    // Native tools can temporarily hide or suspend redraw. Their window
+                    // lifetime, not one sampled WS_VISIBLE bit, protects unsaved work.
+                    if IsWindowVisible(hwnd) != 0
+                        || matches!(
+                            class.as_str(),
+                            "ptools.capture.view" | "ptools.record.window"
+                        )
+                    {
+                        std::ptr::write_volatile(std::ptr::addr_of_mut!((*probe).open), 1);
+                    }
+                }
+                1
+            }
+        }
+        self.0.values().any(|session| {
+            let mut probe = Probe {
+                pid: session.child.id(),
+                open: 0,
+            };
+            unsafe {
+                windows_sys::Win32::UI::WindowsAndMessaging::EnumWindows(
+                    Some(check),
+                    std::ptr::addr_of_mut!(probe) as isize,
+                );
+                std::ptr::read_volatile(std::ptr::addr_of!(probe.open)) != 0
+            }
+        })
+    }
     pub fn invoke(
         &mut self,
         paths: &Paths,

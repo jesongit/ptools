@@ -365,6 +365,12 @@ pub(super) unsafe fn sync(hwnd: HWND) {
             "安装本地插件\tEnter"
         } else if matches!(row.action, Action::RecordHotkey(_)) {
             "录制新快捷键\t↵"
+        } else if matches!(row.action, Action::Update) && (*s).repair_required {
+            if (*s).update_busy {
+                "正在修复…"
+            } else {
+                "重试修复\tEnter"
+            }
         } else if matches!(row.action, Action::Launch(_)) {
             "启动应用\tEnter"
         } else {
@@ -424,6 +430,9 @@ pub(super) unsafe fn sync(hwnd: HWND) {
     }
     (*s).modern.details = details;
     (*s).modern.operations = actions.iter().map(|a| a.0).collect();
+    let repair_blocked = (*s).repair_required
+        && (*s).update_busy
+        && selected(hwnd).is_some_and(|row| matches!(row.action, Action::Update));
     for (i, &button) in (*s).modern.buttons.iter().enumerate() {
         if i < actions.len() {
             let yy = y + if i == 0 {
@@ -504,6 +513,7 @@ pub(super) unsafe fn sync(hwnd: HWND) {
                         actions[i].0,
                         Operation::PluginToggle | Operation::PluginUninstall
                     ) && (*s).busy
+                        || i == 0 && repair_blocked
                         || i == 0
                             && (*s).panel.as_ref().is_some_and(|p| {
                                 if p.terminal {

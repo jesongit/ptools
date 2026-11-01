@@ -7,6 +7,7 @@ mod command;
 mod gesture;
 mod input;
 mod interactive;
+mod repair;
 mod ui;
 mod updater;
 use ptools_core::*;
@@ -82,8 +83,23 @@ fn run() -> Result<()> {
         );
         return Ok(());
     }
-    if !ui::is_running(&paths) {
-        bundled::sync(&exe_dir, &paths)?;
+    if !ui::is_running(&paths)
+        && let Err(error) = bundled::sync(&exe_dir, &paths)
+    {
+        if args.iter().any(|arg| {
+            [
+                "--doctor",
+                "--plugins",
+                "--search",
+                "--install",
+                "--uninstall",
+                "--refresh-index",
+            ]
+            .contains(&arg.as_str())
+        }) {
+            return Err(error);
+        }
+        let _ = std::fs::write(paths.root.join("last-repair.txt"), error);
     }
     let mut cache: Cache = read_json(&paths.cache())?;
     if args.iter().any(|x| x == "--doctor") {
@@ -124,13 +140,13 @@ fn run() -> Result<()> {
             );
         }
         if let Some(source) = install {
-            let manifest = install_plugin(&PathBuf::from(source), &paths.plugins)?;
+            let manifest = bundled::install(&PathBuf::from(source), &paths)?;
             settings.disabled_plugins.remove(&manifest.id);
             write_json(&paths.settings(), &settings)?;
             println!("已安装 {} ({})", manifest.name, manifest.id);
         }
         if let Some(id) = uninstall {
-            uninstall_plugin(&paths.plugins, &id)?;
+            bundled::uninstall(&paths, &id)?;
             cache.plugins.remove(&id);
             settings.disabled_plugins.remove(&id);
             settings

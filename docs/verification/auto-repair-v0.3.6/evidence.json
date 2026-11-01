@@ -1,0 +1,233 @@
+{
+  "version": "0.3.6",
+  "source_base_commit": "524e8f71f9addea0e5a77a936c5860b036858681",
+  "source_state": "uncommitted final source before release commit",
+  "source_hashes": {
+    "Cargo.toml": "1133c9f13463d502bcf658f170ef01afc25d38dea53363d3e8638b2d802a1ca2",
+    "Cargo.lock": "a4773a89bafa391757b1a8ab019b8223e2dd61360874f7cd903f1d19cc4f066d",
+    "crates/desktop/src/bundled.rs": "bde243c4ff5b10e82862ea2eca5b3f43f5d4e98e9fe721c0a3c95683714d42fc",
+    "crates/desktop/src/interactive.rs": "121aa5495d49d3a03264d1e4b5d768081bdaab6adc38224d181635a3d473b15d",
+    "crates/desktop/src/main.rs": "d3ab357ff6d7ce1ff29acd58c5d86d8a9a118a0bbd597bf86c4acd7da20fbd92",
+    "crates/desktop/src/ui.rs": "965c86ab5dc87a546c06a75a0b64cf2d3ecdcd544a1b3ac536e9188561bf0063",
+    "crates/desktop/src/ui/modern.rs": "0a1bfbe744e94ec260ad128201a02dfb4f3bf85a2394a9c89f3aa34b03839e58",
+    "crates/desktop/src/updater.rs": "d864a2212b2d458251118130e282eb9bef87b75e81f5d74cefc0f383afc7567c",
+    "crates/desktop/src/repair.rs": "364f9d38a7ca686e1f4cbe622748123e57b522f22f6feba852db51f08482743d",
+    "scripts/verify-auto-repair.py": "df6a2928a17fceb2e4a6ae2cd80cadec8618e7361637ff5026b4e0a2f7179600",
+    "scripts/verify-running-repair.py": "4d8af1e515981c67522e5f1bbee438703fec81fb779ef186ac2dc22f2a146329"
+  },
+  "native": {
+    "status": "passed",
+    "version": "0.3.6",
+    "cases": [
+      {
+        "name": "bare EXE bootstrap / same version / responsive input",
+        "passed": true,
+        "frame": {
+          "file": "repair-progress-168dpi.png",
+          "dpi": 168,
+          "bounds": [
+            200,
+            1100,
+            1530,
+            1895
+          ],
+          "pid": 54996
+        },
+        "old_pid": 54996,
+        "new_pid": 47116
+      },
+      {
+        "name": "local missing EXE / whole directory / malformed manifest",
+        "passed": true
+      },
+      {
+        "name": "GUI explicit uninstall survives full same-version repair",
+        "passed": true
+      },
+      {
+        "name": "prepared repair waits for open owned tool to close (off-screen fixture)",
+        "passed": true
+      },
+      {
+        "name": "offline keeps UI / backoff / manual retry restores same version",
+        "passed": true,
+        "frame": {
+          "file": "repair-error-96dpi.png",
+          "dpi": 96,
+          "bounds": [
+            4040,
+            775,
+            4800,
+            1229
+          ],
+          "pid": 34764
+        }
+      }
+    ],
+    "requests": [
+      "/latest",
+      "/SHA256SUMS.txt",
+      "/ptools-0.3.6-windows-x64.zip",
+      "/latest",
+      "/SHA256SUMS.txt",
+      "/ptools-0.3.6-windows-x64.zip",
+      "/latest",
+      "/SHA256SUMS.txt",
+      "/ptools-0.3.6-windows-x64.zip",
+      "/latest",
+      "/github",
+      "/latest",
+      "/SHA256SUMS.txt",
+      "/ptools-0.3.6-windows-x64.zip"
+    ],
+    "program_sha256": "5d3d11a569fbd44037fb139437dfd78cc688f3ef25b8a8dc8c6a404b25447d5d",
+    "scope": "Real native program/helper; local simulated Release metadata; actual ZIP download/hash/extraction/restart; synthetic data",
+    "active_probe": {
+      "host_pid": 57424,
+      "history_pid": 12020,
+      "history_hwnd": 10749836,
+      "history_image": "d:\\code\\ptools\\artifacts\\auto-repair-20261101-141109\\active-tool\\private-data\\plugins\\capture\\ptools-capture.exe",
+      "after_host_exit": null,
+      "after_history_visible": 1,
+      "after_history_pid": 12020,
+      "source_restored": false
+    }
+  },
+  "hidden_window": {
+    "status": "passed",
+    "version": "0.3.6",
+    "cases": [
+      {
+        "name": "prepared repair waits for open owned tool to close (off-screen fixture)",
+        "passed": true
+      }
+    ],
+    "requests": [
+      "/latest",
+      "/SHA256SUMS.txt",
+      "/ptools-0.3.6-windows-x64.zip"
+    ],
+    "program_sha256": "5d3d11a569fbd44037fb139437dfd78cc688f3ef25b8a8dc8c6a404b25447d5d",
+    "scope": "Real native program/helper; local simulated Release metadata; actual ZIP download/hash/extraction/restart; synthetic data",
+    "active_probe": {
+      "host_pid": 5352,
+      "history_pid": 13248,
+      "history_hwnd": 53546602,
+      "history_image": "d:\\code\\ptools\\artifacts\\auto-repair-20261101-141413\\active-tool\\private-data\\plugins\\capture\\ptools-capture.exe",
+      "after_host_exit": null,
+      "after_history_visible": 1,
+      "after_history_pid": 13248,
+      "source_restored": false,
+      "hidden_window_waited": true
+    }
+  },
+  "before": {
+    "status": "baseline",
+    "version": "0.3.5",
+    "cases": [
+      {
+        "name": "0.3.5 bare EXE has no automatic repair",
+        "passed": true,
+        "frames": [
+          {
+            "file": "before-168dpi.png",
+            "dpi": 168,
+            "bounds": [
+              200,
+              1100,
+              1530,
+              1895
+            ],
+            "pid": 27404
+          },
+          {
+            "file": "before-96dpi.png",
+            "dpi": 96,
+            "bounds": [
+              4040,
+              775,
+              4800,
+              1229
+            ],
+            "pid": 27404
+          }
+        ]
+      }
+    ],
+    "requests": [],
+    "program_sha256": "018c8dd9980857b3c368e6e0a0b115f223ceb38d7adb55561b9ee51f9055668e",
+    "scope": "Real native program/helper; local simulated Release metadata; actual ZIP download/hash/extraction/restart; synthetic data"
+  },
+  "screens": [
+    {
+      "bounds": [
+        0,
+        0,
+        3840,
+        2160
+      ],
+      "work_area": [
+        0,
+        0,
+        3840,
+        2076
+      ]
+    },
+    {
+      "bounds": [
+        3840,
+        535,
+        5760,
+        1615
+      ],
+      "work_area": [
+        3840,
+        535,
+        5760,
+        1567
+      ]
+    }
+  ],
+  "plugins": {
+    "capture": "0.3.4",
+    "applications": "0.1.6"
+  },
+  "checks": {
+    "tests_passed": 127,
+    "ignored": 5,
+    "clippy": "passed",
+    "package": "artifacts/package-20261101-141424",
+    "proxy_regression": {
+      "status": "passed",
+      "executable": "D:\\code\\ptools\\dist\\release-0.3.6\\ptools\\ptools.exe",
+      "sha256": "915fb164ccba1022a7521968946820eabc1a76acdf8fb08bcef437f6ba0743be",
+      "data": "D:\\code\\ptools\\artifacts\\update-proxy-20261101-135857\\data",
+      "events": [
+        {
+          "target": "api.github.com:443",
+          "result": "blocked"
+        },
+        {
+          "target": "gh.pid.im:443",
+          "result": "tunnel"
+        }
+      ],
+      "scope": "Actual native executable; injected direct API outage; real HTTPS relay checksum fetch; no install",
+      "exit_code": 0,
+      "stdout": "{\n  \"update\": null,\n  \"message\": \"未发现更高版本 · GitHub代理；GitHub 直连不可用：无法连接更新源，请检查网络后重试；内网不可用：无法连接更新源，请检查网络后重试\"\n}\n",
+      "stderr": ""
+    }
+  },
+  "images": {
+    "before-168dpi.png": "2f7c977460281248f58c8fdbfa9f27971108c5f87cbff9f870205b35d95e7715",
+    "before-96dpi.png": "de58062ff81b12440829948fd402c0db3b8475a0d86e4f2e8083b8227a97221a",
+    "repair-error-96dpi.png": "4be3cedaf3cf3d8f3a8b546f82f84f7251a87c307f11ca13a0764fdbe09b926a",
+    "repair-progress-168dpi.png": "60c18131b585b00ac97e2738206fd6355f9b8482079962b00be83d38c8ae22f2"
+  },
+  "limits": [
+    "Isolated Release metadata and injected outages; actual native executable/ZIP/hash/helper/restart. Published LAN run acceptance recorded separately.",
+    "Active/hidden window fixture moved off-screen; functional lifetime proof, not visual evidence of the tool.",
+    "Legacy missing initialized plugin without intent journal is conservatively treated as uninstalled.",
+    "Checks missing/empty files and manifest validity; does not diagnose arbitrary nonempty binary corruption or executable unable to launch."
+  ]
+}
