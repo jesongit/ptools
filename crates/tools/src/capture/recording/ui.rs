@@ -93,10 +93,10 @@ unsafe fn add(hwnd: HWND, id: usize, label: &str, style: u32) -> HWND {
     unsafe {
         if style & 0xf == BS_OWNERDRAW as u32 {
             let control = CreateWindowExW(
-                0,
+                WS_EX_TRANSPARENT,
                 wide("BUTTON").as_ptr(),
                 wide(label).as_ptr(),
-                WS_CHILD | WS_TABSTOP | style,
+                WS_CHILD | WS_TABSTOP | WS_CLIPSIBLINGS | style,
                 0,
                 0,
                 1,
@@ -123,12 +123,10 @@ pub(super) unsafe fn create_controls(hwnd: HWND) {
             (210, "暂停"),
             (211, "结束"),
             (400, "播放"),
-            (401, "裁剪"),
             (402, "GIF"),
             (403, "MP4"),
-            (404, "复制文件"),
+            (404, "复制"),
             (405, "保存…"),
-            (406, "导出设置"),
             (407, "整段"),
             (308, "标注列表"),
         ] {
@@ -136,10 +134,7 @@ pub(super) unsafe fn create_controls(hwnd: HWND) {
                 hwnd,
                 id,
                 label,
-                if matches!(
-                    id,
-                    201 | 210 | 211 | 400 | 407 | 308 | 401 | 404 | 405 | 406
-                ) {
+                if matches!(id, 201 | 210 | 211 | 400 | 407 | 308 | 404 | 405) {
                     BS_OWNERDRAW as u32
                 } else if matches!(id, 202 | 402 | 403) {
                     BS_RADIOBUTTON as u32 | BS_PUSHLIKE as u32
@@ -153,10 +148,10 @@ pub(super) unsafe fn create_controls(hwnd: HWND) {
         for (index, label) in TOOL_LABELS.iter().enumerate() {
             // Keep native BUTTON focus/click/accessibility, with the capture toolbar's icons.
             let button = CreateWindowExW(
-                0,
+                WS_EX_TRANSPARENT,
                 wide("BUTTON").as_ptr(),
                 wide(label).as_ptr(),
-                WS_CHILD | WS_TABSTOP | BS_OWNERDRAW as u32,
+                WS_CHILD | WS_TABSTOP | WS_CLIPSIBLINGS | BS_OWNERDRAW as u32,
                 0,
                 0,
                 1,
@@ -170,10 +165,10 @@ pub(super) unsafe fn create_controls(hwnd: HWND) {
         }
         for index in 0..6 {
             let button = CreateWindowExW(
-                0,
+                WS_EX_TRANSPARENT,
                 wide("BUTTON").as_ptr(),
                 wide(&format!("标注颜色 {}", index + 1)).as_ptr(),
-                WS_CHILD | WS_TABSTOP | BS_OWNERDRAW as u32,
+                WS_CHILD | WS_TABSTOP | WS_CLIPSIBLINGS | BS_OWNERDRAW as u32,
                 0,
                 0,
                 1,
@@ -185,7 +180,7 @@ pub(super) unsafe fn create_controls(hwnd: HWND) {
             );
             SetWindowSubclass(button, Some(hover_proc), 1, 0);
         }
-        add(hwnd, 326, "粗细", BS_PUSHBUTTON as u32);
+        add(hwnd, 326, "粗细", BS_OWNERDRAW as u32);
         add(hwnd, 327, "删除", BS_OWNERDRAW as u32);
         let close = add(hwnd, 900, "close", BS_PUSHBUTTON as u32);
         theme::button(close, theme::ICON_BUTTON);
@@ -249,8 +244,6 @@ pub(super) unsafe fn create_controls(hwnd: HWND) {
                 (210, "暂停 / 继续录制 · 再按录屏快捷键，或本窗口 Space"),
                 (211, "结束录制并打开预览"),
                 (400, "播放 / 暂停预览"),
-                (401, "切换裁剪与标注范围"),
-                (406, "导出尺寸和帧率"),
                 (407, "恢复整段范围"),
                 (327, "删除选中标注"),
                 (326, "调整线宽 / 字号 / 马赛克大小"),
@@ -415,7 +408,6 @@ pub(super) struct Layout {
     pub preview: RECT,
     pub track: RECT,
     pub footer: i32,
-    pub parameters: i32,
     pub rail: RECT,
     pub side: RECT,
 }
@@ -431,7 +423,8 @@ pub(super) unsafe fn geometry(hwnd: HWND) -> Layout {
             preview.left + u(8),
             preview.top + u(8),
             preview.left + u(52),
-            (preview.top + u(8) + u(332)).min(preview.bottom - u(8)),
+            (preview.top + u(8) + u(12 + 32 * panels::RAIL.len() as i32))
+                .min(preview.bottom - u(8)),
         );
         let desired = match v.panel {
             Panel::Tool => u(
@@ -441,7 +434,6 @@ pub(super) unsafe fn geometry(hwnd: HWND) -> Layout {
                     348
                 },
             ),
-            Panel::Trim => u(44),
             Panel::Layers => u(48 + 38 * (v.marks.len() as i32).clamp(1, 7)),
             Panel::None => 0,
         };
@@ -451,8 +443,7 @@ pub(super) unsafe fn geometry(hwnd: HWND) -> Layout {
                 .iter()
                 .position(|id| *id == 300 + v.tool as i32)
                 .unwrap_or(0),
-            Panel::Trim => 8,
-            Panel::Layers => 9,
+            Panel::Layers => 8,
             _ => 0,
         };
         let y = (rail.top + u(6 + index as i32 * 32) - v.rail_scroll).clamp(
@@ -469,27 +460,116 @@ pub(super) unsafe fn geometry(hwnd: HWND) -> Layout {
             preview,
             track: r(u(60), track_y, rect.right - u(88), track_y + u(3)),
             footer,
-            parameters: preview.bottom - u(132),
             rail,
             side,
         }
     }
 }
-pub(super) unsafe fn place(hwnd: HWND, id: i32, rect: RECT, show: bool) {
+unsafe fn owned_button(hwnd: HWND) -> bool {
     unsafe {
-        let control = GetDlgItem(hwnd, id);
-        if control.is_null() {
+        if GetWindowLongPtrW(hwnd, GWL_STYLE) as u32 & 0xf != BS_OWNERDRAW as u32 {
+            return false;
+        }
+        let mut name = [0u16; 16];
+        let length = GetClassNameW(hwnd, name.as_mut_ptr(), name.len() as i32);
+        String::from_utf16_lossy(&name[..length.max(0) as usize]).eq_ignore_ascii_case("button")
+    }
+}
+// Native BUTTON windows retain focus, keyboard and accessibility. Their pixels
+// are drawn with the parent in a single alpha buffer, so moving a property
+// column cannot expose old icons or a partly painted set of color controls.
+pub(super) unsafe fn invalidate(hwnd: HWND) {
+    unsafe {
+        if GetWindowLongPtrW(hwnd, GWL_STYLE) & WS_CHILD as isize != 0 {
+            let parent = GetParent(hwnd);
+            let mut rect = RECT::default();
+            GetWindowRect(hwnd, &mut rect);
+            MapWindowPoints(null_mut(), parent, (&mut rect as *mut RECT).cast(), 2);
+            InvalidateRect(parent, &rect, 0);
             return;
         }
-        if show {
+        InvalidateRect(hwnd, null(), 0);
+    }
+}
+unsafe fn apply_layout(hwnd: HWND, controls: &[(i32, RECT, bool)]) {
+    unsafe {
+        let mut updates = Vec::new();
+        let mut dirty = RECT::default();
+        let mut dirty_any = false;
+        for &(id, rect, show) in controls {
+            let control = GetDlgItem(hwnd, id);
+            if control.is_null() {
+                continue;
+            }
+            let was_visible = GetWindowLongPtrW(control, GWL_STYLE) & WS_VISIBLE as isize != 0;
             let mut old = RECT::default();
             GetWindowRect(control, &mut old);
             MapWindowPoints(null_mut(), hwnd, (&mut old as *mut RECT).cast(), 2);
-            if old.left != rect.left
-                || old.top != rect.top
-                || old.right != rect.right
-                || old.bottom != rect.bottom
+            let moved = show
+                && (old.left != rect.left
+                    || old.top != rect.top
+                    || old.right != rect.right
+                    || (![410, 411].contains(&id) && old.bottom != rect.bottom));
+            if !moved && was_visible == show {
+                continue;
+            }
+            let mut flags = SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOCOPYBITS;
+            if owned_button(control) {
+                // These HWNDs supply input/accessibility, not separate pixels.
+                // Moving them must not clear/copy portions of the parent image.
+                flags |= SWP_NOREDRAW;
+            }
+            if !moved {
+                flags |= SWP_NOMOVE | SWP_NOSIZE;
+            }
+            if was_visible != show {
+                flags |= if show { SWP_SHOWWINDOW } else { SWP_HIDEWINDOW };
+            }
+            for area in [
+                if was_visible { Some(old) } else { None },
+                if show { Some(rect) } else { None },
+            ]
+            .into_iter()
+            .flatten()
             {
+                if dirty_any {
+                    let prev = dirty;
+                    UnionRect(&mut dirty, &prev, &area);
+                } else {
+                    dirty = area;
+                    dirty_any = true;
+                }
+            }
+            RemovePropW(control, wide("ptools.record.hover").as_ptr());
+            updates.push((control, rect, flags));
+        }
+        if updates.is_empty() {
+            return;
+        }
+        let tooltip = (*data(hwnd)).tooltip;
+        if !tooltip.is_null() {
+            SendMessageW(tooltip, TTM_POP, 0, 0);
+        }
+        let mut batch = BeginDeferWindowPos(updates.len() as i32);
+        if !batch.is_null() {
+            for &(control, rect, flags) in &updates {
+                batch = DeferWindowPos(
+                    batch,
+                    control,
+                    null_mut(),
+                    rect.left,
+                    rect.top,
+                    rect.right - rect.left,
+                    rect.bottom - rect.top,
+                    flags,
+                );
+                if batch.is_null() {
+                    break;
+                }
+            }
+        }
+        if batch.is_null() {
+            for &(control, rect, flags) in &updates {
                 SetWindowPos(
                     control,
                     null_mut(),
@@ -497,14 +577,14 @@ pub(super) unsafe fn place(hwnd: HWND, id: i32, rect: RECT, show: bool) {
                     rect.top,
                     rect.right - rect.left,
                     rect.bottom - rect.top,
-                    SWP_NOZORDER | SWP_NOACTIVATE,
+                    flags,
                 );
             }
-            if IsWindowVisible(control) == 0 {
-                ShowWindow(control, SW_SHOWNA);
-            }
-        } else if IsWindowVisible(control) != 0 {
-            ShowWindow(control, SW_HIDE);
+        } else {
+            EndDeferWindowPos(batch);
+        }
+        if dirty_any {
+            RedrawWindow(hwnd, &dirty, null_mut(), RDW_INVALIDATE | RDW_NOCHILDREN);
         }
     }
 }
@@ -512,13 +592,20 @@ unsafe fn label_control(hwnd: HWND, id: i32, label: &str) {
     unsafe {
         let control = GetDlgItem(hwnd, id);
         if text(control) != label {
+            let deferred = owned_button(control) && IsWindowVisible(control) != 0;
+            if deferred {
+                SendMessageW(control, WM_SETREDRAW, 0, 0);
+            }
             SetWindowTextW(control, wide(label).as_ptr());
+            if deferred {
+                SendMessageW(control, WM_SETREDRAW, 1, 0);
+            }
         }
     }
 }
 pub(super) unsafe fn layout(hwnd: HWND) {
     unsafe {
-        let value = &*data(hwnd);
+        let value = &mut *data(hwnd);
         let rect = client(hwnd);
         let unit = |v| s(hwnd, v);
         let setup = value.stage == Stage::Setup;
@@ -554,16 +641,11 @@ pub(super) unsafe fn layout(hwnd: HWND) {
                 editor,
             ),
             (
-                406,
-                r(unit(58), geo.footer, unit(160), geo.footer + unit(32)),
-                editor,
-            ),
-            (
                 402,
                 r(
-                    rect.right - unit(358),
+                    rect.right - unit(312),
                     geo.footer + unit(2),
-                    rect.right - unit(308),
+                    rect.right - unit(262),
                     geo.footer + unit(32),
                 ),
                 editor,
@@ -571,9 +653,9 @@ pub(super) unsafe fn layout(hwnd: HWND) {
             (
                 403,
                 r(
-                    rect.right - unit(306),
+                    rect.right - unit(260),
                     geo.footer + unit(2),
-                    rect.right - unit(256),
+                    rect.right - unit(210),
                     geo.footer + unit(32),
                 ),
                 editor,
@@ -581,9 +663,9 @@ pub(super) unsafe fn layout(hwnd: HWND) {
             (
                 404,
                 r(
-                    rect.right - unit(244),
+                    rect.right - unit(198),
                     geo.footer,
-                    rect.right - unit(110),
+                    rect.right - unit(112),
                     geo.footer + unit(34),
                 ),
                 editor,
@@ -601,31 +683,29 @@ pub(super) unsafe fn layout(hwnd: HWND) {
             (
                 410,
                 r(
-                    rect.right - unit(176),
-                    geo.parameters + unit(22),
-                    rect.right - unit(36),
-                    geo.parameters + unit(180),
+                    unit(90),
+                    geo.footer + unit(2),
+                    unit(194),
+                    geo.footer + unit(180),
                 ),
-                editor && value.parameters,
+                editor,
             ),
             (
                 411,
                 r(
-                    rect.right - unit(176),
-                    geo.parameters + unit(80),
-                    rect.right - unit(36),
-                    geo.parameters + unit(240),
+                    unit(238),
+                    geo.footer + unit(2),
+                    unit(310),
+                    geo.footer + unit(180),
                 ),
-                editor && value.parameters,
+                editor,
             ),
         ];
         for id in [202, 203, 204, 205, 206] {
             controls.push((id, r(0, 0, 1, 1), false));
         }
-        for (id, rect, show) in controls {
-            place(hwnd, id, rect, show);
-        }
-        panels::layout(hwnd);
+        panels::layout(hwnd, &mut controls);
+        apply_layout(hwnd, &controls);
         EnableWindow(
             GetDlgItem(hwnd, 210),
             matches!(value.stage, Stage::Recording | Stage::Paused) as i32,
@@ -666,15 +746,6 @@ pub(super) unsafe fn layout(hwnd: HWND) {
                 "暂停"
             } else {
                 "播放"
-            },
-        );
-        label_control(
-            hwnd,
-            401,
-            if value.trim_mode {
-                "退出裁剪"
-            } else {
-                "裁剪"
             },
         );
         let property = value
@@ -734,50 +805,53 @@ pub(super) unsafe fn layout(hwnd: HWND) {
             (402, value.format == Format::Gif),
             (403, value.format == Format::Mp4),
         ] {
-            SendMessageW(
-                GetDlgItem(hwnd, id),
-                BM_SETCHECK,
-                if checked {
-                    BST_CHECKED as usize
-                } else {
-                    BST_UNCHECKED as usize
-                },
-                0,
-            );
+            let control = GetDlgItem(hwnd, id);
+            let state = if checked { BST_CHECKED } else { BST_UNCHECKED };
+            if SendMessageW(control, BM_GETCHECK, 0, 0) != state as isize {
+                SendMessageW(control, BM_SETCHECK, state as usize, 0);
+            }
         }
-        label_control(
-            hwnd,
-            404,
-            if value.format == Format::Gif {
-                "复制 GIF"
-            } else {
-                "复制 MP4"
-            },
-        );
+        label_control(hwnd, 404, "复制");
         label_control(hwnd, 201, "重新录制");
-        EnableWindow(GetDlgItem(hwnd, 306), (!value.undo.is_empty()) as i32);
-        EnableWindow(GetDlgItem(hwnd, 307), (!value.redo.is_empty()) as i32);
         for id in [
             201, 308, 407, 430, 300, 301, 302, 303, 304, 305, 306, 307, 320, 321, 322, 323, 324,
-            325, 326, 327, 400, 401, 402, 403, 404, 405, 406, 410, 411,
+            325, 326, 327, 400, 402, 403, 404, 405, 410, 411,
         ] {
-            EnableWindow(GetDlgItem(hwnd, id), (value.export.is_none()) as i32);
+            let enabled = value.export.is_none()
+                && match id {
+                    306 => !value.undo.is_empty(),
+                    307 => !value.redo.is_empty(),
+                    327 => value.selected.is_some(),
+                    _ => true,
+                };
+            let control = GetDlgItem(hwnd, id);
+            if (IsWindowEnabled(control) != 0) != enabled {
+                let deferred = owned_button(control) && IsWindowVisible(control) != 0;
+                if deferred {
+                    SendMessageW(control, WM_SETREDRAW, 0, 0);
+                }
+                EnableWindow(control, enabled as i32);
+                if deferred {
+                    SendMessageW(control, WM_SETREDRAW, 1, 0);
+                }
+            }
         }
-        EnableWindow(
-            GetDlgItem(hwnd, 306),
-            (value.export.is_none() && !value.undo.is_empty()) as i32,
-        );
-        EnableWindow(
-            GetDlgItem(hwnd, 307),
-            (value.export.is_none() && !value.redo.is_empty()) as i32,
-        );
-        EnableWindow(GetDlgItem(hwnd, 201), value.export.is_none() as i32);
-        EnableWindow(
-            GetDlgItem(hwnd, 327),
-            (value.selected.is_some() && value.export.is_none()) as i32,
-        );
-        for id in 300..=307 {
-            InvalidateRect(GetDlgItem(hwnd, id), null(), 0);
+        let paint_state = [
+            value.tool as u64,
+            value.color as u64,
+            value.stroke as u64,
+            value.selected.unwrap_or(usize::MAX) as u64,
+            value.undo.len() as u64,
+            value.redo.len() as u64,
+            value.playing.is_some() as u64,
+            value.panel as u64,
+            value.export.is_some() as u64,
+        ];
+        if value.controls_paint_state != Some(paint_state) {
+            value.controls_paint_state = Some(paint_state);
+            for id in (300..=308).chain(320..=327).chain([407]) {
+                invalidate(GetDlgItem(hwnd, id));
+            }
         }
     }
 }
@@ -828,6 +902,17 @@ pub(super) unsafe fn paint(hwnd: HWND, message: u32, w: WPARAM) {
         } else {
             w as HDC
         };
+        let clip_state = SaveDC(target);
+        let mut child = GetWindow(hwnd, GW_CHILD);
+        while !child.is_null() {
+            if IsWindowVisible(child) != 0 && !owned_button(child) {
+                let mut rect = RECT::default();
+                GetWindowRect(child, &mut rect);
+                MapWindowPoints(null_mut(), hwnd, (&mut rect as *mut RECT).cast(), 2);
+                ExcludeClipRect(target, rect.left, rect.top, rect.right, rect.bottom);
+            }
+            child = GetWindow(child, GW_HWNDNEXT);
+        }
         let glass = theme::GlassPaint::new(hwnd, target);
         let dc = glass.dc();
         let rect = client(hwnd);
@@ -1055,7 +1140,12 @@ pub(super) unsafe fn paint(hwnd: HWND, message: u32, w: WPARAM) {
                     dc,
                     value.small,
                     &format!("{} × {} · {}", clip.width, clip.height, time(clip.frames)),
-                    r(unit(120), unit(8), rect.right - unit(54), unit(38)),
+                    r(
+                        rect.right - unit(230),
+                        unit(8),
+                        rect.right - unit(54),
+                        unit(38),
+                    ),
                     theme::MUTED,
                     DT_SINGLELINE | DT_RIGHT | DT_VCENTER,
                 );
@@ -1073,47 +1163,26 @@ pub(super) unsafe fn paint(hwnd: HWND, message: u32, w: WPARAM) {
                 dc,
                 value.small,
                 &status,
-                r(
-                    unit(170),
-                    geo.footer,
-                    rect.right - unit(372),
-                    geo.footer + unit(36),
-                ),
+                r(unit(108), unit(8), rect.right - unit(242), unit(38)),
                 theme::MUTED,
                 DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS,
             );
             panels::draw(hwnd, dc);
-            if value.parameters {
-                let panel = r(
-                    rect.right - unit(188),
-                    geo.parameters - unit(8),
-                    rect.right - unit(24),
-                    geo.preview.bottom - unit(8),
-                );
-                theme::rounded(dc, panel, unit(10), theme::BACKGROUND, Some(theme::BORDER));
-                text_at(
-                    dc,
-                    value.small,
+            for (label, box_) in [
+                (
                     "尺寸",
-                    r(
-                        panel.left + unit(12),
-                        panel.top + unit(4),
-                        panel.left + unit(150),
-                        panel.top + unit(30),
-                    ),
-                    theme::MUTED,
-                    DT_SINGLELINE | DT_VCENTER,
-                );
+                    r(unit(60), geo.footer, unit(88), geo.footer + unit(34)),
+                ),
+                (
+                    "帧率",
+                    r(unit(208), geo.footer, unit(236), geo.footer + unit(34)),
+                ),
+            ] {
                 text_at(
                     dc,
                     value.small,
-                    "帧率",
-                    r(
-                        panel.left + unit(12),
-                        panel.top + unit(62),
-                        panel.right - unit(8),
-                        panel.top + unit(86),
-                    ),
+                    label,
+                    box_,
                     theme::MUTED,
                     DT_SINGLELINE | DT_VCENTER,
                 );
@@ -1154,17 +1223,59 @@ pub(super) unsafe fn paint(hwnd: HWND, message: u32, w: WPARAM) {
         if !theme::has_native_frame(hwnd) {
             theme::window_outline(dc, rect, unit(12));
         }
+        let mut child = GetWindow(hwnd, GW_CHILD);
+        while !child.is_null() {
+            if IsWindowVisible(child) != 0 && owned_button(child) {
+                let mut rect = RECT::default();
+                GetWindowRect(child, &mut rect);
+                MapWindowPoints(null_mut(), hwnd, (&mut rect as *mut RECT).cast(), 2);
+                let state = SendMessageW(child, BM_GETSTATE, 0, 0) as u32;
+                let item = DRAWITEMSTRUCT {
+                    CtlType: ODT_BUTTON,
+                    CtlID: GetDlgCtrlID(child) as u32,
+                    hwndItem: child,
+                    hDC: dc,
+                    rcItem: rect,
+                    itemState: if state & BST_PUSHED != 0 {
+                        ODS_SELECTED
+                    } else {
+                        0
+                    } | if GetFocus() == child { ODS_FOCUS } else { 0 }
+                        | if IsWindowEnabled(child) == 0 {
+                            ODS_DISABLED
+                        } else {
+                            0
+                        },
+                    ..zeroed()
+                };
+                draw_button(hwnd, &item);
+            }
+            child = GetWindow(child, GW_HWNDNEXT);
+        }
         glass.finish();
+        RestoreDC(target, clip_state);
         if message == WM_PAINT {
             EndPaint(hwnd, &ps);
         }
     }
 }
-pub(super) unsafe fn draw_button(hwnd: HWND, item: &DRAWITEMSTRUCT) {
+pub(super) unsafe fn draw_native_button(hwnd: HWND, item: &DRAWITEMSTRUCT) {
+    unsafe {
+        // BUTTON may request an immediate pressed/focus paint outside WM_PAINT.
+        // Honor that DC as well as the parent's atomic layout paint.
+        let paint = theme::GlassPaint::region(item.hwndItem, item.hDC, item.rcItem);
+        let draw = DRAWITEMSTRUCT {
+            hDC: paint.dc(),
+            ..*item
+        };
+        draw_button(hwnd, &draw);
+        paint.finish();
+    }
+}
+unsafe fn draw_button(hwnd: HWND, item: &DRAWITEMSTRUCT) {
     unsafe {
         let value = &*data(hwnd);
-        let glass = theme::GlassPaint::new(item.hwndItem, item.hDC);
-        let dc = glass.dc();
+        let dc = item.hDC;
         let rect = item.rcItem;
         let id = item.CtlID as usize;
         let hover = GetPropW(item.hwndItem, wide("ptools.record.hover").as_ptr()) as usize != 0;
@@ -1196,7 +1307,7 @@ pub(super) unsafe fn draw_button(hwnd: HWND, item: &DRAWITEMSTRUCT) {
         } else {
             theme::TEXT
         };
-        if [201, 210, 211, 400, 407, 327, 308, 401, 404, 405, 406].contains(&id) {
+        if [201, 210, 211, 326, 400, 407, 327, 308, 404, 405].contains(&id) {
             let kind = match id {
                 201 => "refresh",
                 210 => {
@@ -1216,21 +1327,19 @@ pub(super) unsafe fn draw_button(hwnd: HWND, item: &DRAWITEMSTRUCT) {
                 }
                 327 => "trash",
                 308 => "layers",
-                401 => "crop",
                 404 => "copy",
                 405 => "download",
-                406 => "settings",
                 _ => "",
             };
-            if [404, 405, 406].contains(&id) {
+            if [404, 405].contains(&id) {
                 SelectObject(dc, value.font);
                 let label = text(item.hwndItem);
                 theme::icon_label(dc, rect, kind, &label, s(hwnd, 15), s(hwnd, 6), ink);
-            } else if id == 407 {
+            } else if id == 407 || id == 326 {
                 text_at(
                     dc,
                     value.small,
-                    "整段",
+                    &text(item.hwndItem),
                     rect,
                     theme::MUTED,
                     DT_SINGLELINE | DT_CENTER | DT_VCENTER,
@@ -1306,6 +1415,14 @@ unsafe extern "system" fn hover_proc(
 ) -> LRESULT {
     unsafe {
         match message {
+            WM_PAINT => {
+                // The parent already painted these pixels. Acquiring an empty
+                // child DC would commit an intermediate Acrylic surface.
+                ValidateRect(hwnd, null());
+                return 0;
+            }
+            WM_ERASEBKGND => return 1,
+            WM_SETFOCUS | WM_KILLFOCUS | WM_ENABLE | BM_SETSTATE => invalidate(hwnd),
             WM_MOUSEMOVE => {
                 if GetPropW(hwnd, wide("ptools.record.hover").as_ptr()).is_null() {
                     SetPropW(hwnd, wide("ptools.record.hover").as_ptr(), 1usize as HANDLE);
@@ -1316,12 +1433,12 @@ unsafe extern "system" fn hover_proc(
                         dwHoverTime: 0,
                     };
                     TrackMouseEvent(&mut track);
-                    InvalidateRect(hwnd, null(), 0);
+                    invalidate(hwnd);
                 }
             }
             WM_MOUSELEAVE => {
                 RemovePropW(hwnd, wide("ptools.record.hover").as_ptr());
-                InvalidateRect(hwnd, null(), 0);
+                invalidate(hwnd);
             }
             WM_NCDESTROY => {
                 RemoveWindowSubclass(hwnd, Some(hover_proc), 1);
@@ -1371,20 +1488,6 @@ pub(super) unsafe fn mouse(hwnd: HWND, message: u32, l: LPARAM) {
             return;
         }
         if message == WM_LBUTTONDOWN
-            && value.parameters
-            && contains(
-                r(
-                    client(hwnd).right - s(hwnd, 188),
-                    geo.parameters - s(hwnd, 8),
-                    client(hwnd).right - s(hwnd, 24),
-                    geo.preview.bottom - s(hwnd, 8),
-                ),
-                p,
-            )
-        {
-            return;
-        }
-        if message == WM_LBUTTONDOWN
             && (contains(geo.rail, p) || (value.panel != Panel::None && contains(geo.side, p)))
         {
             return;
@@ -1412,7 +1515,7 @@ pub(super) unsafe fn mouse(hwnd: HWND, message: u32, l: LPARAM) {
                     if p[1] < geo.track.top - s(hwnd, 3)
                         && (start <= s(hwnd, 10) || end <= s(hwnd, 10))
                     {
-                        if !value.trim_mode && value.selected.is_some() {
+                        if !value.editing_clip_range() && value.selected.is_some() {
                             value.remember();
                         } else {
                             value.status.clear();
@@ -1512,14 +1615,15 @@ pub(super) unsafe fn mouse(hwnd: HWND, message: u32, l: LPARAM) {
                     SetCapture(hwnd);
                 }
                 ui::layout(hwnd);
-                InvalidateRect(hwnd, null(), 0);
+                invalidate(hwnd);
                 return;
             } else {
                 value.selected = None;
                 value.panel = Panel::None;
                 value.range = Range::full(value.clip.as_ref().unwrap().frames);
+                value.seek(value.current);
                 ui::layout(hwnd);
-                InvalidateRect(hwnd, null(), 0);
+                invalidate(hwnd);
                 return;
             }
         }
@@ -1577,7 +1681,7 @@ pub(super) unsafe fn mouse(hwnd: HWND, message: u32, l: LPARAM) {
                 _ => {}
             }
             if value.drag.is_some() {
-                InvalidateRect(hwnd, null(), 0);
+                invalidate(hwnd);
             }
         }
         if (message == WM_LBUTTONUP || message == WM_CAPTURECHANGED)
@@ -1594,7 +1698,7 @@ pub(super) unsafe fn mouse(hwnd: HWND, message: u32, l: LPARAM) {
             value.rebuild();
             ReleaseCapture();
             ui::layout(hwnd);
-            InvalidateRect(hwnd, null(), 0);
+            invalidate(hwnd);
         }
     }
 }
@@ -1673,7 +1777,7 @@ pub(super) unsafe fn double_click(hwnd: HWND, l: LPARAM) {
         value.rebuild();
         SetFocus(edit);
         SendMessageW(edit, EM_SETSEL, 0, -1);
-        InvalidateRect(hwnd, null(), 0);
+        invalidate(hwnd);
     }
 }
 pub(super) unsafe fn key(hwnd: HWND, key: usize) {
@@ -1717,7 +1821,7 @@ pub(super) unsafe fn key(hwnd: HWND, key: usize) {
                     value.current.saturating_add(1)
                 });
                 layout(hwnd);
-                InvalidateRect(hwnd, null(), 0);
+                invalidate(hwnd);
             } else if key == VK_DELETE as usize {
                 let _ = command(hwnd, 327);
             } else if key == VK_ESCAPE as usize {
@@ -1725,8 +1829,9 @@ pub(super) unsafe fn key(hwnd: HWND, key: usize) {
                 value.panel = Panel::None;
                 value.range = Range::full(value.clip.as_ref().unwrap().frames);
                 value.stop_playing();
+                value.seek(value.current);
                 layout(hwnd);
-                InvalidateRect(hwnd, null(), 0);
+                invalidate(hwnd);
             }
         } else if key == VK_SPACE as usize
             && matches!(value.stage, Stage::Recording | Stage::Paused)
@@ -1881,7 +1986,7 @@ pub(super) unsafe fn diagnostics(hwnd: HWND) {
             let bar = toolbar::layout(value.selector, v);
             serde_json::json!({"hwnd":value.selector as usize,"selection":[v.selection.left,v.selection.top,v.selection.right,v.selection.bottom],"start":v.start,"point":v.point,"dragging":v.dragging,"bounds":[bar.bounds.left,bar.bounds.top,bar.bounds.right,bar.bounds.bottom],"buttons":bar.buttons.iter().map(|(id,r)|serde_json::json!({"id":id,"bounds":[r.left,r.top,r.right,r.bottom]})).collect::<Vec<_>>()})
         };
-        let report = serde_json::json!({"selector":selection,"frame_visible":IsWindowVisible(value.frame)!=0,"frame_owner":GetWindowLongPtrW(value.frame,GWLP_USERDATA),"countdown_paints":value.countdown_paints,"system_audio":!value.preferences.system_off,"microphone":!value.preferences.microphone_off,"stage":stage,"version":env!("CARGO_PKG_VERSION"),"dpi":GetDpiForWindow(hwnd),"client":[rect.right,rect.bottom],"region":[value.region.left,value.region.top,value.region.right,value.region.bottom],"recorded_frames":value.recorded,"capture":value.diagnostics,"clip":value.clip,"current":value.current,"temporary":value.temporary,"decoded_frame":value.decoded_frame,"range":[range.start,range.end],"trim":[value.trim.start,value.trim.end],"trim_mode":value.trim_mode,"marks":value.marks.iter().map(|mark|serde_json::json!({"range":mark.range,"mosaic":mark.mosaic,"points":mark.mark.points,"text":mark.mark.text})).collect::<Vec<_>>(),"format":value.format.extension(),"exporting":value.export.is_some(),"export_progress":value.export_progress,"status":value.status,"preview":[frame.left,frame.top,frame.right,frame.bottom],"track":[geo.track.left,geo.track.top,geo.track.right,geo.track.bottom],"rail":[geo.rail.left,geo.rail.top,geo.rail.right,geo.rail.bottom],"side":[geo.side.left,geo.side.top,geo.side.right,geo.side.bottom],"panel":match value.panel{Panel::None=>"none",Panel::Tool=>"tool",Panel::Trim=>"trim",Panel::Layers=>"layers"},"rail_scroll":value.rail_scroll,"panel_scroll":value.panel_scroll,"finish_hotkey":value.finish_hotkey,"controls":controls});
+        let report = serde_json::json!({"selector":selection,"frame_visible":IsWindowVisible(value.frame)!=0,"frame_owner":GetWindowLongPtrW(value.frame,GWLP_USERDATA),"countdown_paints":value.countdown_paints,"system_audio":!value.preferences.system_off,"microphone":!value.preferences.microphone_off,"stage":stage,"version":env!("CARGO_PKG_VERSION"),"dpi":GetDpiForWindow(hwnd),"client":[rect.right,rect.bottom],"region":[value.region.left,value.region.top,value.region.right,value.region.bottom],"recorded_frames":value.recorded,"capture":value.diagnostics,"clip":value.clip,"current":value.current,"temporary":value.temporary,"decoded_frame":value.decoded_frame,"range":[range.start,range.end],"trim":[value.trim.start,value.trim.end],"trim_mode":value.editing_clip_range(),"range_target":if value.editing_clip_range(){"clip"}else{"annotation"},"marks":value.marks.iter().map(|mark|serde_json::json!({"range":mark.range,"mosaic":mark.mosaic,"points":mark.mark.points,"text":mark.mark.text})).collect::<Vec<_>>(),"format":value.format.extension(),"exporting":value.export.is_some(),"export_progress":value.export_progress,"status":value.status,"preview":[frame.left,frame.top,frame.right,frame.bottom],"track":[geo.track.left,geo.track.top,geo.track.right,geo.track.bottom],"rail":[geo.rail.left,geo.rail.top,geo.rail.right,geo.rail.bottom],"side":[geo.side.left,geo.side.top,geo.side.right,geo.side.bottom],"panel":match value.panel{Panel::None=>"none",Panel::Tool=>"tool",Panel::Layers=>"layers"},"rail_scroll":value.rail_scroll,"panel_scroll":value.panel_scroll,"finish_hotkey":value.finish_hotkey,"controls":controls});
         let _ = write_json(
             &(*value.app).root.join(".recording-diagnostics.json"),
             &report,

@@ -1,8 +1,9 @@
 use super::*;
 use ui::{r, s, text_at};
-pub(super) const RAIL: [i32; 10] = [300, 302, 301, 303, 304, 305, 306, 307, 401, 308];
-pub(super) unsafe fn layout(hwnd: HWND) {
+pub(super) const RAIL: [i32; 9] = [300, 302, 301, 303, 304, 305, 306, 307, 308];
+pub(super) unsafe fn layout(hwnd: HWND, controls: &mut Vec<(i32, RECT, bool)>) {
     unsafe {
+        let mut place = |id, rect, show| controls.push((id, rect, show));
         let v = &mut *data(hwnd);
         let g = ui::geometry(hwnd);
         let u = |n| s(hwnd, n);
@@ -12,8 +13,7 @@ pub(super) unsafe fn layout(hwnd: HWND) {
         for (i, id) in RAIL.iter().enumerate() {
             let y = g.rail.top + u(6 + i as i32 * 32) - v.rail_scroll;
             let b = r(g.rail.left + u(6), y, g.rail.left + u(38), y + u(32));
-            ui::place(
-                hwnd,
+            place(
                 *id,
                 b,
                 visible && b.top >= g.rail.top + u(4) && b.bottom <= g.rail.bottom - u(4),
@@ -32,8 +32,7 @@ pub(super) unsafe fn layout(hwnd: HWND) {
             let x = side.left + u(14);
             let y = body.top + u(i * 36) - scroll;
             let b = r(x, y, x + u(32), y + u(32));
-            ui::place(
-                hwnd,
+            place(
                 320 + i,
                 b,
                 tool && !mosaic && b.top >= body.top && b.bottom <= body.bottom,
@@ -46,14 +45,8 @@ pub(super) unsafe fn layout(hwnd: HWND) {
             side.right - u(6),
             body.top + u(width_y + 32) - scroll,
         );
-        ui::place(
-            hwnd,
-            326,
-            b,
-            tool && b.top >= body.top && b.bottom <= body.bottom,
-        );
-        ui::place(
-            hwnd,
+        place(326, b, tool && b.top >= body.top && b.bottom <= body.bottom);
+        place(
             407,
             r(
                 side.left + u(6),
@@ -61,7 +54,7 @@ pub(super) unsafe fn layout(hwnd: HWND) {
                 side.right - u(6),
                 side.top + u(38),
             ),
-            visible && matches!(v.panel, Panel::Tool | Panel::Trim),
+            visible && v.panel == Panel::Tool,
         );
         let delete_y = if mosaic { 40 } else { 260 };
         let b = r(
@@ -70,19 +63,9 @@ pub(super) unsafe fn layout(hwnd: HWND) {
             side.left + u(46),
             body.top + u(delete_y + 32) - scroll,
         );
-        ui::place(
-            hwnd,
-            327,
-            b,
-            tool && b.top >= body.top && b.bottom <= body.bottom,
-        );
-        EnableWindow(
-            GetDlgItem(hwnd, 327),
-            (v.selected.is_some() && v.export.is_none()) as i32,
-        );
+        place(327, b, tool && b.top >= body.top && b.bottom <= body.bottom);
         let layers = visible && v.panel == Panel::Layers;
-        ui::place(
-            hwnd,
+        place(
             430,
             r(
                 side.left + u(6),
@@ -270,7 +253,7 @@ unsafe fn scroll_area(hwnd: HWND, panel: bool) -> (RECT, i32, i32) {
                 v.panel_scroll,
             )
         } else {
-            (g.rail, s(hwnd, 332), v.rail_scroll)
+            (g.rail, s(hwnd, 12 + 32 * RAIL.len() as i32), v.rail_scroll)
         }
     }
 }
@@ -315,7 +298,7 @@ pub(super) unsafe fn wheel(hwnd: HWND, delta: i32, position: LPARAM) {
             return;
         }
         ui::layout(hwnd);
-        InvalidateRect(hwnd, null(), 0);
+        ui::invalidate(hwnd);
     }
 }
 pub(super) unsafe fn scroll_mouse(hwnd: HWND, msg: u32, p: [i32; 2]) -> bool {
@@ -356,7 +339,7 @@ pub(super) unsafe fn scroll_mouse(hwnd: HWND, msg: u32, p: [i32; 2]) -> bool {
                     v.rail_scroll = offset;
                 }
                 ui::layout(hwnd);
-                InvalidateRect(hwnd, null(), 0);
+                ui::invalidate(hwnd);
             }
             if msg == WM_LBUTTONUP || msg == WM_CAPTURECHANGED {
                 v.drag = None;

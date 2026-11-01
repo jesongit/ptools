@@ -40,7 +40,6 @@ struct Draft {
 enum Panel {
     None,
     Tool,
-    Trim,
     Layers,
 }
 struct Record {
@@ -58,6 +57,7 @@ struct Record {
     panel: Panel,
     rail_scroll: i32,
     panel_scroll: i32,
+    controls_paint_state: Option<[u64; 9]>,
     layer_labels: Vec<String>,
     finish_hotkey: bool,
     session: Option<Session>,
@@ -78,7 +78,6 @@ struct Record {
     boundary_origin: Option<(u32, RgbaImage)>,
     range: Range,
     trim: Range,
-    trim_mode: bool,
     drag: Option<Drag>,
     marks: Vec<TimedMark>,
     undo: Vec<Vec<TimedMark>>,
@@ -90,7 +89,6 @@ struct Record {
     text_edit: Option<TextEdit>,
     playing: Option<(Instant, u32)>,
     format: Format,
-    parameters: bool,
     output_width: u32,
     output_fps: u32,
     export: Option<export::Job>,
@@ -163,6 +161,7 @@ pub(super) unsafe fn open(app: &mut App) -> Result<()> {
             panel: Panel::None,
             rail_scroll: 0,
             panel_scroll: 0,
+            controls_paint_state: None,
             layer_labels: vec![],
             finish_hotkey: false,
             session: None,
@@ -183,7 +182,6 @@ pub(super) unsafe fn open(app: &mut App) -> Result<()> {
             boundary_origin: None,
             range: Range::full(1),
             trim: Range::full(1),
-            trim_mode: false,
             drag: None,
             marks: vec![],
             undo: vec![],
@@ -195,7 +193,6 @@ pub(super) unsafe fn open(app: &mut App) -> Result<()> {
             text_edit: None,
             playing: None,
             format: Format::Gif,
-            parameters: false,
             output_width: 960,
             output_fps: 15,
             export: None,
@@ -221,7 +218,7 @@ pub(super) unsafe fn open(app: &mut App) -> Result<()> {
             WS_EX_TOOLWINDOW | WS_EX_TOPMOST,
             class.as_ptr(),
             wide("ptools 录屏").as_ptr(),
-            WS_POPUP | WS_THICKFRAME | WS_CLIPCHILDREN,
+            WS_POPUP | WS_THICKFRAME,
             200,
             160,
             520,
@@ -336,7 +333,7 @@ pub(super) unsafe fn region_selected(hwnd: HWND, region: RECT) {
             ShowWindow(hwnd, SW_SHOW);
             SetForegroundWindow(hwnd);
             ui::layout(hwnd);
-            InvalidateRect(hwnd, null(), 0);
+            ui::invalidate(hwnd);
         }
     }
 }
@@ -349,8 +346,11 @@ pub(super) unsafe fn region_cancelled(hwnd: HWND) {
     }
 }
 impl Record {
+    fn editing_clip_range(&self) -> bool {
+        self.tool == 0 && self.selected.is_none()
+    }
     fn active_range(&self) -> Range {
-        if self.trim_mode {
+        if self.editing_clip_range() {
             self.trim
         } else {
             self.selected
@@ -362,7 +362,7 @@ impl Record {
         }
     }
     fn set_range(&mut self, range: Range) {
-        if self.trim_mode {
+        if self.editing_clip_range() {
             self.trim = range;
         } else if let Some(index) = self.selected {
             if let Some(mark) = self.marks.get_mut(index) {
@@ -458,7 +458,6 @@ unsafe fn edit_clip(hwnd: HWND, clip: Clip) {
         value.temporary = None;
         value.range = Range::full(clip.frames);
         value.trim = value.range;
-        value.trim_mode = false;
         value.marks.clear();
         value.undo.clear();
         value.redo.clear();
@@ -503,7 +502,7 @@ unsafe fn edit_clip(hwnd: HWND, clip: Clip) {
         SetWindowDisplayAffinity(hwnd, 0);
         ui::resize_stage(hwnd, false);
         ui::layout(hwnd);
-        InvalidateRect(hwnd, null(), 0);
+        ui::invalidate(hwnd);
     }
 }
 unsafe fn finish_text(hwnd: HWND, accept: bool) {
@@ -540,7 +539,7 @@ unsafe fn finish_text(hwnd: HWND, accept: bool) {
             value.rebuild();
             SetFocus(hwnd);
             ui::layout(hwnd);
-            InvalidateRect(hwnd, null(), 0);
+            ui::invalidate(hwnd);
         }
     }
 }
@@ -647,18 +646,20 @@ unsafe fn command(hwnd: HWND, id: usize) -> Result<()> {
             300..=305 => {
                 value.status.clear();
                 value.stop_playing();
-                value.range = value.active_range();
-                if value.tool != id - 300 {
+                if !value.editing_clip_range() {
+                    value.range = value.active_range();
+                }
+                if value.tool != id - 300 || id == 300 {
                     value.selected = None;
                 }
                 value.panel_scroll = 0;
                 value.tool = id - 300;
-                value.trim_mode = false;
                 value.panel = if id == 300 && value.selected.is_none() {
                     Panel::None
                 } else {
                     Panel::Tool
                 };
+                value.seek(value.current);
             }
             306 => {
                 value.status.clear();
@@ -698,6 +699,8 @@ unsafe fn command(hwnd: HWND, id: usize) -> Result<()> {
                     value.stop_playing();
                     value.selected = Some(index);
                     value.tool = 0;
+                    value.color = value.marks[index].mark.color;
+                    value.stroke = value.marks[index].mark.width;
                     value.range = Range {
                         start: value.marks[index].range[0],
                         end: value.marks[index].range[1],
@@ -754,16 +757,6 @@ unsafe fn command(hwnd: HWND, id: usize) -> Result<()> {
                     value.request_frame(value.current);
                 }
             }
-            401 => {
-                value.trim_mode = !value.trim_mode;
-                value.panel = if value.trim_mode {
-                    Panel::Trim
-                } else {
-                    Panel::None
-                };
-                value.current = value.active_range().clamp(value.current);
-                value.request_frame(value.current);
-            }
             402 => {
                 value.format = Format::Gif;
                 value.status.clear();
@@ -776,11 +769,10 @@ unsafe fn command(hwnd: HWND, id: usize) -> Result<()> {
                 value.export_destination = None;
                 return start_export(hwnd);
             }
-            406 => value.parameters = !value.parameters,
             407 => {
                 value.stop_playing();
                 let range = Range::full(value.clip.as_ref().unwrap().frames);
-                if value.trim_mode {
+                if value.editing_clip_range() {
                     value.trim = range;
                 } else {
                     value.range = range;
@@ -810,7 +802,7 @@ unsafe fn command(hwnd: HWND, id: usize) -> Result<()> {
             _ => {}
         }
         ui::layout(hwnd);
-        InvalidateRect(hwnd, null(), 0);
+        ui::invalidate(hwnd);
         Ok(())
     }
 }
@@ -843,7 +835,7 @@ unsafe fn start_export(hwnd: HWND) -> Result<()> {
             value.output_fps,
         ));
         ui::layout(hwnd);
-        InvalidateRect(hwnd, null(), 0);
+        ui::invalidate(hwnd);
         Ok(())
     }
 }
@@ -915,7 +907,7 @@ unsafe fn poll(hwnd: HWND) {
                 }
             }
             ui::layout(hwnd);
-            InvalidateRect(hwnd, null(), 0);
+            ui::invalidate(hwnd);
         }
         let value = &mut *data(hwnd);
         if value.stage == Stage::Countdown && !value.frame.is_null() {
@@ -940,7 +932,7 @@ unsafe fn poll(hwnd: HWND) {
                 let _ = session.commands.send(Command::Start);
                 value.stage = Stage::Preparing;
             }
-            InvalidateRect(hwnd, null(), 0);
+            ui::invalidate(hwnd);
         }
         if let Some((started, first)) = value.playing {
             let frame =
@@ -950,11 +942,11 @@ unsafe fn poll(hwnd: HWND) {
                 value.request_frame(value.current);
                 value.stop_playing();
                 ui::layout(hwnd);
-                InvalidateRect(hwnd, null(), 0);
+                ui::invalidate(hwnd);
             } else if frame != value.current {
                 value.current = frame;
                 value.request_frame(frame);
-                InvalidateRect(hwnd, null(), 0);
+                ui::invalidate(hwnd);
             }
         }
         let decoded = value.decoder.as_ref().and_then(|decoder| {
@@ -979,7 +971,7 @@ unsafe fn poll(hwnd: HWND) {
                     value.stop_playing();
                 }
             }
-            InvalidateRect(hwnd, null(), 0);
+            ui::invalidate(hwnd);
         }
         let mut exports = Vec::new();
         if let Some(job) = &value.export {
@@ -1011,7 +1003,7 @@ unsafe fn poll(hwnd: HWND) {
                     ui::layout(hwnd);
                 }
             }
-            InvalidateRect(hwnd, null(), 0);
+            ui::invalidate(hwnd);
         }
     }
 }
@@ -1038,7 +1030,8 @@ unsafe extern "system" fn proc(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM) -
                 return 1;
             }
             WM_DRAWITEM => {
-                ui::draw_button(hwnd, &*(l as *const DRAWITEMSTRUCT));
+                ui::draw_native_button(hwnd, &*(l as *const DRAWITEMSTRUCT));
+                ui::invalidate(hwnd);
                 return 1;
             }
             WM_CTLCOLOREDIT | WM_CTLCOLORSTATIC | WM_CTLCOLORLISTBOX => {
@@ -1055,7 +1048,7 @@ unsafe extern "system" fn proc(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM) -
                 {
                     (*ptr).status = error;
                     ui::layout(hwnd);
-                    InvalidateRect(hwnd, null(), 0);
+                    ui::invalidate(hwnd);
                 }
                 return 0;
             }
@@ -1076,7 +1069,7 @@ unsafe extern "system" fn proc(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM) -
                     (*ptr).stop_playing();
                 }
                 ui::layout(hwnd);
-                InvalidateRect(hwnd, null(), 0);
+                ui::invalidate(hwnd);
                 return 0;
             }
             WM_DPICHANGED => {

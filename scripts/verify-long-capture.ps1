@@ -1,4 +1,4 @@
-param([string]$Executable='', [switch]$AutoOnly,[switch]$CompareOnly,[switch]$KeyboardMenu,[switch]$NarrowToolbar,[switch]$StabilityOnly,[switch]$ExpectStable,[ValidateRange(700,10000)][int]$SampleHoldMilliseconds=700,[int]$Monitor=0,[int]$FixtureOffsetY=80)
+﻿param([string]$Executable='', [switch]$AutoOnly,[switch]$CompareOnly,[switch]$KeyboardMenu,[switch]$NarrowToolbar,[switch]$StabilityOnly,[switch]$ExpectStable,[ValidateRange(700,10000)][int]$SampleHoldMilliseconds=700,[int]$Monitor=0,[int]$FixtureOffsetY=80)
 $ErrorActionPreference='Stop'
 $projectRoot=Split-Path -Parent $PSScriptRoot
 if(-not $Executable) { $Executable=Join-Path $projectRoot 'dist/ptools/plugins/capture/ptools-capture.exe' }
@@ -224,7 +224,7 @@ function Check-PreviewFootprint([string]$Name) {
         $f=Window-Rect $script:fixture.Hwnd
         $expected=if($x-ge$f.Left -and $x-lt$f.Right -and $y-ge$f.Top -and $y-lt$f.Bottom) {[CaptureScrollFixture]::Color($x-$f.Left,$y-$f.Top+$script:fixture.Offset) -band 0xffffff} elseif(([int][Math]::Floor(($x-$work.Left)/24)+[int][Math]::Floor(($y-$work.Top)/24))%2-eq0) {0xe8edf2} else {0xdce4ec}
         $pixel=[Drawing.Bitmap]::new(1,1);$g=[Drawing.Graphics]::FromImage($pixel)
-        try {$g.CopyFromScreen($x,$y,0,0,$pixel.Size);$actual=$pixel.GetPixel(0,0).ToArgb()-band0xffffff} finally {$g.Dispose();$pixel.Dispose()}
+        try {for($pixelAttempt=0;$pixelAttempt-lt6;$pixelAttempt++){[void][CaptureLongWin]::DwmFlush();$g.CopyFromScreen($x,$y,0,0,$pixel.Size);$actual=$pixel.GetPixel(0,0).ToArgb()-band0xffffff;if($actual-eq$expected){break};Start-Sleep -Milliseconds 120}} finally {$g.Dispose();$pixel.Dispose()}
         Check ($actual-eq$expected) ($Name+': desktop pixels below the thumbnail remain the original background instead of white') @{actual=$actual;expected=$expected;point=@($x,$y)}
     }
 }

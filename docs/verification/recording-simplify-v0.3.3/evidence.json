@@ -1,0 +1,182 @@
+{
+  "release_tag": "v0.3.3",
+  "confirmed_visual_baseline": "ptools 0.2.6 / capture 0.2.5; not changed",
+  "source_base_commit": "3c1df3d86a29b5f0df803bf0fa0355f2a3cf1fdc",
+  "source_dirty": true,
+  "source_files": {
+    "Cargo.toml": "e89fb84d556f7d9982312ed48e6451c294764c1d286bad9f14841568c8465995",
+    "Cargo.lock": "c21482e98d5c61dde863ff6d1ef627ae9b7497911490d90e090f146fce95a6cf",
+    "plugins/capture/plugin.json": "2bce8f8c2edd93da6eda15e0020c20f8067ded49d9dee3f6ad6a09acb27b2fd8",
+    "crates/tools/src/capture/recording.rs": "438659428560ecf0679f9b850b5efd644449a2c53f900147ccac87de4bf22664",
+    "crates/tools/src/capture/recording/ui.rs": "fac48d0c87c362c070d03d0413ccea4d5dac978b358b5bcb4fa1f5e2baec70a7",
+    "crates/tools/src/capture/recording/panels.rs": "82f378d97142e4df471b78c8f28fa362f6f4ec2115321636e32b2f5e85f73eed",
+    "scripts/verify-recording.ps1": "2378db40ea568ce8075cd66843945578e963bd5cd5e618e5f431a5c4ee2eea47",
+    "scripts/analyze-recording-switches.py": "0294be1b042ff5141ea65531f9535bea80c98ff4cff7477838ef5ee56b9f652a"
+  },
+  "os": "Windows-11-10.0.26200-SP0",
+  "cases": {
+    "168dpi": {
+      "report": "D:\\code\\ptools\\artifacts\\recording-20261101-113052",
+      "process_id": 56564,
+      "executable": "D:\\code\\ptools\\dist\\release-0.3.3\\ptools\\plugins\\capture\\ptools-capture.exe",
+      "program_sha256": "AEF83D467EB78693CF557CD9B0C55480129BC47F7704477E9E2F6D71D66A8793",
+      "program_version": "0.3.3",
+      "main_editor_dpi": 168,
+      "recovery_dpi": 168,
+      "monitor": 0,
+      "data_directory": "D:\\code\\ptools\\artifacts\\recording-20261101-113052\\data",
+      "native_checks": 444,
+      "switch_analysis": {
+        "passed": true,
+        "frames": 120,
+        "dpi": 168,
+        "minimum_swatch_height": 10,
+        "minimum_complete_swatch_height": 32,
+        "bad_frames": [],
+        "unidentified_frames": 0,
+        "scope": "Actual desktop video, selected tool icon and six separated palette swatches in the fixed property column; does not prove every pixel or other windows flicker-free"
+      }
+    },
+    "96dpi": {
+      "report": "D:\\code\\ptools\\artifacts\\recording-20261101-113202",
+      "process_id": 50120,
+      "executable": "D:\\code\\ptools\\dist\\release-0.3.3\\ptools\\plugins\\capture\\ptools-capture.exe",
+      "program_sha256": "AEF83D467EB78693CF557CD9B0C55480129BC47F7704477E9E2F6D71D66A8793",
+      "program_version": "0.3.3",
+      "main_editor_dpi": 96,
+      "recovery_dpi": 168,
+      "monitor": 1,
+      "data_directory": "D:\\code\\ptools\\artifacts\\recording-20261101-113202\\data",
+      "native_checks": 444,
+      "switch_analysis": {
+        "passed": true,
+        "frames": 120,
+        "dpi": 96,
+        "minimum_swatch_height": 6,
+        "minimum_complete_swatch_height": 18,
+        "bad_frames": [],
+        "unidentified_frames": 0,
+        "minimum_selected_icon_pixels": 5,
+        "focus_only_frames": 1,
+        "least_selected_icon_pixels": 0,
+        "scope": "Actual desktop video, selected tool icon and six separated palette swatches in the fixed property column; does not prove every pixel or other windows flicker-free"
+      }
+    }
+  },
+  "before": {
+    "report": "D:\\code\\ptools\\artifacts\\recording-20261101-100632",
+    "version": "0.3.2",
+    "program_sha256": "1437de884f17316c8f22faaffd6ee80011db65559117562fd8976abd136d46d1"
+  },
+  "assets": [
+    {
+      "file": "before-168dpi.png",
+      "sha256": "e10ce28ea5e88af36c3a2b1f5ea3cd767f1918fa196a42ada6c5502e82761c7a",
+      "source": "D:\\code\\ptools\\artifacts\\recording-20261101-100632\\editor.png",
+      "bytes": 320082
+    },
+    {
+      "file": "before-pen-168dpi.png",
+      "sha256": "56738814763f53787ddfdfce8692b2e4fa7e3e42d422b9676eaa469363d5b067",
+      "source": "D:\\code\\ptools\\artifacts\\recording-20261101-100632\\switch-304.png",
+      "bytes": 315140
+    },
+    {
+      "file": "editor-168dpi.png",
+      "sha256": "7716ed4a291d6ec9782e94158ead4e89c38a2deb398788edf3b350445d426db1",
+      "source": "D:\\code\\ptools\\artifacts\\recording-20261101-113052\\editor.png",
+      "bytes": 345216
+    },
+    {
+      "file": "text-168dpi.png",
+      "sha256": "c62288af5f0fa38eec42f52eb196e71057e66a89e1c72407f98eb1d0ccd33b0d",
+      "source": "D:\\code\\ptools\\artifacts\\recording-20261101-113052\\switch-303.png",
+      "bytes": 338238
+    },
+    {
+      "file": "mosaic-168dpi.png",
+      "sha256": "1b5a8cb60918bcff708d466096a1cfbf368be2e3ac4ba551ee55ddf51f0023ad",
+      "source": "D:\\code\\ptools\\artifacts\\recording-20261101-113052\\switch-305.png",
+      "bytes": 348703
+    },
+    {
+      "file": "mp4-168dpi.png",
+      "sha256": "ba94eda0c42f52cc9e4aad9ed6fc9b3a8c120fd61bcd4deb007dd635c247761f",
+      "source": "D:\\code\\ptools\\artifacts\\recording-20261101-113052\\parameters.png",
+      "bytes": 195949
+    },
+    {
+      "file": "properties-scrolled-168dpi.png",
+      "sha256": "f423771a225ecf3ae08f75025586b3838b5b02c0d068fe569879a3162fba3298",
+      "source": "D:\\code\\ptools\\artifacts\\recording-20261101-113052\\properties-scrolled.png",
+      "bytes": 130869
+    },
+    {
+      "file": "layers-168dpi.png",
+      "sha256": "d3fa5a37322acf4f9a098f209d57055ca1840641bd98fe2797330c89d4538d86",
+      "source": "D:\\code\\ptools\\artifacts\\recording-20261101-113052\\layers-scroll.png",
+      "bytes": 203679
+    },
+    {
+      "file": "start-held-168dpi.png",
+      "sha256": "9e7322060240316f3a15cdd7ebf82b8feaea81316095737fc0a024c97d4bbcb8",
+      "source": "D:\\code\\ptools\\artifacts\\recording-20261101-113052\\start-held.png",
+      "bytes": 193965
+    },
+    {
+      "file": "editor-96dpi.png",
+      "sha256": "5dc1d06c2738d8a50a61ba55facb2c8a7480325c12879e53db3616ca75871d3d",
+      "source": "D:\\code\\ptools\\artifacts\\recording-20261101-113202\\editor.png",
+      "bytes": 120535
+    },
+    {
+      "file": "text-96dpi.png",
+      "sha256": "8a94cb72ede61d4c41a6d5724f783b572318822bf0d53a151cdaf08418f74780",
+      "source": "D:\\code\\ptools\\artifacts\\recording-20261101-113202\\switch-303.png",
+      "bytes": 119000
+    },
+    {
+      "file": "mosaic-96dpi.png",
+      "sha256": "d95d08b30fdf73e874aa4d254557e2a663a2c2ee2771312e71b45b9f959e56b9",
+      "source": "D:\\code\\ptools\\artifacts\\recording-20261101-113202\\switch-305.png",
+      "bytes": 122254
+    },
+    {
+      "file": "mp4-96dpi.png",
+      "sha256": "a1a56c791bc67925f65c27f886d16a2945dcc6de337d1404fcef82e2c0ece35b",
+      "source": "D:\\code\\ptools\\artifacts\\recording-20261101-113202\\parameters.png",
+      "bytes": 72069
+    },
+    {
+      "file": "properties-scrolled-96dpi.png",
+      "sha256": "a799622d13507d7f579c7372aa090e25a01af7c10d9b5867b67a591f6aad1eaf",
+      "source": "D:\\code\\ptools\\artifacts\\recording-20261101-113202\\properties-scrolled.png",
+      "bytes": 59427
+    },
+    {
+      "file": "layers-96dpi.png",
+      "sha256": "fef948eb33279daf24ae29e5b488c9f2fc19f8f9d1596a51a5170f1ab3b71180",
+      "source": "D:\\code\\ptools\\artifacts\\recording-20261101-113202\\layers-scroll.png",
+      "bytes": 75293
+    },
+    {
+      "file": "start-held-96dpi.png",
+      "sha256": "9aed9330bc2ed8d718d749522bcba3b02cdd3f552ddafd4ebd29ec6abb52fe9b",
+      "source": "D:\\code\\ptools\\artifacts\\recording-20261101-113202\\start-held.png",
+      "bytes": 69240
+    },
+    {
+      "file": "switches-96dpi.mp4",
+      "sha256": "4d1ee55943ab5f7a0145de415afd8f2bf06215572e12699f49b28c8c9d81787f",
+      "source": "D:\\code\\ptools\\artifacts\\recording-20261101-113202\\tool-switches.mp4",
+      "bytes": 88304
+    }
+  ],
+  "limits": [
+    "Actual visible native window screenshots, isolated controlled fixtures; no new user-confirmed visual baseline",
+    "DXGI desktop capture; HDR RGB mapping is unsuitable for color acceptance, so published dynamic asset uses SDR monitor",
+    "Tool ROI checks count complete separated swatches and selected icon or explicit native focus outline; not an entire-window no-flicker claim",
+    "Primary full image/annotation checks at 168 DPI, secondary at 96 DPI; recovery opens on primary 168 DPI",
+    "Other Windows/hardware, long recordings, human microphone listening and full Pinyin candidate interaction not rerun"
+  ]
+}
