@@ -1,0 +1,127 @@
+{
+  "version": "0.3.8",
+  "capture_version": "0.3.6",
+  "applications_version": "0.1.7",
+  "baseline": "ptools 0.2.6 / capture 0.2.5; no new visual baseline",
+  "source_base": "fe13fbf38c1288dd2916543356bde9d1048643f3",
+  "source_state": "Working tree before release commit; hashes of changed tracked source and new implementation scripts",
+  "source_sha256": {
+    "Cargo.lock": "30d8d4c6ec1d98a91fdf2430ae4c609d1a578f24826e5433b962e38cc8831607",
+    "Cargo.toml": "b22b38abee2b5a43b091affc11edb11c54802aa22b5b904b177855cb5af11e09",
+    "DESIGN.md": "8d4e63caee02f26ca91f5308008583ab6ea12cab7dfb20a137e18a9d33157372",
+    "PRODUCT.md": "fe0dea4596090eda8a0d193452a16dfb994e96fc16985694ad3fd5320761b846",
+    "README.md": "27e4101a895778d2d331aace0ffc9a0f05c2ad47de51e6d9854a221f1f2ea6a6",
+    "THIRD_PARTY_NOTICES.txt": "eff44c3f6125d3cfff0d90e56714cbef636cf0a5404e635846840439d1037138",
+    "crates/desktop/src/ui.rs": "0d4602a1f3dc00339e29540a718c2cc48d9e11f1602bd79cd616c28a7e096e99",
+    "crates/desktop/src/ui/modern.rs": "0ed388525c3874abd3bb47f5f983577537f4683e33786d16f7d6e07dad9a7599",
+    "crates/tools/src/capture.rs": "72f3fbbeb4624f9253dbdf83715864760e9d3754861be670fddaedb8c89a520a",
+    "crates/tools/src/capture/library.rs": "1198dc25766d648fb4fa0e00c06641047276c29c4a3065a12bba0fad99851637",
+    "crates/tools/src/capture/replay.rs": "cbe349ffcc7ff24cf16758dca2f5fddb9e9426f5f689bff0d5e5dd5517ce9f6e",
+    "crates/tools/src/history.rs": "9cf41579c961f22452f421a47d70ab8067021d788dede00a998d44ae7f8fb900",
+    "crates/ui/src/lib.rs": "ad7dd8b7c7ed12de660f9c22e0ac7d8ccbe2a460938dd0eb7eb4fc33d25a5412",
+    "docs/native-tools.md": "bb68248f7bb83ba46927b76ce04598bc78d3f41dfa708dc55cba0507177aee62",
+    "docs/verification.md": "05d91a39c2e519b6eb11bc213f1fbdb0eaf60d0f869094e16902a9017eae8040",
+    "plugins/capture/plugin.json": "4968fdff9cfe766bf660147924757ab211358cd4998b2a243fbf46448e015c5f",
+    "scripts/verify-history-replay.py": "e20a2da4f0b06c9c363a4b886f592122acb04e3ccf6d2ac871aabf105a67f299",
+    "scripts/verify-hotkey-settings.py": "4893ca969037693da5e56e398fba9be2fee3d8d1c8744264545420800f6f8666"
+  },
+  "program_sha256": "2845da73fd410fa778fcc9e37ca7f2bb71ee4c77372949e16ca5f05521b997b0",
+  "capture_sha256": "6a8cfd1dc52ddeb6e7745c7cecf0d4b3a8dcc028ca8fe3f5db0d7269e98b97dc",
+  "before_program_sha256": "c7ea8c0c64c10af26ae6c4d40f142f5be4a6190a44860bce8c53b48a3be4671c",
+  "monitors": [
+    {
+      "device": "\\\\.\\DISPLAY1",
+      "bounds": [
+        0,
+        0,
+        3840,
+        2160
+      ],
+      "work_area": [
+        0,
+        0,
+        3840,
+        2076
+      ],
+      "dpi": [
+        168,
+        168
+      ]
+    },
+    {
+      "device": "\\\\.\\DISPLAY2",
+      "bounds": [
+        3840,
+        535,
+        5760,
+        1615
+      ],
+      "work_area": [
+        3840,
+        535,
+        5760,
+        1567
+      ],
+      "dpi": [
+        96,
+        96
+      ]
+    }
+  ],
+  "automated": {
+    "passed": 131,
+    "ignored": 5,
+    "clippy": "passed",
+    "package": "artifacts/package-20261101-212604; passed real updater extraction and compatibility policy"
+  },
+  "native_reports": {
+    "history": "artifacts/history-replay-20261101-212736/result.json",
+    "hotkeys": "artifacts/hotkey-settings-20261101-213732/result.json"
+  },
+  "run": {
+    "checked_at": "2026-11-01T21:39:54.5735253+08:00",
+    "policy": "Read only; no update/restart/cleanup of daily run",
+    "main_sha256": "5d3d11a569fbd44037fb139437dfd78cc688f3ef25b8a8dc8c6a404b25447d5d",
+    "portable_flag": true,
+    "data_directory": true,
+    "startup": "\"D:\\code\\ptools\\run\\ptools.exe\" --hidden --data-dir \"D:\\code\\ptools\\run\\data\"",
+    "old_update_directories": 21,
+    "processes": [
+      {
+        "ProcessId": 51048,
+        "ParentProcessId": 12012,
+        "ExecutablePath": "D:\\code\\ptools\\run\\ptools.exe",
+        "CreationDate": "2026-11-01T19:40:26.501355+08:00"
+      },
+      {
+        "ProcessId": 47876,
+        "ParentProcessId": 51048,
+        "ExecutablePath": "D:\\code\\ptools\\run\\data\\plugins\\capture\\ptools-capture.exe",
+        "CreationDate": "2026-11-01T19:40:26.636437+08:00"
+      }
+    ]
+  },
+  "limits": [
+    "Synthetic self-painted desktop, not ordinary complex desktop compression benchmark",
+    "Physical two-screen 168/96 DPI; changed monitor layout rejected",
+    "Hotkey hook activation and real OS registration with simulated captured-key message; physical key hook not comprehensively retested",
+    "Native text edit punctuation verified; real Pinyin candidate flow not retested",
+    "No additional HDR, recording or full updater regression suite for this change",
+    "Daily run deliberately not updated or restarted"
+  ],
+  "frame_sha256": {
+    "history-before-history-168dpi.png": "5c377648efecf990caabb6ec1d8ec87d4fe5ca039e7917e722bf865b9602df52",
+    "history-before-history-96dpi.png": "3d96ea9703ecece4b0e668e19bc932c54985cc7be31f45e11693b0f84c8d09e2",
+    "history-history-legacy-96dpi.png": "e35dc9ca017a65f3f54dfb9bf3a6d424e21e588dc4ca85dab1dd7af80dc4acbb",
+    "history-history-replay-168dpi.png": "a08ddcdf9371b972599bbdca39513223d8a47f0cc719b1bcfab1b438d2a6eca2",
+    "history-history-replay-96dpi.png": "cb986e1e1eb047ccee3754538d150d9c928ee846bb5787e813d524597eb7a1b4",
+    "history-replay-fullscreen.png": "e118c204ad5647f6172b7d50c2909f1bc9f057f5c66a79c03d41f39436853190",
+    "hotkeys-before-168dpi.png": "ccf9c87c41b1e247e90c3b7f416d4ffedfab5a11d389f0ab78a9b9582576a1f3",
+    "hotkeys-before-96dpi.png": "9bf66b644b501a946ff87f6d0510bd092c6f14c6babd26ab1888b2536b1ee2da",
+    "hotkeys-hotkeys-bound-96dpi.png": "5dbb5b2567e4c5c560b018b706829892e316d62a431ad4f0d7c9fbe8943c45da",
+    "hotkeys-hotkeys-changing-96dpi.png": "0f3cf3743d84ee58e8552412416f1ac2637ab65382646de1363b24ae9fdcdd17",
+    "hotkeys-hotkeys-default-168dpi.png": "1765b0070065887b9a393a42b3046cce6520aba5beeb8958fa6a03e9761925f7",
+    "hotkeys-hotkeys-unbound-168dpi.png": "4039def3aee9b8b759f0bc24fd275f13a8e3d9d00db2f0f3aacc21e4f0e15a18",
+    "hotkeys-hotkeys-unbound-96dpi.png": "1f6ff33217456bafd27715ba04796e8dcecc3a710343c729a05aebf5f80e21cc"
+  }
+}

@@ -42,7 +42,7 @@ unsafe extern "system" fn record_hook(code: i32, w: WPARAM, l: LPARAM) -> LRESUL
 const FIRST: usize = 410;
 const HISTORY: usize = 430;
 const COMMAND_HOTKEY: i32 = 102;
-#[derive(Clone)]
+#[derive(Clone, PartialEq, Eq)]
 pub(super) enum HotkeyTarget {
     Search,
     Command,
@@ -65,6 +65,8 @@ enum Operation {
     ClearOutput,
     OpenTerminal,
     Disable,
+    ResetHotkey,
+    CancelHotkey,
     PluginToggle,
     PluginUninstall,
     PluginBack,
@@ -331,7 +333,8 @@ pub(super) unsafe fn sync(hwnd: HWND) {
         y = (rc.bottom as f64 / (*s).scale).round() as i32 - 83;
     }
     if recording {
-        details="请按新的组合键\n\nCtrl、Alt、Shift、Win + 字母、数字或 Space\nEsc 取消 · Backspace 取消热键\n冲突时保留原配置".into();
+        details="请直接按下新的组合键\n\n按下后立即生效，无需另点保存\nEsc 取消，保留当前设置\n发生冲突时不会覆盖原快捷键".into();
+        actions.push((Operation::CancelHotkey, "取消修改\tEsc"));
     } else if calc {
         actions = vec![
             (Operation::Execute, "复制计算结果\tEnter"),
@@ -364,7 +367,7 @@ pub(super) unsafe fn sync(hwnd: HWND) {
         } else if matches!(row.action, Action::Install) {
             "安装本地插件\tEnter"
         } else if matches!(row.action, Action::RecordHotkey(_)) {
-            "录制新快捷键\t↵"
+            "修改快捷键\tEnter"
         } else if matches!(row.action, Action::Update) && (*s).repair_required {
             if (*s).update_busy {
                 "正在修复…"
@@ -421,11 +424,14 @@ pub(super) unsafe fn sync(hwnd: HWND) {
         } else if matches!(row.action,Action::RecordHotkey(ref target) if !matches!(target,HotkeyTarget::Search))
             && row.subtitle.contains('+')
         {
-            actions.push((Operation::Disable, "取消此热键\t"));
+            actions.push((Operation::Disable, "清除\t"));
+        }
+        if matches!(row.action, Action::RecordHotkey(_)) {
+            actions.push((Operation::ResetHotkey, "恢复默认\t"));
         }
     }
 
-    if matches!((*s).page, Page::Plugin(_)) {
+    if matches!((*s).page, Page::Plugin(_)) && !recording {
         actions.push((Operation::PluginBack, "返回插件管理\t"));
     }
     (*s).modern.details = details;
@@ -476,7 +482,11 @@ pub(super) unsafe fn sync(hwnd: HWND) {
                     if matches!(actions[i].0, Operation::PluginBack) {
                         sp + px(s, 20)
                     } else if i == 0 {
-                        rc.right - px(s, 172)
+                        rc.right - px(s, 192)
+                    } else if matches!(actions[i].0, Operation::ResetHotkey)
+                        && actions.iter().any(|a| matches!(a.0, Operation::Disable))
+                    {
+                        sp + px(s, 108)
                     } else {
                         sp + px(s, 20)
                     },
@@ -488,7 +498,19 @@ pub(super) unsafe fn sync(hwnd: HWND) {
                             y
                         },
                     ),
-                    px(s, if i == 0 { 148 } else { 112 }),
+                    px(
+                        s,
+                        if i == 0 {
+                            168
+                        } else if matches!(
+                            actions[i].0,
+                            Operation::Disable | Operation::ResetHotkey
+                        ) {
+                            80
+                        } else {
+                            112
+                        },
+                    ),
                     px(s, if i == 0 { 36 } else { 30 }),
                     1,
                 );
@@ -686,6 +708,8 @@ fn hotkey_scope(row: &Row) -> &str {
                 "history" => "浏览图片历史与检索 OCR 文字",
                 "custom" => "设置延时或固定区域截图",
                 "quick" => "快速截图并贴到桌面",
+                "record" => "开始录屏；录制中再次按下可暂停或继续",
+                "settings" => "打开截图与翻译设置",
                 _ => "打开对应工具或设置",
             }
         }
@@ -1120,7 +1144,7 @@ pub(super) unsafe fn paint(hwnd: HWND, printed: Option<HDC>) {
                 text(
                     hwnd,
                     dc,
-                    "热键触发录制",
+                    "当前快捷键（全局）",
                     r(sx + 34, 162, sw as i32 - 68, 18),
                     11,
                     500,
@@ -1143,7 +1167,7 @@ pub(super) unsafe fn paint(hwnd: HWND, printed: Option<HDC>) {
                 text(
                     hwnd,
                     dc,
-                    "点击录制或按 Enter 修改 · Esc 取消",
+                    "点击组合键或“修改快捷键”",
                     r(sx + 34, 247, sw as i32 - 68, 18),
                     11,
                     400,
@@ -1153,7 +1177,13 @@ pub(super) unsafe fn paint(hwnd: HWND, printed: Option<HDC>) {
                 text(
                     hwnd,
                     dc,
-                    "组合键冲突会保留原设置；录制完成后立即生效。",
+                    if (*s).modern.recording.is_some() {
+                        "按下组合键后立即生效。Esc 取消；冲突时保留原设置。"
+                    } else if matches!((*s).page,Page::Plugin(ref id) if id=="capture") {
+                        "全局快捷键在其他应用也能使用。截图内的工具键和 , / . 回溯按键只在截图中生效。"
+                    } else {
+                        "在其他应用也能使用。按下新的组合键后立即生效；冲突时保留原设置。"
+                    },
                     r(sx + 20, 302, sw as i32 - 40, 35),
                     11,
                     400,
@@ -1277,7 +1307,7 @@ pub(super) unsafe fn paint(hwnd: HWND, printed: Option<HDC>) {
     }
     let plugin_status = if let Page::Plugin(id) = &(*s).page {
         format!(
-            "{} · 快捷键",
+            "{} · 全局快捷键",
             load_plugin(&(*s).paths.plugins.join(id))
                 .map(|p| p.manifest.name)
                 .unwrap_or_else(|_| id.clone())
@@ -1286,7 +1316,7 @@ pub(super) unsafe fn paint(hwnd: HWND, printed: Option<HDC>) {
         String::new()
     };
     let status = if (*s).modern.recording.is_some() {
-        "正在录制快捷键"
+        "正在设置快捷键"
     } else if terminal {
         "终端命令 · Windows PowerShell"
     } else if calc {
@@ -1321,7 +1351,7 @@ pub(super) unsafe fn paint(hwnd: HWND, printed: Option<HDC>) {
         hwnd,
         dc,
         if (*s).modern.recording.is_some() {
-            "按组合键录制 · Esc 取消 · Backspace 取消热键"
+            "直接按组合键 · 立即生效 · Esc 取消"
         } else if calc {
             "Tab 菜单 · Ctrl+J/K 历史 · Esc 返回搜索"
         } else if settings {
@@ -1413,6 +1443,43 @@ unsafe fn command_terminal(hwnd: HWND, admin: bool) {
 unsafe fn operate(hwnd: HWND, op: Operation) {
     let s = state(hwnd);
     match op {
+        Operation::CancelHotkey => {
+            cancel_recording(hwnd);
+            sync(hwnd);
+        }
+        Operation::ResetHotkey => {
+            if let Some(Row {
+                action: Action::RecordHotkey(target),
+                ..
+            }) = selected(hwnd)
+            {
+                let name = match &target {
+                    HotkeyTarget::Search => Settings::default().hotkey,
+                    HotkeyTarget::Command => Settings::default().command_hotkey,
+                    HotkeyTarget::Plugin(plugin, action) => {
+                        load_plugin(&(*s).paths.plugins.join(plugin))
+                            .ok()
+                            .and_then(|p| p.manifest.actions.into_iter().find(|a| a.id == *action))
+                            .and_then(|a| a.hotkey)
+                            .unwrap_or_default()
+                    }
+                };
+                save_hotkey(hwnd, target.clone(), name.clone());
+                if let HotkeyTarget::Plugin(plugin, action) = target {
+                    let key = format!("{plugin}:{action}");
+                    if (*s).settings.plugin_hotkeys.get(&key) == Some(&name) {
+                        let old = (*s).settings.plugin_hotkeys.remove(&key);
+                        if !save_settings(hwnd)
+                            && let Some(old) = old
+                        {
+                            (*s).settings.plugin_hotkeys.insert(key, old);
+                        }
+                        sync_plugin_hotkeys(hwnd);
+                        rebuild(hwnd);
+                    }
+                }
+            }
+        }
         Operation::PluginToggle | Operation::PluginUninstall => {
             if let Some(id) = plugin_id(hwnd) {
                 act(
@@ -1531,7 +1598,7 @@ pub(super) unsafe fn record(hwnd: HWND, target: HotkeyTarget) {
     if (*s).modern.record_hook.is_null() {
         RECORD_WINDOW.store(0, Ordering::Relaxed);
         (*s).modern.recording = None;
-        alert(hwnd, "无法开始热键录制，请稍后重试。", false);
+        alert(hwnd, "无法开始设置快捷键，请稍后重试。", false);
     }
     sync(hwnd);
     SetFocus((*s).edit);
@@ -1868,6 +1935,29 @@ pub(super) unsafe fn menu(hwnd: HWND) {
 
 pub(super) unsafe fn message(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> Option<LRESULT> {
     let s = state(hwnd);
+    if msg == WM_ACTIVATE && w & 0xffff == WA_INACTIVE as usize && (*s).modern.recording.is_some() {
+        cancel_recording(hwnd);
+        sync(hwnd);
+    }
+    if msg == WM_LBUTTONUP && (*s).page.hotkey_settings() && (*s).modern.recording.is_none() {
+        let x = (l as u16 as i16) as i32;
+        let y = ((l >> 16) as u16 as i16) as i32;
+        let mut client = RECT::default();
+        GetClientRect(hwnd, &mut client);
+        let split = split(hwnd, client.right);
+        if x >= split + px(s, 34)
+            && x <= client.right - px(s, 34)
+            && y >= px(s, 190)
+            && y <= px(s, 233)
+            && let Some(Row {
+                action: Action::RecordHotkey(target),
+                ..
+            }) = selected(hwnd)
+        {
+            record(hwnd, target);
+            return Some(0);
+        }
+    }
     if msg == WM_RECORD {
         if let Some(target) = (*s).modern.recording.clone() {
             cancel_recording(hwnd);

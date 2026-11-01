@@ -1073,6 +1073,17 @@ unsafe fn update_result_panel(hwnd: HWND) {
 #[allow(clippy::needless_borrow)]
 unsafe fn rebuild(hwnd: HWND) {
     let s = state(hwnd);
+    let hotkey_selection = if (*s).page.hotkey_settings() {
+        modern::selected(hwnd).and_then(|row| {
+            if let Action::RecordHotkey(target) = row.action {
+                Some(target)
+            } else {
+                None
+            }
+        })
+    } else {
+        None
+    };
     let plugin_selection = if matches!((*s).page, Page::Plugins) {
         modern::selected(hwnd).and_then(|r| {
             if let Action::Detail(id) = r.action {
@@ -1248,6 +1259,22 @@ unsafe fn rebuild(hwnd: HWND) {
                         .cloned()
                         .or(action.hotkey)
                         .unwrap_or_default();
+                    let searchable = format!(
+                        "{} {} {} {}",
+                        action.title,
+                        action.id,
+                        action.keywords.join(" "),
+                        current
+                    )
+                    .to_lowercase();
+                    let chord = current.to_lowercase().replace([' ', '+'], "");
+                    let needle = query.replace([' ', '+'], "");
+                    if !query.is_empty()
+                        && !searchable.contains(&query)
+                        && (needle.is_empty() || !chord.contains(&needle))
+                    {
+                        continue;
+                    }
                     rows.push(command(
                         &action.title,
                         if current.is_empty() {
@@ -1278,7 +1305,7 @@ unsafe fn rebuild(hwnd: HWND) {
                 Action::ToggleUpdateCheck,
             ));
             rows.push(command(
-                "录制搜索快捷键",
+                "唤醒搜索框",
                 &(*s).settings.hotkey,
                 "热键",
                 Action::RecordHotkey(modern::HotkeyTarget::Search),
@@ -1395,6 +1422,13 @@ unsafe fn rebuild(hwnd: HWND) {
                 (&(*s).rows)
                     .iter()
                     .position(|row| matches!(&row.action, Action::Detail(found) if found == &id))
+            })
+            .or_else(|| {
+                hotkey_selection.and_then(|target| {
+                    (&(*s).rows).iter().position(
+                        |row| matches!(&row.action,Action::RecordHotkey(found) if *found==target),
+                    )
+                })
             })
             .unwrap_or(0);
         SendMessageW((*s).list, LB_SETCURSEL, selection, 0);

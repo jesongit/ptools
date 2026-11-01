@@ -1287,6 +1287,8 @@ unsafe fn paint_button(hwnd: HWND, dc: HDC, role: usize) {
     } else if [ICON_LABEL_PRIMARY, ICON_LABEL_SECONDARY].contains(&role) {
         let kind = if label_text.contains("贴到") {
             "pin"
+        } else if label_text.contains("回溯") {
+            "history"
         } else if label_text.contains("复制") {
             "copy"
         } else {

@@ -1,0 +1,116 @@
+{
+  "status": "passed",
+  "version": "0.3.8",
+  "cases": [],
+  "requests": [],
+  "program_sha256": "2845da73fd410fa778fcc9e37ca7f2bb71ee4c77372949e16ca5f05521b997b0",
+  "scope": "Real native UI/hook activation and OS key registration; simulated captured-key message; private disabled plugin; click/edit/clear/default/cancel/conflict; two physical screens; daily run untouched",
+  "before_frames": [
+    {
+      "file": "before-168dpi.png",
+      "dpi": 168,
+      "bounds": [
+        200,
+        1100,
+        1425,
+        1930
+      ],
+      "pid": 58608
+    },
+    {
+      "file": "before-96dpi.png",
+      "dpi": 96,
+      "bounds": [
+        4040,
+        775,
+        4740,
+        1249
+      ],
+      "pid": 58608
+    }
+  ],
+  "after_frames": [
+    {
+      "file": "hotkeys-unbound-168dpi.png",
+      "dpi": 168,
+      "bounds": [
+        200,
+        1100,
+        1425,
+        1930
+      ],
+      "pid": 58796
+    },
+    {
+      "file": "hotkeys-unbound-96dpi.png",
+      "dpi": 96,
+      "bounds": [
+        4040,
+        775,
+        4740,
+        1249
+      ],
+      "pid": 58796
+    },
+    {
+      "file": "hotkeys-bound-96dpi.png",
+      "dpi": 96,
+      "bounds": [
+        4040,
+        775,
+        4740,
+        1249
+      ],
+      "pid": 58796
+    },
+    {
+      "file": "hotkeys-changing-96dpi.png",
+      "dpi": 96,
+      "bounds": [
+        4040,
+        775,
+        4740,
+        1249
+      ],
+      "pid": 58796
+    },
+    {
+      "file": "hotkeys-default-168dpi.png",
+      "dpi": 168,
+      "bounds": [
+        200,
+        1100,
+        1425,
+        1930
+      ],
+      "pid": 58796
+    }
+  ],
+  "conflict_probe": {
+    "foreground": 3148110,
+    "host": 35329138,
+    "recording_caption": "取消修改\tEsc",
+    "dialogs": [
+      {
+        "handle": 120327912,
+        "visible": 1,
+        "title": "ptools",
+        "body": "快捷键已被占用，保留原设置。",
+        "buttons": {
+          "1": null,
+          "2": 20254266,
+          "6": null,
+          "7": null
+        }
+      }
+    ],
+    "binding": null
+  },
+  "filter_probe": {
+    "typed": "Ctrl+Alt+Shift+7",
+    "rows": [
+      "录屏"
+    ],
+    "expected": "Ctrl+Alt+Shift+7"
+  }
+}

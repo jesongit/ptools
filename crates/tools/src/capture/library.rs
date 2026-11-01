@@ -16,6 +16,7 @@ const OCR_COPY: usize = 706;
 const CLEAR: usize = 707;
 const REMOVE: usize = 708;
 const CLOSE: usize = 709;
+const REPLAY: usize = 710;
 const POLL: usize = 708;
 unsafe fn unit(hwnd: HWND, v: i32) -> i32 {
     (v * GetDpiForWindow(hwnd).max(96) as i32 + 48) / 96
@@ -58,7 +59,7 @@ impl Drop for Library {
         self.cancelled.store(true, Ordering::Relaxed);
     }
 }
-fn local_time(created: u64) -> String {
+pub(super) fn local_time(created: u64) -> String {
     let ticks = created
         .saturating_add(11_644_473_600)
         .saturating_mul(10_000_000);
@@ -222,6 +223,7 @@ pub(super) unsafe fn open(state: &mut App) -> Result<()> {
         (CLEAR, "清空历史…"),
         (REMOVE, "删除选中…"),
         (CLOSE, "close"),
+        (REPLAY, "回溯"),
     ] {
         let button = child(
             hwnd,
@@ -237,7 +239,7 @@ pub(super) unsafe fn open(state: &mut App) -> Result<()> {
                 theme::ICON_LABEL_PRIMARY
             } else if [CLEAR, REMOVE].contains(&id) {
                 theme::DANGER_BUTTON
-            } else if [COPY, SAVE].contains(&id) {
+            } else if [COPY, SAVE, REPLAY].contains(&id) {
                 theme::ICON_LABEL_SECONDARY
             } else {
                 if id == CLOSE {
@@ -329,7 +331,13 @@ unsafe fn layout(hwnd: HWND) {
     let w = rc.right - split - s(32);
     for (i, &button) in lib.buttons.iter().enumerate() {
         let (x, y, width, height) = match i {
-            0 => (inset, footer - s(96), w, s(40)),
+            0 => (inset, footer - s(96), (w - s(8)) / 2, s(40)),
+            7 => (
+                inset + (w + s(8)) / 2,
+                footer - s(96),
+                (w - s(8)) / 2,
+                s(40),
+            ),
             1 => (inset, footer - s(48), (w - s(8)) / 2, s(32)),
             2 => (
                 inset + (w + s(8)) / 2,
@@ -413,6 +421,16 @@ unsafe fn select(hwnd: HWND) {
         .as_ptr(),
     );
     lib.selected = item.as_ref().map(|i| i.id.clone());
+    EnableWindow(
+        lib.buttons[7],
+        i32::from(
+            count == 1
+                && item.as_ref().is_some_and(|item| {
+                    History::new(&(*data.app).root, (*data.app).settings.history_days)
+                        .is_ok_and(|h| h.has_replay(&item.id))
+                }),
+        ),
+    );
     lib.preview = item.as_ref().and_then(|i| {
         History::new(&(*data.app).root, (*data.app).settings.history_days)
             .ok()?
@@ -502,6 +520,9 @@ unsafe fn action(hwnd: HWND, id: usize) -> Result<()> {
     let Some(item) = selected(data) else {
         return Ok(());
     };
+    if id == REPLAY {
+        return replay::open(state, &item.id);
+    }
     let image = History::new(&state.root, state.settings.history_days)?.load_item(&item, false)?;
     match id {
         PIN => {
@@ -748,13 +769,22 @@ pub(super) unsafe fn message(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> Opti
             label(
                 dc,
                 data,
-                &format!(
-                    "{} / {} 项 · Ctrl 多选 · 双击贴图",
-                    data.history.len(),
-                    lib.all.len()
-                ),
+                &format!("{} / {} 项 · Ctrl 多选", data.history.len(), lib.all.len()),
                 RECT {
                     left: s(16),
+                    top: footer,
+                    right: split - s(16),
+                    bottom: rc.bottom,
+                },
+                theme::MUTED,
+                DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS,
+            );
+            label(
+                dc,
+                data,
+                &lib.status,
+                RECT {
+                    left: split + s(16),
                     top: footer,
                     right: rc.right - s(16),
                     bottom: rc.bottom,
@@ -917,7 +947,41 @@ pub(super) unsafe fn message(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> Opti
             Some(0)
         }
         WM_TIMER if w == POLL => {
+            let item = selected(data);
+            let available = selected_ids(data).len() == 1
+                && item.as_ref().is_some_and(|item| {
+                    History::new(&(*data.app).root, (*data.app).settings.history_days)
+                        .is_ok_and(|h| h.has_replay(&item.id))
+                });
+            EnableWindow(
+                data.library.as_ref().unwrap().buttons[7],
+                i32::from(available),
+            );
+            let replay_note = item.as_ref().and_then(|item| {
+                let history =
+                    History::new(&(*data.app).root, (*data.app).settings.history_days).ok()?;
+                if history.has_replay(&item.id) {
+                    return None;
+                }
+                Some(if history.replay_pending(&item.id) {
+                    "整屏快照正在后台保存，完成后可回溯。".into()
+                } else if let Some(error) = history.replay_error(&item.id) {
+                    format!("整屏快照保存失败：{error}；原图片仍可使用")
+                } else {
+                    "此记录没有整屏快照；仍可贴图、复制或保存。".into()
+                })
+            });
             let lib = data.library.as_mut().unwrap();
+            if let Some(note) = replay_note {
+                if lib.status != note {
+                    lib.status = note;
+                    InvalidateRect(hwnd, null(), 0);
+                }
+            } else if lib.status.starts_with("整屏快照") || lib.status.starts_with("此记录没有")
+            {
+                lib.status = "回溯恢复整屏、选区与标注 · Esc 关闭".into();
+                InvalidateRect(hwnd, null(), 0);
+            }
             let mut changed = false;
             while let Ok((id, result)) = lib.receiver.try_recv() {
                 lib.pending = lib.pending.saturating_sub(1);
@@ -979,7 +1043,7 @@ pub(super) unsafe fn message(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> Opti
                     select(hwnd);
                 }
                 Some(0)
-            } else if (PIN..=CLOSE).contains(&id) {
+            } else if (PIN..=REPLAY).contains(&id) {
                 if let Err(e) = action(hwnd, id) {
                     alert(hwnd, &e);
                 }

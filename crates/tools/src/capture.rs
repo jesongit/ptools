@@ -5,6 +5,7 @@ use crate::{
     ocr::{Recognition, TextSelection},
 };
 mod recording;
+mod replay;
 use image::{AnimationDecoder, Rgba, RgbaImage};
 use ptools_core::{Result, read_json, write_json};
 use ptools_ui as theme;
@@ -176,6 +177,8 @@ struct View {
     selection_drag: u8,
     selection_origin: RECT,
     text_editor: Option<text_editor::Editor>,
+    replay: Option<replay::Cursor>,
+    decoration: Option<[u32; 3]>,
 }
 struct OcrWork {
     window: usize,
@@ -604,7 +607,9 @@ unsafe fn create_view(
     };
     RegisterClassW(&wc);
     data.app = state;
-    apply_saved_style(&mut data, &state.settings);
+    if data.replay.is_none() {
+        apply_saved_style(&mut data, &state.settings);
+    }
     // Frozen screenshot overlays are opaque; layered windows force costly full-surface composition.
     let hwnd = CreateWindowExW(
         WS_EX_TOOLWINDOW | WS_EX_TOPMOST | if overlay { 0 } else { WS_EX_LAYERED },
@@ -740,6 +745,8 @@ fn empty_view(image: RgbaImage) -> Box<View> {
         selection_drag: 0,
         selection_origin: RECT::default(),
         text_editor: None,
+        replay: None,
+        decoration: None,
     })
 }
 unsafe fn store(state: &App, image: &RgbaImage, source: &str) -> Result<()> {
@@ -908,8 +915,10 @@ unsafe fn clipboard_image(hwnd: HWND) -> Result<ClipboardImage> {
     };
     Ok((image, None, None))
 }
-unsafe fn quick_pin(state: &mut App, image: RgbaImage, region: RECT) -> Result<()> {
-    store(state, &image, "截图")?;
+unsafe fn quick_pin(state: &mut App, image: RgbaImage, region: RECT, remember: bool) -> Result<()> {
+    if remember {
+        store(state, &image, "截图")?;
+    }
     let inset = if state.settings.shadow { 8 } else { 0 };
     let origin = [region.left - inset, region.top - inset];
     let copied = copy_image_at(state.hwnd, &image, Some(origin));
@@ -934,21 +943,23 @@ unsafe fn quick_region(state: &mut App, region: [i32; 4]) -> Result<()> {
     if width < 4 || height < 4 || region.right - region.left < 4 || region.bottom - region.top < 4 {
         return Err("截图区域太小或不在屏幕内".into());
     }
-    let mut image = screenshot(region)?;
+    let screen = replay::desktop();
+    let mut image = screenshot(screen)?;
     if state.settings.include_cursor {
-        draw_cursor(&mut image, region);
+        draw_cursor(&mut image, screen);
     }
     let mut data = empty_view(image);
     data.app = state;
-    data.screen = Some(region);
+    data.screen = Some(screen);
     data.selection = RECT {
-        left: 0,
-        top: 0,
-        right: region.right - region.left,
-        bottom: region.bottom - region.top,
+        left: region.left - screen.left,
+        top: region.top - screen.top,
+        right: region.right - screen.left,
+        bottom: region.bottom - screen.top,
     };
     let image = rendered(&data)?;
-    quick_pin(state, image, region)
+    replay::save(&data, &image, "截图")?;
+    quick_pin(state, image, region, false)
 }
 
 unsafe fn capture(state: &mut App, custom: bool, quick: bool) -> Result<()> {
@@ -1209,7 +1220,11 @@ unsafe fn detect(p: [i32; 2], screen: RECT, detailed: bool) -> RECT {
 
 unsafe fn capture_origin(data: &View) -> Option<[i32; 2]> {
     data.screen.map(|screen| {
-        let inset = if (*data.app).settings.shadow { 8 } else { 0 };
+        let inset = if replay::decoration(data)[1] != 0 {
+            8
+        } else {
+            0
+        };
         [
             screen.left + data.selection.left - inset,
             screen.top + data.selection.top - inset,
@@ -1452,11 +1467,8 @@ unsafe fn render_image(data: &View, decorate: bool) -> Result<RgbaImage> {
         });
     }
     if decorate && data.screen.is_some() {
-        let settings = &(*data.app).settings;
-        let radius = settings
-            .radius
-            .min(image.width() / 2)
-            .min(image.height() / 2) as i32;
+        let style = replay::decoration(data);
+        let radius = style[0].min(image.width() / 2).min(image.height() / 2) as i32;
         if radius > 0 {
             let w = image.width() as i32;
             let h = image.height() as i32;
@@ -1470,7 +1482,7 @@ unsafe fn render_image(data: &View, decorate: bool) -> Result<RgbaImage> {
                 }
             }
         }
-        if settings.border {
+        if style[2] != 0 {
             for x in 0..image.width() {
                 let h = image.height();
                 image.put_pixel(x, 0, Rgba([80, 80, 80, 255]));
@@ -1482,7 +1494,7 @@ unsafe fn render_image(data: &View, decorate: bool) -> Result<RgbaImage> {
                 image.put_pixel(w - 1, y, Rgba([80, 80, 80, 255]));
             }
         }
-        if settings.shadow {
+        if style[1] != 0 {
             let mut out = RgbaImage::new(image.width() + 24, image.height() + 24);
             for y in 0..image.height() + 16 {
                 for x in 0..image.width() + 16 {
@@ -1990,10 +2002,10 @@ unsafe fn finish_long(hwnd: HWND, id: usize) -> Result<()> {
                     return Ok(false);
                 };
                 save_image(&path, &image)?;
-                store(&*data.app, &image, "长截图")?;
+                replay::save(data, &image, "长截图")?;
             }
             202 => {
-                store(&*data.app, &image, "长截图")?;
+                replay::save(data, &image, "长截图")?;
                 pin(
                     &mut *data.app,
                     image.clone(),
@@ -2006,7 +2018,7 @@ unsafe fn finish_long(hwnd: HWND, id: usize) -> Result<()> {
                 )?;
             }
             _ => {
-                store(&*data.app, &image, "长截图")?;
+                replay::save(data, &image, "长截图")?;
                 copy_image(hwnd, &image)?;
             }
         }
@@ -2283,14 +2295,14 @@ unsafe fn command(hwnd: HWND, id: usize) -> Result<()> {
             let image = rendered(data)?;
             copy_image_at(hwnd, &image, capture_origin(data))?;
             if data.screen.is_some() {
-                store(state, &image, "截图")?;
+                replay::save(data, &image, "截图")?;
                 DestroyWindow(hwnd);
             }
         }
         10 => {
             let image = rendered(data)?;
             if data.screen.is_some() {
-                store(state, &image, "截图")?;
+                replay::save(data, &image, "截图")?;
             }
             pin(
                 state,
@@ -2308,7 +2320,7 @@ unsafe fn command(hwnd: HWND, id: usize) -> Result<()> {
                 let image = rendered(data)?;
                 save_image(&path, &image)?;
                 if data.screen.is_some() {
-                    store(state, &image, "截图")?;
+                    replay::save(data, &image, "截图")?;
                     DestroyWindow(hwnd);
                 }
             }
@@ -2638,6 +2650,7 @@ pub fn run(initial: Option<Invocation>, smoke: bool) -> Result<()> {
         }
         DestroyWindow(hwnd);
         crate::hdr::shutdown();
+        crate::history::flush_replays();
         windows::Win32::System::WinRT::RoUninitialize();
         Ok(())
     }
@@ -2772,21 +2785,22 @@ unsafe extern "system" fn controller_proc(
                     right: x + width,
                     bottom: y + height,
                 };
-                screenshot(region).and_then(|mut image| {
+                let screen = replay::desktop();
+                screenshot(screen).and_then(|mut image| {
                     if (*state).settings.include_cursor {
-                        draw_cursor(&mut image, region);
+                        draw_cursor(&mut image, screen);
                     }
                     let mut data = empty_view(image);
                     data.app = state;
-                    data.screen = Some(region);
+                    data.screen = Some(screen);
                     data.selection = RECT {
-                        left: 0,
-                        top: 0,
-                        right: width,
-                        bottom: height,
+                        left: x - screen.left,
+                        top: y - screen.top,
+                        right: region.right - screen.left,
+                        bottom: region.bottom - screen.top,
                     };
                     let image = rendered(&data)?;
-                    store(&*state, &image, "截图")?;
+                    replay::save(&data, &image, "截图")?;
                     copy_image_at(hwnd, &image, capture_origin(&data))
                 })
             } else {
@@ -3218,6 +3232,9 @@ unsafe fn paint_view(hwnd: HWND, data: &mut View, target_dc: HDC, update: Option
     }
     if toolbar::visible(data) {
         toolbar::draw(dc, data, &toolbar::layout(hwnd, data));
+    }
+    if data.screen.is_some() {
+        replay::draw(hwnd, dc, data);
     }
     BitBlt(
         target_dc,
@@ -3707,9 +3724,13 @@ unsafe extern "system" fn view_proc(hwnd: HWND, message: u32, w: WPARAM, l: LPAR
                     recording::region_selected(owner, region);
                     return 0;
                 }
-                let result = rendered(data);
+                let result = rendered(data).and_then(|image| {
+                    replay::save(data, &image, "截图")?;
+                    Ok(image)
+                });
                 DestroyWindow(hwnd);
-                if let Err(error) = result.and_then(|image| quick_pin(&mut *parent, image, region))
+                if let Err(error) =
+                    result.and_then(|image| quick_pin(&mut *parent, image, region, false))
                 {
                     alert((*parent).hwnd, &error);
                 }
@@ -3919,6 +3940,21 @@ unsafe extern "system" fn view_proc(hwnd: HWND, message: u32, w: WPARAM, l: LPAR
             return 0;
         }
         WM_KEYDOWN => {
+            if data.screen.is_some()
+                && data.long.is_none()
+                && data.text_editor.is_none()
+                && data.record_region.is_null()
+                && [0xbc, 0xbe].contains(&w)
+                && l & (1 << 30) == 0
+                && GetKeyState(VK_CONTROL as i32) >= 0
+                && GetKeyState(VK_SHIFT as i32) >= 0
+                && GetKeyState(VK_MENU as i32) >= 0
+            {
+                if let Err(error) = replay::navigate(hwnd, w == 0xbc) {
+                    alert(hwnd, &error);
+                }
+                return 0;
+            }
             if l & (1 << 30) != 0 && (w == 0x56 || w == 0x43 && GetKeyState(VK_SHIFT as i32) < 0) {
                 return 0;
             }
