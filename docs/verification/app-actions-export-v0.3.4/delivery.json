@@ -1,0 +1,61 @@
+{
+  "version": "0.3.4",
+  "release_commit": "cb0e2d0",
+  "release": "http://192.168.31.10:13000/posase/ptools/releases/tag/v0.3.4",
+  "gui_update": "passed; published download/checksum/restart",
+  "release_assets": "4 remote attachments re-downloaded and verified by repeat publisher",
+  "protected_files": 231,
+  "changed_protected_files": [],
+  "png_files": 201,
+  "plugins": {
+    "capture": "0.3.4",
+    "applications": "0.1.6"
+  },
+  "programs": {
+    "host": {
+      "path": "D:\\code\\ptools\\run\\ptools.exe",
+      "sha256": "387cb80dab0363ac6d2c87caa03a59904bfa7c5265c81806eab4918133b2000f"
+    },
+    "capture": {
+      "path": "D:\\code\\ptools\\run\\data\\plugins\\capture\\ptools-capture.exe",
+      "sha256": "34c361feb05bb7e68d02039970cf17e81dd8d326382055eaa1d808d4f5c51949"
+    }
+  },
+  "app_daily": {
+    "path": "D:\\code\\ptools\\artifacts\\app-actions-20261101-124419",
+    "checks": 28,
+    "status": "passed"
+  },
+  "record_daily": {
+    "path": "D:\\code\\ptools\\artifacts\\recording-20261101-124426",
+    "checks": 133,
+    "status": "passed",
+    "media_analysis": "passed",
+    "preferences_restored": true,
+    "clipboard_restored": true
+  },
+  "limits": [
+    "No actual elevation/UAC or uninstall invoked; uninstall confirmation cancelled.",
+    "Audio packets verified; speech intelligibility not asserted."
+  ],
+  "runtime": {
+    "data": "D:\\code\\ptools\\run\\data",
+    "startup": "\"D:\\code\\ptools\\run\\ptools.exe\" --hidden --data-dir \"D:\\code\\ptools\\run\\data\"",
+    "portable_flag": true,
+    "processes": [
+      {
+        "ProcessId": 17824,
+        "ParentProcessId": 54528,
+        "ExecutablePath": "D:\\code\\ptools\\run\\ptools.exe",
+        "CommandLine": "\"\\\\?\\D:\\code\\ptools\\run\\ptools.exe\" --hidden --data-dir D:\\code\\ptools\\run\\data"
+      },
+      {
+        "ProcessId": 51428,
+        "ParentProcessId": 17824,
+        "ExecutablePath": "D:\\code\\ptools\\run\\data\\plugins\\capture\\ptools-capture.exe",
+        "CommandLine": "\"D:\\code\\ptools\\run\\data\\plugins\\capture\\ptools-capture.exe\" --interactive"
+      }
+    ],
+    "startup_unchanged": true
+  }
+}
