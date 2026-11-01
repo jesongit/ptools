@@ -136,7 +136,7 @@ fn update_token() -> Option<String> {
     parse_token(&fs::read_to_string(file).ok()?)
 }
 
-fn fetch(url: &str, api: &str, source: &str, limit: u64, timeout: u64) -> Result<Vec<u8>> {
+fn fetch_direct(url: &str, api: &str, source: &str, limit: u64, timeout: u64) -> Result<Vec<u8>> {
     use ureq::tls::{RootCerts, TlsConfig, TlsProvider};
     let destination = origin(url)?;
     let config = ureq::Agent::config_builder()
@@ -188,6 +188,168 @@ fn fetch(url: &str, api: &str, source: &str, limit: u64, timeout: u64) -> Result
     Ok(bytes)
 }
 
+const GITHUB_PROXY: &str = "https://gh.pid.im/";
+const PROXY_SOURCE: &str = "GitHub代理";
+
+fn github_repository(api: &str) -> Option<String> {
+    if origin(api).ok()?.as_str() != "https://api.github.com" {
+        return None;
+    }
+    let uri: ureq::http::Uri = api.parse().ok()?;
+    if uri.query().is_some() {
+        return None;
+    }
+    let parts: Vec<_> = uri.path().split('/').collect();
+    if parts.len() != 6 || parts[1] != "repos" || parts[4] != "releases" || parts[5] != "latest" {
+        return None;
+    }
+    if !parts[2..4].iter().all(|part| {
+        !part.is_empty()
+            && !matches!(*part, "." | "..")
+            && part
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || b"-_.".contains(&c))
+    }) {
+        return None;
+    }
+    Some(format!("https://github.com/{}/{}", parts[2], parts[3]))
+}
+fn proxy_asset(url: &str) -> Option<String> {
+    if origin(url).ok()?.as_str() != "https://github.com" {
+        return None;
+    }
+    let uri: ureq::http::Uri = url.parse().ok()?;
+    if uri.query().is_some() {
+        return None;
+    }
+
+    let parts: Vec<_> = uri.path().split('/').collect();
+    if parts.len() < 7
+        || parts[3] != "releases"
+        || !(parts[4] == "download" || (parts[4] == "latest" && parts[5] == "download"))
+    {
+        return None;
+    }
+    Some(format!("{GITHUB_PROXY}{url}"))
+}
+fn fetch_with_proxy(
+    url: &str,
+    source: &str,
+    mut read: impl FnMut(&str) -> Result<Vec<u8>>,
+) -> Result<Vec<u8>> {
+    if source == PROXY_SOURCE {
+        return read(&proxy_asset(url).ok_or("代理仅支持 GitHub Release 附件")?);
+    }
+    match read(url) {
+        Ok(bytes) => Ok(bytes),
+        Err(direct) if source == "GitHub" => {
+            if let Some(proxy) = proxy_asset(url) {
+                read(&proxy).map_err(|error| format!("GitHub 直连：{direct}；代理：{error}"))
+            } else {
+                Err(direct)
+            }
+        }
+        Err(error) => Err(error),
+    }
+}
+fn fetch(url: &str, api: &str, source: &str, limit: u64, timeout: u64) -> Result<Vec<u8>> {
+    fetch_with_proxy(url, source, |url| {
+        fetch_direct(url, api, source, limit, timeout)
+    })
+}
+// The relay accepts github.com assets, not api.github.com. Discover the latest
+// published release through its checksum asset, then pin both downloads to vX.Y.Z.
+fn select_proxy(sums: &[u8], current: &str, repo: &str, api: &str) -> Result<Check> {
+    let text = std::str::from_utf8(sums).map_err(|_| "代理校验清单格式错误")?;
+    let mut found = None;
+    for line in text.lines().filter(|line| !line.trim().is_empty()) {
+        let fields: Vec<_> = line.split_whitespace().collect();
+        if fields.len() != 2 {
+            return Err("代理校验清单内容错误".into());
+        }
+        let name = fields[1].trim_start_matches('*');
+        if let Some(value) = name
+            .strip_prefix("ptools-")
+            .and_then(|name| name.strip_suffix("-windows-x64.zip"))
+        {
+            if found.is_some()
+                || fields[0].len() != 64
+                || !fields[0].bytes().all(|b| b.is_ascii_hexdigit())
+            {
+                return Err("代理完整包条目无效或重复".into());
+            }
+            let incoming = version(value)?;
+            let canonical = format!("{}.{}.{}", incoming[0], incoming[1], incoming[2]);
+            if canonical != value {
+                return Err("代理版本号格式错误".into());
+            }
+            found = Some((incoming, canonical, name.to_owned()));
+        }
+    }
+    let (incoming, v, filename) = found.ok_or("代理校验清单缺少完整软件包")?;
+    if incoming <= version(current)? {
+        return Ok(Check {
+            update: None,
+            message: format!("未发现更高版本 · {PROXY_SOURCE}"),
+        });
+    }
+    let base = format!("{repo}/releases/download/v{v}");
+    Ok(Check {
+        update: Some(Candidate {
+            version: v.clone(),
+            source: PROXY_SOURCE.into(),
+            api: api.into(),
+            package: format!("{base}/{filename}"),
+            checksum: format!("{base}/SHA256SUMS.txt"),
+            filename,
+        }),
+        message: format!("发现 {v} · {PROXY_SOURCE}"),
+    })
+}
+fn check_github_with(
+    api: &str,
+    current: &str,
+    mut get: impl FnMut(&str, &str) -> Result<Vec<u8>>,
+) -> Result<Check> {
+    match get(api, "GitHub").and_then(|bytes| select(&bytes, current, api, "GitHub")) {
+        Ok(result) => Ok(result),
+        Err(direct) => {
+            let Some(repo) = github_repository(api) else {
+                return Err(direct);
+            };
+            let url = format!("{repo}/releases/latest/download/SHA256SUMS.txt");
+            let mut result = get(&url, PROXY_SOURCE)
+                .and_then(|sums| select_proxy(&sums, current, &repo, api))
+                .map_err(|error| format!("直连：{direct}；代理：{error}"))?;
+            result
+                .message
+                .push_str(&format!("；GitHub 直连不可用：{direct}"));
+            Ok(result)
+        }
+    }
+}
+fn check_github(api: &str, current: &str) -> Result<Check> {
+    check_github_with(api, current, |url, source| {
+        fetch(
+            url,
+            api,
+            source,
+            if source == PROXY_SOURCE {
+                65536
+            } else {
+                2 * 1024 * 1024
+            },
+            15,
+        )
+    })
+}
+fn download_candidate(c: &Candidate) -> Result<Vec<u8>> {
+    let sums = fetch(&c.checksum, &c.api, &c.source, 65536, 20)?;
+    let bytes = fetch(&c.package, &c.api, &c.source, MAX_PACKAGE, 180)?;
+    verify_checksum(&bytes, &sums, &c.filename)?;
+    Ok(bytes)
+}
+
 fn select(bytes: &[u8], current: &str, api: &str, source: &str) -> Result<Check> {
     let release: Release =
         serde_json::from_slice(bytes).map_err(|_| "更新源没有返回有效的 Release 信息")?;
@@ -233,7 +395,7 @@ fn check_source(api: &str, source: &str, current: &str) -> Result<Check> {
 pub fn check(settings: &Settings, current: &str) -> Result<Check> {
     match check_source(&settings.update_lan_api, "内网", current) {
         Ok(result) => Ok(result),
-        Err(lan) => match check_source(&settings.update_github_api, "GitHub", current) {
+        Err(lan) => match check_github(&settings.update_github_api, current) {
             Ok(mut result) => {
                 result.message.push_str(&format!("；内网不可用：{lan}"));
                 Ok(result)
@@ -405,27 +567,17 @@ impl Prepared {
 
 pub fn prepare(candidate: &Candidate, paths: &Paths, settings: &Settings) -> Result<Prepared> {
     let mut chosen = candidate.clone();
-    let download = |c: &Candidate| -> Result<Vec<u8>> {
-        let sums = fetch(&c.checksum, &c.api, &c.source, 65536, 20)?;
-        let bytes = fetch(&c.package, &c.api, &c.source, MAX_PACKAGE, 180)?;
-        verify_checksum(&bytes, &sums, &c.filename)?;
-        Ok(bytes)
-    };
-    let bytes = match download(&chosen) {
+    let bytes = match download_candidate(&chosen) {
         Ok(bytes) => bytes,
         Err(error) if chosen.source == "内网" => {
-            let fallback = check_source(
-                &settings.update_github_api,
-                "GitHub",
-                env!("CARGO_PKG_VERSION"),
-            )?
-            .update
-            .ok_or_else(|| format!("内网下载失败：{error}；GitHub 没有可用新版"))?;
+            let fallback = check_github(&settings.update_github_api, env!("CARGO_PKG_VERSION"))?
+                .update
+                .ok_or_else(|| format!("内网下载失败：{error}；GitHub 没有可用新版"))?;
             if version(&fallback.version)? < version(&chosen.version)? {
                 return Err(format!("内网下载失败：{error}；GitHub 版本低于待更新版本"));
             }
             chosen = fallback;
-            download(&chosen)?
+            download_candidate(&chosen)?
         }
         Err(error) => return Err(error),
     };
@@ -783,6 +935,201 @@ mod tests {
                     .starts_with("ptools-update-test-")
         );
         fs::remove_dir_all(root).unwrap();
+    }
+
+    const PUBLIC_API: &str = "https://api.github.com/repos/jesongit/ptools/releases/latest";
+    fn proxy_sums(v: &str) -> Vec<u8> {
+        format!("{}  ptools-{v}-windows-x64.zip\n", "a".repeat(64)).into_bytes()
+    }
+    #[test]
+    fn github_failure_discovers_proxy_and_pins_package_version() {
+        let mut requests = vec![];
+        let result = check_github_with(PUBLIC_API, "0.3.4", |url, source| {
+            requests.push((url.to_owned(), source.to_owned()));
+            if source == "GitHub" {
+                Err("simulated connection refused".into())
+            } else {
+                Ok(proxy_sums("0.3.5"))
+            }
+        })
+        .unwrap();
+        let c = result.update.unwrap();
+        assert_eq!(requests.len(), 2);
+        assert_eq!(
+            requests[1].0,
+            "https://github.com/jesongit/ptools/releases/latest/download/SHA256SUMS.txt"
+        );
+        assert_eq!(c.source, PROXY_SOURCE);
+        assert!(
+            c.package
+                .ends_with("/releases/download/v0.3.5/ptools-0.3.5-windows-x64.zip")
+        );
+        assert!(
+            c.checksum
+                .ends_with("/releases/download/v0.3.5/SHA256SUMS.txt")
+        );
+        for current in ["0.3.5", "0.3.6"] {
+            assert!(
+                select_proxy(
+                    &proxy_sums("0.3.5"),
+                    current,
+                    "https://github.com/jesongit/ptools",
+                    PUBLIC_API
+                )
+                .unwrap()
+                .update
+                .is_none()
+            );
+        }
+    }
+    #[test]
+    fn valid_github_result_and_custom_sources_do_not_use_proxy() {
+        let mut calls = 0;
+        let result = check_github_with(PUBLIC_API, "0.3.5", |_, source| {
+            calls += 1;
+            assert_eq!(source, "GitHub");
+            Ok(release("v0.3.5", &[]))
+        })
+        .unwrap();
+        assert!(result.update.is_none());
+        assert_eq!(calls, 1);
+        for api in [
+            "http://127.0.0.1:1/latest",
+            "https://api.github.com.evil.test/repos/jesongit/ptools/releases/latest",
+            "https://api.github.com/repos/jesongit/ptools/releases/latest?token=private",
+        ] {
+            let mut calls = 0;
+            assert!(
+                check_github_with(api, "0.3.4", |_, _| {
+                    calls += 1;
+                    Err("offline".into())
+                })
+                .is_err()
+            );
+            assert_eq!(calls, 1);
+        }
+    }
+    #[test]
+    fn proxy_transport_is_bounded_and_never_routes_lan_or_other_hosts() {
+        let url = "https://github.com/jesongit/ptools/releases/download/v0.3.5/SHA256SUMS.txt";
+        let mut seen = vec![];
+        let bytes = fetch_with_proxy(url, "GitHub", |url| {
+            seen.push(url.to_owned());
+            if url.starts_with(GITHUB_PROXY) {
+                Ok(b"proxy bytes".to_vec())
+            } else {
+                Err("offline".into())
+            }
+        })
+        .unwrap();
+        assert_eq!(bytes, b"proxy bytes");
+        assert_eq!(seen, vec![url.to_owned(), format!("{GITHUB_PROXY}{url}")]);
+        for (url, source) in [
+            (url, "内网"),
+            ("https://example.com/package", "GitHub"),
+            (
+                "https://github.com/jesongit/ptools/releases/download/v0.3.5/file?token=private",
+                "GitHub",
+            ),
+            (
+                "https://github.com.evil.test/owner/repo/releases/download/v1/file",
+                "GitHub",
+            ),
+        ] {
+            let mut calls = 0;
+            assert!(
+                fetch_with_proxy(url, source, |_| {
+                    calls += 1;
+                    Err("offline".into())
+                })
+                .is_err()
+            );
+            assert_eq!(calls, 1);
+        }
+        let mut calls = 0;
+        assert!(
+            fetch_with_proxy(url, "GitHub", |_| {
+                calls += 1;
+                Err("offline".into())
+            })
+            .is_err()
+        );
+        assert_eq!(calls, 2);
+        let mut seen = vec![];
+        fetch_with_proxy(url, PROXY_SOURCE, |url| {
+            seen.push(url.to_owned());
+            Ok(vec![])
+        })
+        .unwrap();
+        assert_eq!(seen, vec![format!("{GITHUB_PROXY}{url}")]);
+    }
+    #[test]
+    fn proxy_rejects_ambiguous_nonformal_or_invalid_checksum_indexes() {
+        let good = proxy_sums("0.3.5");
+        let mut duplicate = good.clone();
+        duplicate.extend_from_slice(&proxy_sums("0.3.6"));
+        for bad in [
+            b"<html>error</html>".to_vec(),
+            b"bad  ptools-0.3.5-windows-x64.zip".to_vec(),
+            proxy_sums("0.3.5-beta"),
+            proxy_sums("00.3.5"),
+            duplicate,
+        ] {
+            assert!(
+                select_proxy(
+                    &bad,
+                    "0.3.4",
+                    "https://github.com/jesongit/ptools",
+                    PUBLIC_API
+                )
+                .is_err()
+            );
+        }
+        let c = select_proxy(
+            &good,
+            "0.3.4",
+            "https://github.com/jesongit/ptools",
+            PUBLIC_API,
+        )
+        .unwrap()
+        .update
+        .unwrap();
+        assert!(verify_checksum(b"tampered payload", &good, &c.filename).is_err());
+    }
+    #[test]
+    #[ignore = "Live public gh.pid.im download with injected direct-API failure; never installs"]
+    fn live_proxy_download_and_checksum() {
+        let result = check_github_with(PUBLIC_API, "0.0.0", |url, source| {
+            if source == "GitHub" {
+                Err("injected direct API outage".into())
+            } else {
+                fetch(url, PUBLIC_API, source, 65536, 30)
+            }
+        })
+        .unwrap();
+        let c = result.update.unwrap();
+        assert_eq!(c.source, PROXY_SOURCE);
+        let bytes = download_candidate(&c).unwrap();
+        assert!(bytes.starts_with(b"PK"));
+        println!(
+            "LIVE_PROXY version={} bytes={} sha256={:x} package={}",
+            c.version,
+            bytes.len(),
+            Sha256::digest(&bytes),
+            c.package
+        );
+        assert!(
+            check_github_with(PUBLIC_API, env!("CARGO_PKG_VERSION"), |url, source| {
+                if source == "GitHub" {
+                    Err("injected direct API outage".into())
+                } else {
+                    fetch(url, PUBLIC_API, source, 65536, 30)
+                }
+            })
+            .unwrap()
+            .update
+            .is_none()
+        );
     }
 
     #[test]

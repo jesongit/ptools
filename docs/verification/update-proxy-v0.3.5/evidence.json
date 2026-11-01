@@ -1,0 +1,36 @@
+{
+  "status": "passed",
+  "executable": "D:\\code\\ptools\\dist\\release-0.3.5\\ptools\\ptools.exe",
+  "sha256": "018c8dd9980857b3c368e6e0a0b115f223ceb38d7adb55561b9ee51f9055668e",
+  "data": "D:\\code\\ptools\\artifacts\\update-proxy-20261101-130723\\data",
+  "events": [
+    {
+      "target": "api.github.com:443",
+      "result": "blocked"
+    },
+    {
+      "target": "gh.pid.im:443",
+      "result": "tunnel"
+    }
+  ],
+  "scope": "Actual native executable; injected direct API outage; real HTTPS relay checksum fetch; no install",
+  "exit_code": 0,
+  "stdout": "{\n  \"update\": null,\n  \"message\": \"未发现更高版本 · GitHub代理；GitHub 直连不可用：无法连接更新源，请检查网络后重试；内网不可用：无法连接更新源，请检查网络后重试\"\n}\n",
+  "stderr": "",
+  "source_base_commit": "7f788ffb9e0fa89f2ec8fdc4dc2b728731fc4e14",
+  "source_dirty": true,
+  "source_files": {
+    "crates\\desktop\\src\\updater.rs": "3f7b53e3c861e165052ca6920d5ac566855a60c26fe80084058fa9c293acae5f",
+    "scripts\\verify-update-proxy.py": "9ea01e819b40b76f439b8e27f0ef1f90f553c8ddb1e79c7be40869b379cee4c8",
+    "Cargo.toml": "15cf10c892da3f81111773e5bad6c88c8975600175cad0b2c61acd79ba897a6c",
+    "Cargo.lock": "1a86ac266e403c2d790672c207e6ba41749ca373a40cf2c7610c3b24d66dd3d9"
+  },
+  "live_package": {
+    "version": "0.1.14",
+    "bytes": 2541481,
+    "sha256": "b0dbe0c38f752c74e49f29db6aac2a10d73b712fa8c481a81d6c0ec43ddee44d",
+    "case": "artifacts/v035-proxy-live.log",
+    "simulated": "direct API failure only",
+    "real": "relay checksum and tagged ZIP downloads; checksum verified; no install"
+  }
+}
