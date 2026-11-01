@@ -1,6 +1,7 @@
 mod backend;
 mod export;
 mod model;
+mod panels;
 mod preview;
 pub(super) mod selection;
 mod ui;
@@ -35,6 +36,13 @@ struct Draft {
     trim: Option<Range>,
     current: u32,
 }
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Panel {
+    None,
+    Tool,
+    Trim,
+    Layers,
+}
 struct Record {
     app: *mut App,
     selector: HWND,
@@ -45,6 +53,13 @@ struct Record {
     preferences: Preferences,
     font: HFONT,
     small: HFONT,
+    countdown_font: HFONT,
+    countdown_paints: u32,
+    panel: Panel,
+    rail_scroll: i32,
+    panel_scroll: i32,
+    layer_labels: Vec<String>,
+    finish_hotkey: bool,
     session: Option<Session>,
     countdown: u8,
     countdown_at: Instant,
@@ -90,6 +105,8 @@ enum Drag {
     Playhead,
     Draw,
     Move([i32; 2], Vec<[i32; 2]>),
+    RailScroll(i32, i32),
+    PanelScroll(i32, i32),
 }
 struct TextEdit {
     hwnd: HWND,
@@ -107,6 +124,10 @@ pub(super) unsafe fn open(app: &mut App) -> Result<()> {
     unsafe {
         let existing = ROOT.with(Cell::get);
         if !existing.is_null() {
+            if matches!((*data(existing)).stage, Stage::Recording | Stage::Paused) {
+                command(existing, 210)?;
+                return Ok(());
+            }
             let target = if (*data(existing)).stage == Stage::Setup {
                 (*data(existing)).selector
             } else {
@@ -137,6 +158,13 @@ pub(super) unsafe fn open(app: &mut App) -> Result<()> {
             preferences,
             font: null_mut(),
             small: null_mut(),
+            countdown_font: null_mut(),
+            countdown_paints: 0,
+            panel: Panel::None,
+            rail_scroll: 0,
+            panel_scroll: 0,
+            layer_labels: vec![],
+            finish_hotkey: false,
             session: None,
             countdown: 3,
             countdown_at: Instant::now(),
@@ -271,6 +299,7 @@ pub(super) unsafe fn dialog_message(message: &MSG) -> bool {
                     VK_LEFT as usize,
                     VK_RIGHT as usize,
                     VK_DELETE as usize,
+                    VK_SPACE as usize,
                     0x56,
                     0x41,
                     0x52,
@@ -417,6 +446,13 @@ unsafe fn edit_clip(hwnd: HWND, clip: Clip) {
         value.decoder = None;
         value.sound = None;
         selection::close_frame(hwnd);
+        if value.finish_hotkey {
+            UnregisterHotKey(hwnd, 0x5241);
+            value.finish_hotkey = false;
+        }
+        value.panel = Panel::None;
+        value.rail_scroll = 0;
+        value.layer_labels.clear();
         value.stage = Stage::Editor;
         value.current = 0;
         value.temporary = None;
@@ -519,9 +555,7 @@ unsafe fn command(hwnd: HWND, id: usize) -> Result<()> {
             (*data(hwnd)).export_destination = Some(path);
             return start_export(hwnd);
         }
-        if id == 308 {
-            return ui::annotation_menu(hwnd);
-        }
+
         if id != 701 {
             finish_text(hwnd, true);
         }
@@ -574,6 +608,9 @@ unsafe fn command(hwnd: HWND, id: usize) -> Result<()> {
                     !value.preferences.system_off,
                     !value.preferences.microphone_off,
                 )?);
+                value.finish_hotkey =
+                    RegisterHotKey(hwnd, 0x5241, MOD_CONTROL | MOD_SHIFT | MOD_NOREPEAT, 0x34) != 0;
+                ui::finish_hotkey_hint(hwnd);
                 value.stage = Stage::Preparing;
                 value.status.clear();
                 value.recorded = 0;
@@ -611,8 +648,17 @@ unsafe fn command(hwnd: HWND, id: usize) -> Result<()> {
                 value.status.clear();
                 value.stop_playing();
                 value.range = value.active_range();
-                value.selected = None;
+                if value.tool != id - 300 {
+                    value.selected = None;
+                }
+                value.panel_scroll = 0;
                 value.tool = id - 300;
+                value.trim_mode = false;
+                value.panel = if id == 300 && value.selected.is_none() {
+                    Panel::None
+                } else {
+                    Panel::Tool
+                };
             }
             306 => {
                 value.status.clear();
@@ -632,6 +678,20 @@ unsafe fn command(hwnd: HWND, id: usize) -> Result<()> {
                     value.rebuild();
                 }
             }
+            308 => {
+                value.stop_playing();
+                value.panel = if value.panel == Panel::Layers {
+                    Panel::None
+                } else {
+                    Panel::Layers
+                };
+            }
+            430 => {
+                let index = SendMessageW(GetDlgItem(hwnd, 430), LB_GETCURSEL, 0, 0);
+                if index >= 0 {
+                    return command(hwnd, 5000 + index as usize);
+                }
+            }
             5000..=9999 => {
                 let index = id - 5000;
                 if index < value.marks.len() {
@@ -647,6 +707,7 @@ unsafe fn command(hwnd: HWND, id: usize) -> Result<()> {
                 }
             }
             320..=325 => {
+                value.color = toolbar::COLORS[id - 320];
                 if let Some(index) = value.selected {
                     value.remember();
                     value.color = toolbar::COLORS[id - 320];
@@ -655,13 +716,13 @@ unsafe fn command(hwnd: HWND, id: usize) -> Result<()> {
                 }
             }
             326 => {
+                value.stroke = if value.stroke >= 8 {
+                    1
+                } else {
+                    value.stroke + 1
+                };
                 if let Some(index) = value.selected {
                     value.remember();
-                    value.stroke = if value.stroke >= 8 {
-                        1
-                    } else {
-                        value.stroke + 1
-                    };
                     value.marks[index].mark.width = value.stroke;
                     value.rebuild();
                 }
@@ -695,6 +756,11 @@ unsafe fn command(hwnd: HWND, id: usize) -> Result<()> {
             }
             401 => {
                 value.trim_mode = !value.trim_mode;
+                value.panel = if value.trim_mode {
+                    Panel::Trim
+                } else {
+                    Panel::None
+                };
                 value.current = value.active_range().clamp(value.current);
                 value.request_frame(value.current);
             }
@@ -713,8 +779,16 @@ unsafe fn command(hwnd: HWND, id: usize) -> Result<()> {
             406 => value.parameters = !value.parameters,
             407 => {
                 value.stop_playing();
-                value.trim = Range::full(value.clip.as_ref().unwrap().frames);
-                value.range = Range::full(value.clip.as_ref().unwrap().frames);
+                let range = Range::full(value.clip.as_ref().unwrap().frames);
+                if value.trim_mode {
+                    value.trim = range;
+                } else {
+                    value.range = range;
+                    if let Some(i) = value.selected {
+                        value.remember();
+                        value.marks[i].range = [range.start, range.end];
+                    }
+                }
             }
             410 => {
                 let selected = SendMessageW(GetDlgItem(hwnd, 410), CB_GETCURSEL, 0, 0);
@@ -793,6 +867,9 @@ unsafe fn poll(hwnd: HWND) {
                     value.countdown_at = Instant::now();
                 }
                 Event::Started => {
+                    if !value.frame.is_null() {
+                        InvalidateRect(value.frame, null(), 0);
+                    }
                     value.stage = Stage::Recording;
                     value.status.clear();
                     SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE);
@@ -818,6 +895,14 @@ unsafe fn poll(hwnd: HWND) {
                         session.completed();
                     }
                     value.session = None;
+                    if value.finish_hotkey {
+                        UnregisterHotKey(hwnd, 0x5241);
+                        value.finish_hotkey = false;
+                    }
+                    if error == "已取消录制" {
+                        DestroyWindow(hwnd);
+                        return;
+                    }
                     value.stage = Stage::Setup;
                     value.status = if error == "已取消录制" {
                         String::new()
@@ -833,6 +918,19 @@ unsafe fn poll(hwnd: HWND) {
             InvalidateRect(hwnd, null(), 0);
         }
         let value = &mut *data(hwnd);
+        if value.stage == Stage::Countdown && !value.frame.is_null() {
+            let mut r = RECT::default();
+            GetClientRect(value.frame, &mut r);
+            let radius = (GetDpiForWindow(hwnd).max(96) as i32 * 100) / 96;
+            let center = RECT {
+                left: r.right / 2 - radius,
+                top: r.bottom / 2 - radius,
+                right: r.right / 2 + radius,
+                bottom: r.bottom / 2 + radius,
+            };
+            InvalidateRect(value.frame, &center, 0);
+            UpdateWindow(value.frame);
+        }
         if value.stage == Stage::Countdown && value.countdown_at.elapsed().as_secs() >= 1 {
             value.countdown_at = Instant::now();
             value.countdown = value.countdown.saturating_sub(1);
@@ -935,11 +1033,15 @@ unsafe extern "system" fn proc(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM) -
                 ui::paint(hwnd, message, w);
                 return 0;
             }
+            WM_DRAWITEM if (*(l as *const DRAWITEMSTRUCT)).CtlID == 430 => {
+                panels::draw_layer(hwnd, &*(l as *const DRAWITEMSTRUCT));
+                return 1;
+            }
             WM_DRAWITEM => {
                 ui::draw_button(hwnd, &*(l as *const DRAWITEMSTRUCT));
                 return 1;
             }
-            WM_CTLCOLOREDIT | WM_CTLCOLORSTATIC => {
+            WM_CTLCOLOREDIT | WM_CTLCOLORSTATIC | WM_CTLCOLORLISTBOX => {
                 let dc = w as HDC;
                 SetTextColor(dc, theme::TEXT);
                 SetBkColor(dc, theme::SURFACE);
@@ -955,6 +1057,14 @@ unsafe extern "system" fn proc(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM) -
                     ui::layout(hwnd);
                     InvalidateRect(hwnd, null(), 0);
                 }
+                return 0;
+            }
+            WM_HOTKEY if w == 0x5241 => {
+                let _ = command(hwnd, 211);
+                return 0;
+            }
+            WM_MOUSEWHEEL => {
+                panels::wheel(hwnd, ((w >> 16) as u16) as i16 as i32, l);
                 return 0;
             }
             WM_TIMER if w == 1 => {
@@ -1003,6 +1113,9 @@ unsafe extern "system" fn proc(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM) -
                 ui::mouse(hwnd, message, l);
                 return 0;
             }
+            WM_KEYDOWN if l & (1 << 30) != 0 && w == VK_SPACE as usize => {
+                return 0;
+            }
             WM_KEYDOWN => {
                 ui::key(hwnd, canvas_key(hwnd, w, l));
                 return 0;
@@ -1034,6 +1147,12 @@ unsafe extern "system" fn proc(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM) -
             }
             WM_NCDESTROY => {
                 selection::close_frame(hwnd);
+                if (*ptr).finish_hotkey {
+                    UnregisterHotKey(hwnd, 0x5241);
+                }
+                if !(*ptr).countdown_font.is_null() {
+                    DeleteObject((*ptr).countdown_font);
+                }
                 if !(*ptr).selector.is_null() {
                     let overlay = (*ptr).selector;
                     (*ptr).selector = null_mut();
@@ -1060,6 +1179,9 @@ unsafe extern "system" fn proc(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM) -
                 return 0;
             }
             message if message == WM_APP + 24 => {
+                if w == 1 && (*ptr).stage == Stage::Countdown {
+                    selection::render_countdown(hwnd);
+                }
                 ui::diagnostics(hwnd);
                 return 0;
             }

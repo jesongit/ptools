@@ -1,9 +1,8 @@
 use super::*;
 
-pub(in super::super) const ACTIONS: [usize; 7] = [19, 202, 203, 204, 206, 100, 9];
+pub(in super::super) const ACTIONS: [usize; 6] = [202, 203, 204, 206, 100, 9];
 pub(in super::super) fn hint(id: usize) -> &'static str {
     match id {
-        19 => "精确尺寸",
         202 => "当前屏幕 · Ctrl+A",
         203 => "电脑声音 · S · 蓝色表示开启",
         204 => "麦克风 · M · 蓝色表示开启",
@@ -61,9 +60,7 @@ pub(in super::super) unsafe fn draw(dc: HDC, view: &View, buttons: &[(usize, REC
                 9 => "play",
                 _ => "",
             };
-            if id == 19 {
-                toolbar::icon(dc, 19, rect, color, scale * 3 / 4);
-            } else if id == 9 {
+            if id == 9 {
                 theme::icon_label(dc, rect, "play", "录制", s(16), s(5), color);
             } else {
                 theme::icon(
@@ -214,11 +211,20 @@ pub(super) unsafe fn frame(owner: HWND) {
             owner,
             null_mut(),
             module,
-            null(),
+            owner.cast(),
         );
         SetLayeredWindowAttributes(value.frame, theme::rgb(255, 0, 255), 255, LWA_COLORKEY);
         SetWindowDisplayAffinity(value.frame, WDA_EXCLUDEFROMCAPTURE);
         ShowWindow(value.frame, SW_SHOWNOACTIVATE);
+        SetWindowPos(
+            value.frame,
+            HWND_TOPMOST,
+            0,
+            0,
+            0,
+            0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+        );
     }
 }
 pub(super) unsafe fn close_frame(owner: HWND) {
@@ -232,6 +238,10 @@ pub(super) unsafe fn close_frame(owner: HWND) {
 }
 unsafe extern "system" fn frame_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     unsafe {
+        if msg == WM_NCCREATE {
+            let c = &*(l as *const CREATESTRUCTW);
+            SetWindowLongPtrW(hwnd, GWLP_USERDATA, c.lpCreateParams as isize);
+        }
         if msg == WM_NCHITTEST {
             return HTTRANSPARENT as isize;
         }
@@ -240,15 +250,74 @@ unsafe extern "system" fn frame_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM)
         }
         if msg == WM_PAINT {
             let mut ps = PAINTSTRUCT::default();
-            let dc = BeginPaint(hwnd, &mut ps);
-            let mut r = RECT::default();
-            GetClientRect(hwnd, &mut r);
-            theme::fill(dc, &r, theme::ACCENT);
-            InflateRect(&mut r, -2, -2);
-            theme::fill(dc, &r, theme::rgb(255, 0, 255));
+            let target = BeginPaint(hwnd, &mut ps);
+            let paint = ps.rcPaint;
+            let dc = CreateCompatibleDC(target);
+            let bitmap = CreateCompatibleBitmap(
+                target,
+                (paint.right - paint.left).max(1),
+                (paint.bottom - paint.top).max(1),
+            );
+            let old_bitmap = SelectObject(dc, bitmap);
+            SetViewportOrgEx(dc, -paint.left, -paint.top, null_mut());
+            let owner = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as HWND;
+            if !owner.is_null() && (*data(owner)).stage == Stage::Countdown {
+                (*data(owner)).countdown_paints += 1;
+            }
+            draw_frame(hwnd, dc);
+            SetViewportOrgEx(dc, 0, 0, null_mut());
+            BitBlt(
+                target,
+                paint.left,
+                paint.top,
+                paint.right - paint.left,
+                paint.bottom - paint.top,
+                dc,
+                0,
+                0,
+                SRCCOPY,
+            );
+            SelectObject(dc, old_bitmap);
+            DeleteObject(bitmap);
+            DeleteDC(dc);
             EndPaint(hwnd, &ps);
             return 0;
         }
+        if msg == WM_PRINTCLIENT {
+            draw_frame(hwnd, w as HDC);
+            return 0;
+        }
         DefWindowProcW(hwnd, msg, w, l)
+    }
+}
+
+unsafe fn draw_frame(hwnd: HWND, dc: HDC) {
+    unsafe {
+        let mut r = RECT::default();
+        GetClientRect(hwnd, &mut r);
+        theme::fill(dc, &r, theme::ACCENT);
+        InflateRect(&mut r, -2, -2);
+        theme::fill(dc, &r, theme::rgb(255, 0, 255));
+        let owner = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as HWND;
+        if !owner.is_null() && IsWindow(owner) != 0 {
+            panels::countdown(owner, dc, r);
+        }
+    }
+}
+
+pub(super) unsafe fn render_countdown(owner: HWND) {
+    unsafe {
+        let v = &*data(owner);
+        if v.stage != Stage::Countdown || v.frame.is_null() {
+            return;
+        }
+        let mut r = RECT::default();
+        GetClientRect(v.frame, &mut r);
+        let mut image = RgbaImage::new(r.right.max(1) as u32, r.bottom.max(1) as u32);
+        paint_native(&mut image, |dc| {
+            draw_frame(v.frame, dc);
+            GdiFlush();
+        });
+        let _ = image.save((*v.app).root.join(".recording-countdown.png"));
     }
 }

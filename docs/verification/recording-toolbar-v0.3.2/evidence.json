@@ -1,0 +1,137 @@
+{
+  "created": "2026-11-01T09:41:11.043203+08:00",
+  "version": "0.3.2",
+  "capture": "0.3.2",
+  "applications": "0.1.6",
+  "baseline_unchanged": "ptools 0.2.6 / capture 0.2.5",
+  "user_confirmed_new_baseline": false,
+  "source_head_before_commit": "5ba033fa3be2048b92a05450906f97e85d9f366f",
+  "working_tree": "Modified tracked source and new recording/panels.rs; file SHA256 values pin the tested source",
+  "source_files": {
+    "Cargo.toml": "a95adc6858ae44c007d37b5142aeed92c9da9c3fb7d7d52d1f530174986b7500",
+    "Cargo.lock": "2d093febbc09d22d912c1fb60c6f6b798ccd9a3134a22ee5b8a30dba80e823fa",
+    "plugins/capture/plugin.json": "7635a5f688fb9220d382003da1b5a4e76bf0ac725f1bd3fffd145abaae1d8652",
+    "crates/tools/src/capture.rs": "8bbd3af1c0aab58ea5eb08835e4e68d54ef48220218e68343bd7b42d30cc495b",
+    "crates/tools/src/capture/toolbar.rs": "69826c588aac59eb431e72e84d0761e6b2fddb716521b61381af0bca2dc118d9",
+    "crates/tools/src/capture/recording.rs": "035b29fef5b90540ab060b35ab12173f3dd7eecb5c6c973257889081c003513d",
+    "crates\\tools\\src\\capture\\recording\\backend.rs": "0231d8996426be900bd757682db5659c7ffd1948ef8d1101f1dfd3f7dcbde7cc",
+    "crates\\tools\\src\\capture\\recording\\export.rs": "bb7aec20da0fb9093fb7ed19168648e145d73d338e8e173664ea15b0bf9346d3",
+    "crates\\tools\\src\\capture\\recording\\model.rs": "a8395322976236889db3a92735928050370c8b7be7dbabd49996e1ff54978acd",
+    "crates\\tools\\src\\capture\\recording\\panels.rs": "7f7a9c8a29b05e547949bb1978316ebe68cc62a4e59caa142ae16579cc0bc097",
+    "crates\\tools\\src\\capture\\recording\\preview.rs": "5e35c680135ec58efd3ab3bd591adc6b254d047946e5cfcb8e7c3fb8e35a7f0d",
+    "crates\\tools\\src\\capture\\recording\\selection.rs": "d9e8d26c29eb0b986fddf62c76538d64ccf86bd4fedb6c861e26343694666072",
+    "crates\\tools\\src\\capture\\recording\\ui.rs": "678cb728566403398170227b7366c4ca041611b59c3a9bb91fc9bc81be97a39e"
+  },
+  "host_sha256": "7db33542de4635c509d11adead72f7f03551ed85c7b491ffd5eaefd1e3989add",
+  "capture_sha256": "1437DE884F17316C8F22FAAFFD6EE80011DB65559117562FD8976ABD136D46D1",
+  "native_executable": "D:\\code\\ptools\\dist\\release-0.3.2\\ptools\\plugins\\capture\\ptools-capture.exe",
+  "scenes": [
+    {
+      "report": "artifacts\\recording-20261101-093322",
+      "monitor": 0,
+      "countdown_dpi": 168,
+      "editor_dpi": 168,
+      "recovered_draft_dpi": 168,
+      "checks": 129,
+      "status": "passed",
+      "process_id": 45252,
+      "sha256": "1437DE884F17316C8F22FAAFFD6EE80011DB65559117562FD8976ABD136D46D1"
+    },
+    {
+      "report": "artifacts\\recording-20261101-093438",
+      "monitor": 1,
+      "countdown_dpi": 96,
+      "editor_dpi": 96,
+      "recovered_draft_dpi": 168,
+      "checks": 129,
+      "status": "passed",
+      "process_id": 29848,
+      "sha256": "1437DE884F17316C8F22FAAFFD6EE80011DB65559117562FD8976ABD136D46D1"
+    }
+  ],
+  "files": [
+    {
+      "file": "selection-168dpi.png",
+      "source": "artifacts\\recording-20261101-093322\\setup-region.png",
+      "sha256": "76d7d4c2e66b044ffb9ca1c33210802687d3e4d604b8fe2ba25c80c85b4cc113",
+      "kind": "visible_native_window_desktop_capture"
+    },
+    {
+      "file": "recording-bar-168dpi.png",
+      "source": "artifacts\\recording-20261101-093322\\paused.png",
+      "sha256": "7b824b9221a428d9e85808a8c4096beee0a6a3b6b8dc3d2bdb9cdc1353cab3a3",
+      "kind": "visible_native_window_desktop_capture"
+    },
+    {
+      "file": "editor-168dpi.png",
+      "source": "artifacts\\recording-20261101-093322\\editor.png",
+      "sha256": "e73e34d4ce0999ed16165e9ed88be477e3245685baf2f366e30825a5a194ef4d",
+      "kind": "visible_native_window_desktop_capture"
+    },
+    {
+      "file": "editor-96dpi.png",
+      "source": "artifacts\\recording-20261101-093438\\editor.png",
+      "sha256": "edf3b99cf8db4d9d92d1139ff6827a707192b06c5ab21e93e4c445bcd607701c",
+      "kind": "visible_native_window_desktop_capture"
+    },
+    {
+      "file": "properties-168dpi.png",
+      "source": "artifacts\\recording-20261101-093322\\single-frame-arrow.png",
+      "sha256": "338167dbc5bb1285e1a8bfa16e4044bc658bb57f56fba7876bba4905b7e4ab07",
+      "kind": "visible_native_window_desktop_capture"
+    },
+    {
+      "file": "properties-hover-168dpi.png",
+      "source": "artifacts\\recording-20261101-093322\\properties-hover.png",
+      "sha256": "00e4178e5c7f4ff26a2559c194d33dfa18467714244bc5ddb7d8e17bc9f09ddc",
+      "kind": "visible_native_window_desktop_capture"
+    },
+    {
+      "file": "properties-pressed-168dpi.png",
+      "source": "artifacts\\recording-20261101-093322\\properties-pressed.png",
+      "sha256": "dd6d71047ab0919716ae4556ccc7a836829d32053e42a5a53a7f96926701928c",
+      "kind": "visible_native_window_desktop_capture"
+    },
+    {
+      "file": "properties-scrolled-96dpi.png",
+      "source": "artifacts\\recording-20261101-093438\\properties-scrolled.png",
+      "sha256": "6e131eca059d4ebeee1b64bdc6fe10746d4db041e24064e6c52be17c0dccc4f2",
+      "kind": "visible_native_window_desktop_capture"
+    },
+    {
+      "file": "layers-scroll-96dpi.png",
+      "source": "artifacts\\recording-20261101-093438\\layers-scroll.png",
+      "sha256": "0dfd4443e18abc0f2efedbb1620f24368e61051d26ef33e2305672fd8f156673",
+      "kind": "visible_native_window_desktop_capture"
+    },
+    {
+      "file": "parameters-168dpi.png",
+      "source": "artifacts\\recording-20261101-093322\\parameters.png",
+      "sha256": "563f6e3de0a1d843bbe3fb4f6c7126d36f26331eb0c28b955d4e4d3f2ea19716",
+      "kind": "visible_native_window_desktop_capture"
+    },
+    {
+      "file": "countdown-native-render-00.png",
+      "source": "artifacts\\recording-20261101-093322\\countdown-render-00.png",
+      "sha256": "acfc821f82e90b2b32fc4efc9fe3f6154416f7d7dac69dbf49240dd1a3e21acd",
+      "kind": "in_process_GDI_render_not_desktop_capture"
+    },
+    {
+      "file": "countdown-native-render-15.png",
+      "source": "artifacts\\recording-20261101-093322\\countdown-render-15.png",
+      "sha256": "c34ea2e0d9ebd040c1400b6c44c2d1b8519953dfbb0ed02d3270c2e63ac604ec",
+      "kind": "in_process_GDI_render_not_desktop_capture"
+    },
+    {
+      "file": "countdown-native-render.gif",
+      "sha256": "3079db19efefebedec402c6043f275b1722166bc16032b5a8581a378719fd4a2",
+      "kind": "cropped_native_GDI_render_animation_not_desktop_video",
+      "note": "Magenta color key replaced by transparency; sampled renderer frames, not a timing benchmark"
+    }
+  ],
+  "limits": [
+    "Countdown and region frame retain WDA_EXCLUDEFROMCAPTURE; countdown GIF is a same-executable native GDI render, not a desktop appearance capture. Visibility, actual paint count and excluded output are separate native checks.",
+    "Human microphone speech intelligibility, Pinyin candidate interaction and other Windows/GPU devices are not asserted.",
+    "No new user-approved visual baseline is registered."
+  ]
+}

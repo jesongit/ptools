@@ -20,6 +20,15 @@ def check(ok, name, value=None):
         raise AssertionError(f"{name}: {value}")
 
 
+# Capture-excluded countdown uses the same final executable's in-process GDI renderer.
+# These frames are explicitly render evidence, never represented as desktop captures.
+if evidence.get("countdown_frames"):
+    samples=[np.asarray(Image.open(p).convert("RGB")) for p in evidence["countdown_frames"]]
+    check(all(((a[:,:,2]>180)&(a[:,:,0]<100)&(a[:,:,1]<180)).sum()>100 for a in samples),"Countdown native renders contain blue digits and ring")
+    check(all(((a[:,:,:3]>240).all(axis=2)).sum()>1000 for a in samples),"Countdown native renders contain the white countdown surface")
+    check(len({a.tobytes() for a in samples})>4,"Countdown native renders change across the animation")
+
+
 def probe(path):
     return json.loads(subprocess.check_output([
         "ffprobe", "-v", "error", "-show_streams", "-show_format", "-of", "json", str(path)
@@ -77,6 +86,9 @@ try:
         real_audio = evidence["resources"][1]["diagnostics"]["audio"]["sources"]
         expected_sources = 2 if evidence["audio_mode"] == "both" else 1
         check(len(real_audio) == expected_sources and all(source["device_frames"] > 0 for source in real_audio), "Selected actual WASAPI endpoints delivered packets", real_audio)
+    clean_strip=original[:,int(clip["height"]*.72):,int(clip["width"]*.98):].astype(np.int16)
+    error=np.abs(clean_strip-np.array([242,247,252])).mean(axis=(1,2,3))
+    check(float(error.max())<4,"Controlled fixture background stays clear of external overlays",float(error.max()))
     check(float(np.abs(original[0].astype(np.int16) - original[-1].astype(np.int16)).mean()) > 0.02, "Real moving content was recorded")
 
     for kind in ("gif", "mp4"):

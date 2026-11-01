@@ -12,10 +12,10 @@ const TOOL_LABELS: [&str; 8] = [
     "撤销 · Ctrl+Z",
     "重做 · Ctrl+Y",
 ];
-unsafe fn s(hwnd: HWND, value: i32) -> i32 {
+pub(super) unsafe fn s(hwnd: HWND, value: i32) -> i32 {
     unsafe { (value * GetDpiForWindow(hwnd).max(96) as i32 + 48) / 96 }
 }
-fn r(left: i32, top: i32, right: i32, bottom: i32) -> RECT {
+pub(super) fn r(left: i32, top: i32, right: i32, bottom: i32) -> RECT {
     RECT {
         left,
         top,
@@ -23,7 +23,7 @@ fn r(left: i32, top: i32, right: i32, bottom: i32) -> RECT {
         bottom,
     }
 }
-unsafe fn client(hwnd: HWND) -> RECT {
+pub(super) unsafe fn client(hwnd: HWND) -> RECT {
     unsafe {
         let mut rect = RECT::default();
         GetClientRect(hwnd, &mut rect);
@@ -72,6 +72,10 @@ pub(super) unsafe fn font(hwnd: HWND) {
         };
         value.font = make(theme::ACTION_SIZE);
         value.small = make(theme::CAPTION_SIZE);
+        if !value.countdown_font.is_null() {
+            DeleteObject(value.countdown_font);
+        }
+        value.countdown_font = make(54);
         let mut child = GetWindow(hwnd, GW_CHILD);
         while !child.is_null() {
             SendMessageW(child, WM_SETFONT, value.font as usize, 1);
@@ -209,6 +213,18 @@ pub(super) unsafe fn create_controls(hwnd: HWND) {
             SendMessageW(fps, CB_ADDSTRING, 0, wide(label).as_ptr() as isize);
         }
         SendMessageW(fps, CB_SETCURSEL, 0, 0);
+        child(
+            hwnd,
+            "LISTBOX",
+            "",
+            LBS_NOTIFY as u32
+                | LBS_OWNERDRAWFIXED as u32
+                | LBS_HASSTRINGS as u32
+                | LBS_NOINTEGRALHEIGHT as u32
+                | WS_VSCROLL,
+            430,
+            [0, 0, 1, 1],
+        );
         let value = &mut *data(hwnd);
         value.tooltip = CreateWindowExW(
             WS_EX_TOPMOST,
@@ -230,13 +246,14 @@ pub(super) unsafe fn create_controls(hwnd: HWND) {
             .map(|(i, label)| (300 + i as i32, *label))
             .chain([
                 (201, "重新框选录制"),
-                (210, "暂停 / 继续录制"),
+                (210, "暂停 / 继续录制 · 再按录屏快捷键，或本窗口 Space"),
                 (211, "结束录制并打开预览"),
                 (400, "播放 / 暂停预览"),
                 (401, "切换裁剪与标注范围"),
                 (406, "导出尺寸和帧率"),
                 (407, "恢复整段范围"),
                 (327, "删除选中标注"),
+                (326, "调整线宽 / 字号 / 马赛克大小"),
                 (308, "选择已有标注"),
             ]);
         for (id, label) in tips {
@@ -259,13 +276,37 @@ pub(super) unsafe fn create_controls(hwnd: HWND) {
         }
     }
 }
+pub(super) unsafe fn finish_hotkey_hint(hwnd: HWND) {
+    unsafe {
+        let v = &mut *data(hwnd);
+        let tip = if v.finish_hotkey {
+            "结束录制并打开预览 · Ctrl+Shift+4"
+        } else {
+            "结束录制并打开预览 · Ctrl+Shift+4 已被占用"
+        };
+        v.tooltip_texts.push(wide(tip));
+        let mut info = TTTOOLINFOW {
+            cbSize: size_of::<TTTOOLINFOW>() as u32,
+            hwnd,
+            uId: GetDlgItem(hwnd, 211) as usize,
+            lpszText: v.tooltip_texts.last_mut().unwrap().as_mut_ptr(),
+            ..zeroed()
+        };
+        SendMessageW(
+            v.tooltip,
+            TTM_UPDATETIPTEXTW,
+            0,
+            (&mut info as *mut TTTOOLINFOW) as isize,
+        );
+    }
+}
 pub(super) unsafe fn resize_stage(hwnd: HWND, center: bool) {
     unsafe {
         let value = &*data(hwnd);
         let (width, height) = match value.stage {
             Stage::Setup => (520, if value.status.is_empty() { 280 } else { 328 }),
             Stage::Editor => (860, 590),
-            _ => (60, 124),
+            _ => (204, 44),
         };
         let mut info = MONITORINFO {
             cbSize: size_of::<MONITORINFO>() as u32,
@@ -285,30 +326,25 @@ pub(super) unsafe fn resize_stage(hwnd: HWND, center: bool) {
         let w = s(hwnd, width).min(work.right - work.left - s(hwnd, 24));
         let h = s(hwnd, height).min(work.bottom - work.top - s(hwnd, 24));
         let sidebar = !matches!(value.stage, Stage::Setup | Stage::Editor);
-        let candidates = [
-            value.region.right + s(hwnd, 8),
-            value.region.left - s(hwnd, 8) - w,
-            value.region.right - s(hwnd, 8) - w,
-            value.region.left + s(hwnd, 8),
-        ];
         let x = if sidebar {
-            candidates
-                .into_iter()
-                .find(|x| *x >= work.left && *x + w <= work.right)
-                .unwrap_or(work.right - w)
-                .clamp(work.left, work.right - w)
+            (value.region.right - w).clamp(work.left, work.right - w)
         } else if center {
             work.left + (work.right - work.left - w) / 2
         } else {
-            (before.left + (before.right - before.left - w) / 2)
-                .clamp(work.left, (work.right - w).max(work.left))
+            (before.left + (before.right - before.left - w) / 2).clamp(work.left, work.right - w)
         };
         let y = if sidebar {
-            value.region.top.clamp(work.top, work.bottom - h)
+            if value.region.bottom + s(hwnd, 8) + h <= work.bottom {
+                value.region.bottom + s(hwnd, 8)
+            } else if value.region.top - s(hwnd, 8) - h >= work.top {
+                value.region.top - s(hwnd, 8) - h
+            } else {
+                (value.region.bottom - h - s(hwnd, 8)).clamp(work.top, work.bottom - h)
+            }
         } else if center {
             work.top + (work.bottom - work.top - h) / 2
         } else {
-            before.top.clamp(work.top, (work.bottom - h).max(work.top))
+            before.top.clamp(work.top, work.bottom - h)
         };
         SetWindowPos(
             hwnd,
@@ -334,7 +370,7 @@ pub(super) unsafe fn minmax(hwnd: HWND, info: &mut MINMAXINFO) {
             // Allow logical-size stage transitions at the window's actual DPI.
             info.ptMinTrackSize = POINT {
                 x: s(hwnd, 50),
-                y: s(hwnd, 100),
+                y: s(hwnd, 40),
             };
         }
     }
@@ -377,39 +413,69 @@ pub(super) unsafe fn hit_test(hwnd: HWND, l: LPARAM) -> LRESULT {
 }
 pub(super) struct Layout {
     pub preview: RECT,
-    pub toolbar: i32,
     pub track: RECT,
-    pub range: i32,
     pub footer: i32,
     pub parameters: i32,
+    pub rail: RECT,
+    pub side: RECT,
 }
 pub(super) unsafe fn geometry(hwnd: HWND) -> Layout {
     unsafe {
-        let value = &*data(hwnd);
+        let v = &*data(hwnd);
         let rect = client(hwnd);
-        let unit = |v| s(hwnd, v);
-        let footer = rect.bottom - unit(50);
-        let parameters = if value.parameters { unit(54) } else { 0 };
-        let track_y = footer - parameters - unit(27);
-        let range = track_y - unit(30);
-        let toolbar = range
-            - unit(40)
-            - if value.selected.is_some() {
-                unit(36)
-            } else {
-                0
-            };
+        let u = |n| s(hwnd, n);
+        let footer = rect.bottom - u(50);
+        let track_y = footer - u(22);
+        let preview = r(u(16), u(44), rect.right - u(16), track_y - u(25));
+        let rail = r(
+            preview.left + u(8),
+            preview.top + u(8),
+            preview.left + u(52),
+            (preview.top + u(8) + u(332)).min(preview.bottom - u(8)),
+        );
+        let desired = match v.panel {
+            Panel::Tool => u(
+                if v.tool == 5 || v.selected.is_some_and(|i| v.marks[i].mosaic) {
+                    132
+                } else {
+                    348
+                },
+            ),
+            Panel::Trim => u(44),
+            Panel::Layers => u(48 + 38 * (v.marks.len() as i32).clamp(1, 7)),
+            Panel::None => 0,
+        };
+        let height = desired.min(preview.bottom - preview.top - u(16));
+        let index = match v.panel {
+            Panel::Tool => panels::RAIL
+                .iter()
+                .position(|id| *id == 300 + v.tool as i32)
+                .unwrap_or(0),
+            Panel::Trim => 8,
+            Panel::Layers => 9,
+            _ => 0,
+        };
+        let y = (rail.top + u(6 + index as i32 * 32) - v.rail_scroll).clamp(
+            preview.top + u(8),
+            (preview.bottom - height - u(8)).max(preview.top + u(8)),
+        );
+        let side = r(
+            rail.right + u(6),
+            y,
+            rail.right + u(if v.panel == Panel::Layers { 166 } else { 66 }),
+            y + height,
+        );
         Layout {
-            preview: r(unit(16), unit(44), rect.right - unit(16), toolbar - unit(6)),
-            toolbar,
-            track: r(unit(60), track_y, rect.right - unit(88), track_y + unit(3)),
-            range,
+            preview,
+            track: r(u(60), track_y, rect.right - u(88), track_y + u(3)),
             footer,
-            parameters: footer - parameters + unit(8),
+            parameters: preview.bottom - u(132),
+            rail,
+            side,
         }
     }
 }
-unsafe fn place(hwnd: HWND, id: i32, rect: RECT, show: bool) {
+pub(super) unsafe fn place(hwnd: HWND, id: i32, rect: RECT, show: bool) {
     unsafe {
         let control = GetDlgItem(hwnd, id);
         if control.is_null() {
@@ -461,11 +527,6 @@ pub(super) unsafe fn layout(hwnd: HWND) {
         let geo = geometry(hwnd);
         let mut controls = vec![
             (
-                308,
-                r(unit(320), geo.toolbar, unit(352), geo.toolbar + unit(32)),
-                editor && value.playing.is_none(),
-            ),
-            (
                 900,
                 r(
                     rect.right - unit(38),
@@ -480,12 +541,8 @@ pub(super) unsafe fn layout(hwnd: HWND) {
                 r(unit(16), geo.footer, unit(48), geo.footer + unit(32)),
                 editor,
             ),
-            (
-                210,
-                r(unit(14), unit(46), unit(46), unit(78)),
-                hud && matches!(value.stage, Stage::Recording | Stage::Paused),
-            ),
-            (211, r(unit(14), unit(84), unit(46), unit(116)), hud),
+            (210, r(unit(124), unit(6), unit(156), unit(38)), hud),
+            (211, r(unit(164), unit(6), unit(196), unit(38)), hud),
             (
                 400,
                 r(
@@ -493,26 +550,6 @@ pub(super) unsafe fn layout(hwnd: HWND) {
                     geo.track.top - unit(14),
                     unit(48),
                     geo.track.top + unit(18),
-                ),
-                editor,
-            ),
-            (
-                401,
-                r(
-                    rect.right - unit(88),
-                    geo.toolbar,
-                    rect.right - unit(16),
-                    geo.toolbar + unit(32),
-                ),
-                editor && value.playing.is_none(),
-            ),
-            (
-                407,
-                r(
-                    rect.right - unit(64),
-                    geo.range - unit(4),
-                    rect.right - unit(16),
-                    geo.range + unit(22),
                 ),
                 editor,
             ),
@@ -564,9 +601,9 @@ pub(super) unsafe fn layout(hwnd: HWND) {
             (
                 410,
                 r(
-                    unit(70),
-                    geo.parameters,
-                    unit(206),
+                    rect.right - unit(176),
+                    geo.parameters + unit(22),
+                    rect.right - unit(36),
                     geo.parameters + unit(180),
                 ),
                 editor && value.parameters,
@@ -574,63 +611,25 @@ pub(super) unsafe fn layout(hwnd: HWND) {
             (
                 411,
                 r(
-                    unit(270),
-                    geo.parameters,
-                    unit(368),
-                    geo.parameters + unit(180),
+                    rect.right - unit(176),
+                    geo.parameters + unit(80),
+                    rect.right - unit(36),
+                    geo.parameters + unit(240),
                 ),
                 editor && value.parameters,
             ),
         ];
-        // All setup choices live on the screenshot overlay toolbar.
         for id in [202, 203, 204, 205, 206] {
             controls.push((id, r(0, 0, 1, 1), false));
         }
-        for index in 0..8 {
-            let x = unit(16 + index * 36 + if index >= 6 { 8 } else { 0 });
-            controls.push((
-                300 + index,
-                r(x, geo.toolbar, x + unit(32), geo.toolbar + unit(32)),
-                editor && value.playing.is_none(),
-            ));
-        }
-        let properties = editor && value.playing.is_none() && value.selected.is_some();
-        for index in 0..6 {
-            let x = unit(78 + index * 26);
-            controls.push((
-                320 + index,
-                r(
-                    x,
-                    geo.toolbar + unit(41),
-                    x + unit(24),
-                    geo.toolbar + unit(65),
-                ),
-                properties && value.selected.is_some_and(|i| !value.marks[i].mosaic),
-            ));
-        }
-        controls.push((
-            326,
-            r(
-                unit(254),
-                geo.toolbar + unit(38),
-                unit(310),
-                geo.toolbar + unit(68),
-            ),
-            properties,
-        ));
-        controls.push((
-            327,
-            r(
-                rect.right - unit(48),
-                geo.toolbar + unit(38),
-                rect.right - unit(16),
-                geo.toolbar + unit(68),
-            ),
-            properties,
-        ));
         for (id, rect, show) in controls {
             place(hwnd, id, rect, show);
         }
+        panels::layout(hwnd);
+        EnableWindow(
+            GetDlgItem(hwnd, 210),
+            matches!(value.stage, Stage::Recording | Stage::Paused) as i32,
+        );
         SendMessageW(
             GetDlgItem(hwnd, 203),
             BM_SETCHECK,
@@ -681,15 +680,24 @@ pub(super) unsafe fn layout(hwnd: HWND) {
         let property = value
             .selected
             .and_then(|index| value.marks.get(index))
-            .map_or(value.stroke, |mark| {
-                if mark.mosaic {
+            .map_or(
+                if value.tool == 5 {
                     (value.stroke * 4).clamp(8, 64)
-                } else if mark.mark.tool == Tool::Text {
+                } else if value.tool == 3 {
                     18 + value.stroke * 2
                 } else {
                     value.stroke
-                }
-            });
+                },
+                |mark| {
+                    if mark.mosaic {
+                        (value.stroke * 4).clamp(8, 64)
+                    } else if mark.mark.tool == Tool::Text {
+                        18 + value.stroke * 2
+                    } else {
+                        value.stroke
+                    }
+                },
+            );
         label_control(hwnd, 326, &format!("{property}px"));
         for (id, role) in [
             (205, theme::PRIMARY_BUTTON),
@@ -750,8 +758,8 @@ pub(super) unsafe fn layout(hwnd: HWND) {
         EnableWindow(GetDlgItem(hwnd, 306), (!value.undo.is_empty()) as i32);
         EnableWindow(GetDlgItem(hwnd, 307), (!value.redo.is_empty()) as i32);
         for id in [
-            201, 308, 407, 300, 301, 302, 303, 304, 305, 306, 307, 320, 321, 322, 323, 324, 325,
-            326, 327, 400, 401, 402, 403, 404, 405, 406, 410, 411,
+            201, 308, 407, 430, 300, 301, 302, 303, 304, 305, 306, 307, 320, 321, 322, 323, 324,
+            325, 326, 327, 400, 401, 402, 403, 404, 405, 406, 410, 411,
         ] {
             EnableWindow(GetDlgItem(hwnd, id), (value.export.is_none()) as i32);
         }
@@ -764,12 +772,23 @@ pub(super) unsafe fn layout(hwnd: HWND) {
             (value.export.is_none() && !value.redo.is_empty()) as i32,
         );
         EnableWindow(GetDlgItem(hwnd, 201), value.export.is_none() as i32);
+        EnableWindow(
+            GetDlgItem(hwnd, 327),
+            (value.selected.is_some() && value.export.is_none()) as i32,
+        );
         for id in 300..=307 {
             InvalidateRect(GetDlgItem(hwnd, id), null(), 0);
         }
     }
 }
-unsafe fn text_at(dc: HDC, font: HFONT, text: &str, mut rect: RECT, color: u32, flags: u32) {
+pub(super) unsafe fn text_at(
+    dc: HDC,
+    font: HFONT,
+    text: &str,
+    mut rect: RECT,
+    color: u32,
+    flags: u32,
+) {
     unsafe {
         let saved = SaveDC(dc);
         SelectObject(dc, font);
@@ -779,14 +798,9 @@ unsafe fn text_at(dc: HDC, font: HFONT, text: &str, mut rect: RECT, color: u32, 
         RestoreDC(dc, saved);
     }
 }
-fn time(frame: u32) -> String {
-    let ms = frame as u64 * 1000 / crate::record_media::FPS as u64;
-    format!(
-        "{}:{:02}.{:01}",
-        ms / 60_000,
-        ms / 1000 % 60,
-        ms % 1000 / 100
-    )
+pub(super) fn time(frame: u32) -> String {
+    let seconds = frame / 15;
+    format!("{:02}:{:02}", seconds / 60, seconds % 60)
 }
 unsafe fn image_rect(hwnd: HWND) -> RECT {
     unsafe {
@@ -905,53 +919,6 @@ pub(super) unsafe fn paint(hwnd: HWND, message: u32, w: WPARAM) {
         } else if value.stage == Stage::Editor {
             let geo = geometry(hwnd);
             let image_rect = image_rect(hwnd);
-            theme::fill(
-                dc,
-                &r(
-                    unit(16),
-                    geo.footer - unit(10),
-                    rect.right - unit(16),
-                    geo.footer - unit(9),
-                ),
-                theme::BORDER,
-            );
-            if value.selected.is_some() {
-                theme::rounded(
-                    dc,
-                    r(
-                        unit(16),
-                        geo.toolbar + unit(36),
-                        rect.right - unit(16),
-                        geo.toolbar + unit(70),
-                    ),
-                    unit(6),
-                    theme::SURFACE,
-                    None,
-                );
-                text_at(
-                    dc,
-                    value.small,
-                    "颜色",
-                    r(
-                        unit(25),
-                        geo.toolbar + unit(38),
-                        unit(72),
-                        geo.toolbar + unit(68),
-                    ),
-                    theme::MUTED,
-                    DT_SINGLELINE | DT_VCENTER,
-                );
-            }
-            theme::fill(
-                dc,
-                &r(
-                    unit(232),
-                    geo.toolbar + unit(8),
-                    unit(233),
-                    geo.toolbar + unit(24),
-                ),
-                theme::BORDER,
-            );
             theme::rounded(dc, geo.preview, unit(10), theme::SURFACE, None);
             if let Some(image) = &value.rendered {
                 draw_image(
@@ -1087,33 +1054,6 @@ pub(super) unsafe fn paint(hwnd: HWND, message: u32, w: WPARAM) {
                 text_at(
                     dc,
                     value.small,
-                    &format!(
-                        "{}  起 {} — 终 {}{}",
-                        if value.trim_mode {
-                            "保留片段"
-                        } else {
-                            "标注时段"
-                        },
-                        time(range.start),
-                        time(range.end),
-                        if range.start == range.end {
-                            " · 当前帧"
-                        } else {
-                            ""
-                        }
-                    ),
-                    r(
-                        unit(16),
-                        geo.range - unit(2),
-                        rect.right - unit(72),
-                        geo.range + unit(26),
-                    ),
-                    theme::MUTED,
-                    DT_SINGLELINE | DT_VCENTER,
-                );
-                text_at(
-                    dc,
-                    value.small,
                     &format!("{} × {} · {}", clip.width, clip.height, time(clip.frames)),
                     r(unit(120), unit(8), rect.right - unit(54), unit(38)),
                     theme::MUTED,
@@ -1142,16 +1082,24 @@ pub(super) unsafe fn paint(hwnd: HWND, message: u32, w: WPARAM) {
                 theme::MUTED,
                 DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS,
             );
+            panels::draw(hwnd, dc);
             if value.parameters {
+                let panel = r(
+                    rect.right - unit(188),
+                    geo.parameters - unit(8),
+                    rect.right - unit(24),
+                    geo.preview.bottom - unit(8),
+                );
+                theme::rounded(dc, panel, unit(10), theme::BACKGROUND, Some(theme::BORDER));
                 text_at(
                     dc,
                     value.small,
                     "尺寸",
                     r(
-                        unit(20),
-                        geo.parameters,
-                        unit(75),
-                        geo.parameters + unit(30),
+                        panel.left + unit(12),
+                        panel.top + unit(4),
+                        panel.left + unit(150),
+                        panel.top + unit(30),
                     ),
                     theme::MUTED,
                     DT_SINGLELINE | DT_VCENTER,
@@ -1161,30 +1109,46 @@ pub(super) unsafe fn paint(hwnd: HWND, message: u32, w: WPARAM) {
                     value.small,
                     "帧率",
                     r(
-                        unit(236),
-                        geo.parameters,
-                        unit(280),
-                        geo.parameters + unit(30),
+                        panel.left + unit(12),
+                        panel.top + unit(62),
+                        panel.right - unit(8),
+                        panel.top + unit(86),
                     ),
                     theme::MUTED,
                     DT_SINGLELINE | DT_VCENTER,
                 );
             }
         } else {
-            let status = if value.stage == Stage::Countdown {
-                value.countdown.to_string()
-            } else if value.stage == Stage::Preparing {
-                "准备".into()
-            } else {
-                time(value.recorded)
+            let status = match value.stage {
+                Stage::Countdown => format!("{} 秒后开始", value.countdown),
+                Stage::Preparing => "准备录制…".into(),
+                Stage::Paused => format!("{} 暂停", time(value.recorded)),
+                _ => time(value.recorded),
             };
+            let color = if value.stage == Stage::Recording {
+                theme::DANGER
+            } else {
+                theme::MUTED
+            };
+            theme::rounded(
+                dc,
+                r(unit(14), unit(19), unit(20), unit(25)),
+                unit(3),
+                color,
+                None,
+            );
             text_at(
                 dc,
                 value.font,
                 &status,
-                r(unit(2), unit(7), rect.right - unit(2), unit(38)),
+                r(unit(28), unit(6), unit(120), unit(38)),
                 theme::TEXT,
-                DT_SINGLELINE | DT_VCENTER | DT_CENTER,
+                DT_SINGLELINE | DT_VCENTER,
+            );
+            theme::fill(
+                dc,
+                &r(unit(118), unit(12), unit(119), unit(32)),
+                theme::BORDER,
             );
         }
         if !theme::has_native_frame(hwnd) {
@@ -1258,7 +1222,7 @@ pub(super) unsafe fn draw_button(hwnd: HWND, item: &DRAWITEMSTRUCT) {
                 406 => "settings",
                 _ => "",
             };
-            if [401, 404, 405, 406].contains(&id) {
+            if [404, 405, 406].contains(&id) {
                 SelectObject(dc, value.font);
                 let label = text(item.hwndItem);
                 theme::icon_label(dc, rect, kind, &label, s(hwnd, 15), s(hwnd, 6), ink);
@@ -1403,6 +1367,28 @@ pub(super) unsafe fn mouse(hwnd: HWND, message: u32, l: LPARAM) {
         }
         let p = point(l);
         let geo = geometry(hwnd);
+        if panels::scroll_mouse(hwnd, message, p) {
+            return;
+        }
+        if message == WM_LBUTTONDOWN
+            && value.parameters
+            && contains(
+                r(
+                    client(hwnd).right - s(hwnd, 188),
+                    geo.parameters - s(hwnd, 8),
+                    client(hwnd).right - s(hwnd, 24),
+                    geo.preview.bottom - s(hwnd, 8),
+                ),
+                p,
+            )
+        {
+            return;
+        }
+        if message == WM_LBUTTONDOWN
+            && (contains(geo.rail, p) || (value.panel != Panel::None && contains(geo.side, p)))
+        {
+            return;
+        }
         if message == WM_LBUTTONDOWN {
             finish_text(hwnd, true);
             let value = &mut *data(hwnd);
@@ -1465,6 +1451,12 @@ pub(super) unsafe fn mouse(hwnd: HWND, message: u32, l: LPARAM) {
                         })
                         .map(|(index, _)| index);
                     value.selected = hit;
+                    value.panel_scroll = 0;
+                    value.panel = if hit.is_some() {
+                        Panel::Tool
+                    } else {
+                        Panel::None
+                    };
                     if let Some(index) = hit {
                         value.color = value.marks[index].mark.color;
                         value.stroke = value.marks[index].mark.width;
@@ -1524,6 +1516,7 @@ pub(super) unsafe fn mouse(hwnd: HWND, message: u32, l: LPARAM) {
                 return;
             } else {
                 value.selected = None;
+                value.panel = Panel::None;
                 value.range = Range::full(value.clip.as_ref().unwrap().frames);
                 ui::layout(hwnd);
                 InvalidateRect(hwnd, null(), 0);
@@ -1729,11 +1722,16 @@ pub(super) unsafe fn key(hwnd: HWND, key: usize) {
                 let _ = command(hwnd, 327);
             } else if key == VK_ESCAPE as usize {
                 value.selected = None;
+                value.panel = Panel::None;
                 value.range = Range::full(value.clip.as_ref().unwrap().frames);
                 value.stop_playing();
                 layout(hwnd);
                 InvalidateRect(hwnd, null(), 0);
             }
+        } else if key == VK_SPACE as usize
+            && matches!(value.stage, Stage::Recording | Stage::Paused)
+        {
+            let _ = command(hwnd, 210);
         } else if key == VK_RETURN as usize && value.stage == Stage::Setup {
             let _ = command(hwnd, 205);
         } else if key == VK_ESCAPE as usize {
@@ -1883,68 +1881,10 @@ pub(super) unsafe fn diagnostics(hwnd: HWND) {
             let bar = toolbar::layout(value.selector, v);
             serde_json::json!({"hwnd":value.selector as usize,"selection":[v.selection.left,v.selection.top,v.selection.right,v.selection.bottom],"start":v.start,"point":v.point,"dragging":v.dragging,"bounds":[bar.bounds.left,bar.bounds.top,bar.bounds.right,bar.bounds.bottom],"buttons":bar.buttons.iter().map(|(id,r)|serde_json::json!({"id":id,"bounds":[r.left,r.top,r.right,r.bottom]})).collect::<Vec<_>>()})
         };
-        let report = serde_json::json!({"selector":selection,"frame_visible":IsWindowVisible(value.frame)!=0,"system_audio":!value.preferences.system_off,"microphone":!value.preferences.microphone_off,"stage":stage,"version":env!("CARGO_PKG_VERSION"),"dpi":GetDpiForWindow(hwnd),"client":[rect.right,rect.bottom],"region":[value.region.left,value.region.top,value.region.right,value.region.bottom],"recorded_frames":value.recorded,"capture":value.diagnostics,"clip":value.clip,"current":value.current,"temporary":value.temporary,"decoded_frame":value.decoded_frame,"range":[range.start,range.end],"trim":[value.trim.start,value.trim.end],"trim_mode":value.trim_mode,"marks":value.marks.iter().map(|mark|serde_json::json!({"range":mark.range,"mosaic":mark.mosaic,"points":mark.mark.points,"text":mark.mark.text})).collect::<Vec<_>>(),"format":value.format.extension(),"exporting":value.export.is_some(),"export_progress":value.export_progress,"status":value.status,"preview":[frame.left,frame.top,frame.right,frame.bottom],"track":[geo.track.left,geo.track.top,geo.track.right,geo.track.bottom],"controls":controls});
+        let report = serde_json::json!({"selector":selection,"frame_visible":IsWindowVisible(value.frame)!=0,"frame_owner":GetWindowLongPtrW(value.frame,GWLP_USERDATA),"countdown_paints":value.countdown_paints,"system_audio":!value.preferences.system_off,"microphone":!value.preferences.microphone_off,"stage":stage,"version":env!("CARGO_PKG_VERSION"),"dpi":GetDpiForWindow(hwnd),"client":[rect.right,rect.bottom],"region":[value.region.left,value.region.top,value.region.right,value.region.bottom],"recorded_frames":value.recorded,"capture":value.diagnostics,"clip":value.clip,"current":value.current,"temporary":value.temporary,"decoded_frame":value.decoded_frame,"range":[range.start,range.end],"trim":[value.trim.start,value.trim.end],"trim_mode":value.trim_mode,"marks":value.marks.iter().map(|mark|serde_json::json!({"range":mark.range,"mosaic":mark.mosaic,"points":mark.mark.points,"text":mark.mark.text})).collect::<Vec<_>>(),"format":value.format.extension(),"exporting":value.export.is_some(),"export_progress":value.export_progress,"status":value.status,"preview":[frame.left,frame.top,frame.right,frame.bottom],"track":[geo.track.left,geo.track.top,geo.track.right,geo.track.bottom],"rail":[geo.rail.left,geo.rail.top,geo.rail.right,geo.rail.bottom],"side":[geo.side.left,geo.side.top,geo.side.right,geo.side.bottom],"panel":match value.panel{Panel::None=>"none",Panel::Tool=>"tool",Panel::Trim=>"trim",Panel::Layers=>"layers"},"rail_scroll":value.rail_scroll,"panel_scroll":value.panel_scroll,"finish_hotkey":value.finish_hotkey,"controls":controls});
         let _ = write_json(
             &(*value.app).root.join(".recording-diagnostics.json"),
             &report,
         );
-    }
-}
-
-pub(super) unsafe fn annotation_menu(hwnd: HWND) -> Result<()> {
-    unsafe {
-        let items = {
-            let value = &*data(hwnd);
-            value
-                .marks
-                .iter()
-                .enumerate()
-                .map(|(i, m)| {
-                    let name = if m.mosaic {
-                        "马赛克"
-                    } else {
-                        match m.mark.tool {
-                            Tool::Arrow => "箭头",
-                            Tool::Rect => "矩形",
-                            Tool::Text => "文字",
-                            _ => "画笔",
-                        }
-                    };
-                    (
-                        i,
-                        format!("{} · {}–{} 帧", name, m.range[0] + 1, m.range[1] + 1),
-                        value.selected == Some(i),
-                    )
-                })
-                .collect::<Vec<_>>()
-        };
-        let menu = CreatePopupMenu();
-        for (index, label, checked) in &items {
-            AppendMenuW(
-                menu,
-                MF_STRING | if *checked { MF_CHECKED } else { 0 },
-                5000 + index,
-                wide(label).as_ptr(),
-            );
-        }
-        if items.is_empty() {
-            AppendMenuW(menu, MF_STRING | MF_GRAYED, 1, wide("暂无标注").as_ptr());
-        }
-        let mut r = RECT::default();
-        GetWindowRect(GetDlgItem(hwnd, 308), &mut r);
-        let selected = TrackPopupMenu(
-            menu,
-            TPM_RETURNCMD | TPM_RIGHTBUTTON,
-            r.left,
-            r.bottom,
-            0,
-            hwnd,
-            null(),
-        );
-        DestroyMenu(menu);
-        if selected >= 5000 {
-            super::command(hwnd, selected as usize)?;
-        }
-        Ok(())
     }
 }

@@ -273,7 +273,7 @@ pub(super) unsafe fn layout(hwnd: HWND, data: &View) -> Layout {
     if !data.record_region.is_null() {
         let scale = GetDpiForWindow(hwnd).max(96) as i32;
         let s = |v| (v * scale + 48) / 96;
-        let width = s(288).min(client.right);
+        let width = s(256).min(client.right);
         let height = s(44);
         let empty = data.selection.right <= data.selection.left
             || data.selection.bottom <= data.selection.top;

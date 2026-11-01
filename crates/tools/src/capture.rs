@@ -2180,7 +2180,7 @@ unsafe fn context_menu(hwnd: HWND, data: &View) -> HMENU {
 
 unsafe fn command(hwnd: HWND, id: usize) -> Result<()> {
     let data = &mut *view(hwnd);
-    if !data.record_region.is_null() && id != 19 {
+    if !data.record_region.is_null() {
         return recording::selection::command(hwnd, id);
     }
 
@@ -3269,6 +3269,14 @@ unsafe extern "system" fn view_proc(hwnd: HWND, message: u32, w: WPARAM, l: LPAR
     } else {
         w
     };
+    if message == WM_APP + 24 {
+        if let Some(long) = &data.long {
+            let value = serde_json::json!({"width":long.image.width(),"height":long.image.height(),"status":long.status,"paused":long.paused,"hdr":crate::hdr::diagnostics()});
+            let root = &(*data.app).root;
+            let _ = write_json(&root.join(".long-diagnostics.json"), &value);
+        }
+        return 0;
+    }
     match message {
         WM_ENTERIDLE => {
             theme::menu_idle();

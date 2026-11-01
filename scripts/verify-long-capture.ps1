@@ -1,4 +1,4 @@
-param([string]$Executable='', [switch]$AutoOnly,[switch]$CompareOnly,[switch]$KeyboardMenu,[switch]$NarrowToolbar,[switch]$StabilityOnly,[switch]$ExpectStable)
+param([string]$Executable='', [switch]$AutoOnly,[switch]$CompareOnly,[switch]$KeyboardMenu,[switch]$NarrowToolbar,[switch]$StabilityOnly,[switch]$ExpectStable,[ValidateRange(700,10000)][int]$SampleHoldMilliseconds=700,[int]$Monitor=0,[int]$FixtureOffsetY=80)
 $ErrorActionPreference='Stop'
 $projectRoot=Split-Path -Parent $PSScriptRoot
 if(-not $Executable) { $Executable=Join-Path $projectRoot 'dist/ptools/plugins/capture/ptools-capture.exe' }
@@ -280,7 +280,7 @@ function Check-VisibleUI([string]$Name) {
 function Start-Long([string]$Name,[int]$X,[int]$Width,[string]$ExpectedPlacement) {
     $script:fixture=[CaptureScrollFixture]::new($X,$script:fixtureY,$Width,$script:fixtureHeight)
     [void][CaptureLongWin]::SetWindowPos($script:fixture.Hwnd,[IntPtr]::Zero,0,0,0,0,3)
-    [void][CaptureLongWin]::SetForegroundWindow($script:fixture.Hwnd);Start-Sleep -Milliseconds 200
+    [void][CaptureLongWin]::SetForegroundWindow($script:fixture.Hwnd);[void][CaptureLongWin]::SetCursorPos(($X+[int]($Width/2)),($script:fixtureY+[int]($script:fixtureHeight/2)));Start-Sleep -Milliseconds 200
     $dataRoot=Join-Path $runRoot ($Name+'-data');New-Item -ItemType Directory -Path $dataRoot -Force | Out-Null
     $script:currentDataRoot=$dataRoot
     @{include_cursor=$false;detect_ui=$false} | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $dataRoot 'settings.json') -Encoding utf8NoBOM
@@ -421,17 +421,17 @@ try {
         $results.clipboard_skip_reason=$_.Exception.Message;$results.output_path='Complete-and-pin; verify private history PNG; clipboard untouched'
         Write-Output ('INFO: '+$results.clipboard_skip_reason+'; using private history export without changing clipboard')
     }
-    $work=[Windows.Forms.Screen]::PrimaryScreen.WorkingArea;$results.work_area=@($work.Left,$work.Top,$work.Right,$work.Bottom)
+    $work=[Windows.Forms.Screen]::AllScreens[$Monitor].WorkingArea;$results.work_area=@($work.Left,$work.Top,$work.Right,$work.Bottom)
     $backdrop=[CaptureScrollFixture]::new($work.Left,$work.Top,$work.Width,$work.Height,$true)
-    $fixtureY=$work.Top+80;$fixtureHeight=[Math]::Min(460,$work.Height-160)
+    $fixtureY=$work.Top+$FixtureOffsetY;$fixtureHeight=[Math]::Min(460,$work.Height-160)
     if($work.Width -lt 800 -or $fixtureHeight -lt 240) {throw 'The private long capture fixture requires a work area of at least 800 by 400 physical pixels'}
     $narrow=[Math]::Min(720,[int]($work.Width/3))
     if($StabilityOnly){
         Start-Long 'stability' ($work.Left+8) ($work.Width-16) 'right-inside'
-        [CaptureLongWin]::Observe($gui.Id)
-        foreach($offset in @(120,240,360)){$fixture.SetOffset($offset);Start-Sleep -Milliseconds 700}
+        $stabilityWatch=[Diagnostics.Stopwatch]::StartNew();[CaptureLongWin]::Observe($gui.Id)
+        foreach($offset in @(120,240,360)){$fixture.SetOffset($offset);[void][CaptureLongWin]::DwmFlush();Start-Sleep -Milliseconds $SampleHoldMilliseconds;[void][CaptureLongWin]::Send($overlay,0x8018,0,0);Copy-Item -LiteralPath (Join-Path $currentDataRoot '.long-diagnostics.json') -Destination (Join-Path $runRoot ("sample-$offset.json"))}
         Start-Sleep -Milliseconds 500
-        $results.stability=@{show_events=[CaptureLongWin]::ShowEvents;hide_events=[CaptureLongWin]::HideEvents;duration_ms=2600}
+        $results.stability=@{show_events=[CaptureLongWin]::ShowEvents;hide_events=[CaptureLongWin]::HideEvents;duration_ms=$stabilityWatch.ElapsedMilliseconds;step_hold_ms=$SampleHoldMilliseconds}
         if($ExpectStable){Check ($results.stability.hide_events-eq0 -and $results.stability.show_events-eq0) 'Sampling never hides or re-shows the toolbar and thumbnail'}
         $clipboardReady=$false;$results.output_path='Private pin export; clipboard untouched during stability check'
         Copy-And-Check 'stability' 360
