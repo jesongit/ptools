@@ -1,0 +1,53 @@
+{
+  "version": "0.3.9",
+  "source_commit": "4c1691305f4cf7d592a553b82f26bc717e672336",
+  "tag": "v0.3.9",
+  "release_url": "http://192.168.31.10:13000/posase/ptools/releases/tag/v0.3.9",
+  "published_at": "2026-11-01T15:44:18Z",
+  "draft": false,
+  "assets": [
+    {
+      "name": "SHA256SUMS.txt",
+      "size": 281,
+      "browser_download_url": "http://192.168.31.10:13000/posase/ptools/releases/download/v0.3.9/SHA256SUMS.txt"
+    },
+    {
+      "name": "applications-0.1.7.ptplugin",
+      "size": 330498,
+      "browser_download_url": "http://192.168.31.10:13000/posase/ptools/releases/download/v0.3.9/applications-0.1.7.ptplugin"
+    },
+    {
+      "name": "capture-0.3.7.ptplugin",
+      "size": 1534562,
+      "browser_download_url": "http://192.168.31.10:13000/posase/ptools/releases/download/v0.3.9/capture-0.3.7.ptplugin"
+    },
+    {
+      "name": "ptools-0.3.9-windows-x64.zip",
+      "size": 3404403,
+      "browser_download_url": "http://192.168.31.10:13000/posase/ptools/releases/download/v0.3.9/ptools-0.3.9-windows-x64.zip"
+    }
+  ],
+  "checksums": [
+    "08279f27021eaeadace3ad2795c5e49e72d930be0eb299ef4d0c9794046f58ca  ptools-0.3.9-windows-x64.zip",
+    "ed4571c5d784a6809a29c051dee1cb439d9df278a21d46ac70f34687f1bb811e  applications-0.1.7.ptplugin",
+    "4ce53de94b5b59e106e2b2d07566c19375113027af297249afa4c0aaf75d6283  capture-0.3.7.ptplugin"
+  ],
+  "verification": "publish-release.ps1 executed twice; all four release attachments downloaded and SHA256 verified",
+  "agent_updated_run": false,
+  "observed_run_version": "0.3.8",
+  "observed_run_sha256": "2845da73fd410fa778fcc9e37ca7f2bb71ee4c77372949e16ca5f05521b997b0",
+  "processes": [
+    {
+      "ProcessId": 49240,
+      "ParentProcessId": 30888,
+      "ExecutablePath": "D:\\code\\ptools\\run\\ptools.exe",
+      "CreationDate": "2026-11-01T22:53:56.613245+08:00"
+    },
+    {
+      "ProcessId": 54992,
+      "ParentProcessId": 49240,
+      "ExecutablePath": "D:\\code\\ptools\\run\\data\\plugins\\capture\\ptools-capture.exe",
+      "CreationDate": "2026-11-01T22:53:56.854601+08:00"
+    }
+  ]
+}
