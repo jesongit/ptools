@@ -1,0 +1,64 @@
+{
+  "version": "0.3.5",
+  "commit": "c76721e",
+  "release": "http://192.168.31.10:13000/posase/ptools/releases/tag/v0.3.5",
+  "gui_update": "passed; published download/checksum/restart",
+  "remote_assets": "4; re-downloaded/verified",
+  "protected_files": 237,
+  "changed": [],
+  "host_sha256": "018c8dd9980857b3c368e6e0a0b115f223ceb38d7adb55561b9ee51f9055668e",
+  "program_path": "D:\\code\\ptools\\run\\ptools.exe",
+  "data": "D:\\code\\ptools\\run\\data",
+  "plugins": {
+    "capture": "0.3.4",
+    "applications": "0.1.6"
+  },
+  "png_files": 201,
+  "daily_check": {
+    "update": null,
+    "message": "未发现更高版本 · 内网"
+  },
+  "run_proxy_case": {
+    "status": "passed",
+    "executable": "D:\\code\\ptools\\run\\ptools.exe",
+    "sha256": "018c8dd9980857b3c368e6e0a0b115f223ceb38d7adb55561b9ee51f9055668e",
+    "data": "D:\\code\\ptools\\artifacts\\update-proxy-20261101-131256\\data",
+    "events": [
+      {
+        "target": "api.github.com:443",
+        "result": "blocked"
+      },
+      {
+        "target": "gh.pid.im:443",
+        "result": "tunnel"
+      }
+    ],
+    "scope": "Actual native executable; injected direct API outage; real HTTPS relay checksum fetch; no install",
+    "exit_code": 0,
+    "stdout": "{\n  \"update\": null,\n  \"message\": \"未发现更高版本 · GitHub代理；GitHub 直连不可用：无法连接更新源，请检查网络后重试；内网不可用：无法连接更新源，请检查网络后重试\"\n}\n",
+    "stderr": ""
+  },
+  "limits": [
+    "Proxy check used isolated configuration and per-process network fault injection; relay HTTPS and downloads were real.",
+    "Public GitHub is 0.1.14; did not install the older public package. Actual 0.3.5 installation used LAN release through daily GUI updater."
+  ],
+  "runtime": {
+    "portable_flag": true,
+    "processes": [
+      {
+        "ProcessId": 42576,
+        "ParentProcessId": 27048,
+        "ExecutablePath": "D:\\code\\ptools\\run\\ptools.exe",
+        "CommandLine": "\"\\\\?\\D:\\code\\ptools\\run\\ptools.exe\" --hidden --data-dir D:\\code\\ptools\\run\\data"
+      },
+      {
+        "ProcessId": 55092,
+        "ParentProcessId": 42576,
+        "ExecutablePath": "D:\\code\\ptools\\run\\data\\plugins\\capture\\ptools-capture.exe",
+        "CommandLine": "\"D:\\code\\ptools\\run\\data\\plugins\\capture\\ptools-capture.exe\" --interactive"
+      }
+    ],
+    "startup_unchanged": true,
+    "startup": "\"D:\\code\\ptools\\run\\ptools.exe\" --hidden --data-dir \"D:\\code\\ptools\\run\\data\""
+  }
+}
