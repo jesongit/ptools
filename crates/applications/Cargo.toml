@@ -3,6 +3,9 @@ name = "ptools-applications"
 version.workspace = true
 edition.workspace = true
 
+[build-dependencies]
+winresource = { version = "0.1.31", default-features = false }
+
 [dependencies]
 ptools-core.workspace = true
 serde_json.workspace = true

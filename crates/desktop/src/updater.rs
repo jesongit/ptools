@@ -10,6 +10,11 @@ use std::{
     process::{Command, Stdio},
     time::Duration,
 };
+mod storage;
+
+pub fn cleanup(target: &Path) {
+    storage::cleanup(target);
+}
 
 const MAX_PACKAGE: u64 = 128 * 1024 * 1024;
 const MAX_EXPANDED: u64 = 512 * 1024 * 1024;
@@ -677,9 +682,8 @@ fn prepare_mode(
         .ok_or("程序目录不存在")?
         .canonicalize()
         .map_err(|e| e.to_string())?;
-    let work = target.join(format!(".ptools-update-{}-{}", now(), std::process::id()));
-    fs::create_dir(&work)
-        .map_err(|e| format!("程序目录不可写，请将 ptools 移到有写入权限的目录：{e}"))?;
+    let work = storage::create_work(&target)?;
+    let mut work_guard = storage::Pending::new(&work);
     let stage = work.join("new");
     fs::create_dir(&stage).map_err(|e| e.to_string())?;
     let files = extract(bytes, &stage)?;
@@ -735,6 +739,7 @@ fn prepare_mode(
     .map_err(|e| e.to_string())?;
     let helper = work.join("update-helper.exe");
     fs::copy(exe, &helper).map_err(|e| e.to_string())?;
+    work_guard.keep();
     Ok(Prepared { helper, plan })
 }
 
@@ -827,13 +832,7 @@ pub fn apply(path: &Path) -> Result<()> {
     let plan: Plan = serde_json::from_slice(&fs::read(path).map_err(|e| e.to_string())?)
         .map_err(|e| e.to_string())?;
     let result: Result<()> = (|| {
-        if work.parent() != Some(plan.target.as_path())
-            || !work
-                .file_name()
-                .unwrap()
-                .to_string_lossy()
-                .starts_with(".ptools-update-")
-        {
+        if !storage::valid_work(&work, &plan.target) {
             return Err("更新工作目录不匹配".into());
         }
         if !allowed_version(&plan.version, env!("CARGO_PKG_VERSION"), plan.repair)? {
@@ -888,8 +887,7 @@ pub fn apply(path: &Path) -> Result<()> {
             .arg(&plan.data)
             .spawn();
     }
-    // Retain one small backup for recovery. Cleanup is deliberately separate from
-    // installation and never recursively removes user data or a running helper.
+    // The restarted host consolidates completed work after this helper exits.
     result
 }
 

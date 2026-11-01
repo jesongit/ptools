@@ -1,0 +1,273 @@
+{
+  "version": "0.3.7",
+  "source_base_commit": "8122a9d59e15eb668eebc747fdff3740e479f5e4",
+  "source_state": "final worktree before release commit",
+  "source_hashes": {
+    "Cargo.toml": "f146e314a1faaa8d16c686f1dfebdcd69c25b602229512fcb808024ca1a59441",
+    "Cargo.lock": "7a4cf5cb6b0f33ad5910ec6165ede83578d6214692ba120f07c182fcb0121ede",
+    "crates/applications/build.rs": "1b4ad39aabc7aa4026395f0c1391b181d1aefb4138a53e9a418be5f53c6a44ea",
+    "crates/applications/Cargo.toml": "417c6588c139b0fab619c0f0987ab83fbd2d6cf5d9af7549528f14139d9d9c23",
+    "crates/desktop/src/ui.rs": "6eb361ccff5ec98c110a1a5c12f072246f553f12fa240ab457f2f0b23b374008",
+    "crates/desktop/src/updater.rs": "663af6b6a6bb8f94a945f297acf5e7667ea1e847d308964f84d70b34298706d6",
+    "crates/desktop/src/updater/storage.rs": "4622e07341d5b75da00054ab7201089a7810d5b0e46c5fbc2607070dff385f98",
+    "plugins/applications/plugin.json": "1d9b58814e831e0db24d73750419c6ce57ded7c951b2d8ca335bd98b34b5987b",
+    "plugins/capture/plugin.json": "c934f238369edf3f968d0f36e8fcffb9596385545b069d00e665ccfc69f5100a",
+    "scripts/verify-plugin-icons.py": "fc316fbbe26bd1b2d9418df125015265ee7a477f97b6655ee30e0caf050e0deb",
+    "scripts/verify-auto-repair.py": "196d3f88fa80748e47c4a468bff064f7d6cea030da7a9d3c479db207cf4cf6ba"
+  },
+  "before_version": "0.3.6",
+  "before_program_sha256": "5d3d11a569fbd44037fb139437dfd78cc688f3ef25b8a8dc8c6a404b25447d5d",
+  "native": {
+    "status": "passed",
+    "version": "0.3.7",
+    "cases": [],
+    "requests": [],
+    "program_sha256": "c7ea8c0c64c10af26ae6c4d40f142f5be4a6190a44860bce8c53b48a3be4671c",
+    "scope": "Real native builds on two physical screens; extracted complete/standalone packages; old installed plugins upgraded in synthetic data; daily run untouched",
+    "resources": {
+      "frames": 10,
+      "image_hashes": [
+        "4485b47b6af6fadb231bf428656edd8dddd62deabb0461dcf750b027ac8a793a",
+        "424e25aff97264280e4f9883930293a704595b75b8e47910c63d8c412556d25b",
+        "7606c040e4591c7efd9137678ffc98398776473e97b6b17f92d035a63d24994e",
+        "9f3374977d3ee0cb6cdd354f3fc7ed2cffc271d88b15fb41775a204cb1fa1464",
+        "75e3fe6d4256712e9a5d6e5a35593b8a1413c255c4a38e779767d721abc9a19c",
+        "8800ff3b98db36f080262c465cf10b520136de1ee6b80d4e584edbc9535f23dc",
+        "098a5048c91a15ae24662c209a66dd522b950cd2a391849eea2036cef6ad5dae",
+        "4ea1bbdcdbaea904dc81ae0f4537fb869b33cb13e35f26e2e5150d00d09df1bd",
+        "7ffa1bb1838b5f2c118a38c8b97c15a2ada9db792ba86cbb56a83073222d5591",
+        "d4f207e8befab1c9b67302b47d00dbf1c471080a0761c06ce4a4a27f54856a14"
+      ],
+      "checked": [
+        {
+          "plugin": "applications",
+          "package": "applications-0.1.7.ptplugin",
+          "program_sha256": "ec03d88f6b6e153c379efff0afee0fc2186e5e5461340d0bbef1ef0cd68c5e1b"
+        },
+        {
+          "plugin": "capture",
+          "package": "capture-0.3.5.ptplugin",
+          "program_sha256": "bbad5967975d0cf1b05838190de9aeb6fbb7cc6dc3ca8f0aad20e882b1232f81"
+        }
+      ]
+    },
+    "before_frames": [
+      {
+        "file": "before-168dpi.png",
+        "dpi": 168,
+        "bounds": [
+          200,
+          1100,
+          1530,
+          1895
+        ],
+        "pid": 28408
+      },
+      {
+        "file": "before-96dpi.png",
+        "dpi": 96,
+        "bounds": [
+          4040,
+          775,
+          4800,
+          1229
+        ],
+        "pid": 28408
+      }
+    ],
+    "plugins": {
+      "applications": "0.1.7",
+      "capture": "0.3.5",
+      "icon-fallback": "1.0.0"
+    },
+    "legacy_cleanup": "two owned legacy workspaces consolidated; one backup; installed plugins/settings retained",
+    "after_frames": [
+      {
+        "file": "plugins-disabled-168dpi.png",
+        "dpi": 168,
+        "bounds": [
+          200,
+          1100,
+          1530,
+          1895
+        ],
+        "pid": 33080
+      },
+      {
+        "file": "plugins-disabled-96dpi.png",
+        "dpi": 96,
+        "bounds": [
+          4040,
+          775,
+          4800,
+          1229
+        ],
+        "pid": 33080
+      },
+      {
+        "file": "plugins-enabled-96dpi.png",
+        "dpi": 96,
+        "bounds": [
+          4040,
+          775,
+          4800,
+          1229
+        ],
+        "pid": 33080
+      },
+      {
+        "file": "plugins-fallback-96dpi.png",
+        "dpi": 96,
+        "bounds": [
+          4040,
+          775,
+          4800,
+          1229
+        ],
+        "pid": 33080
+      },
+      {
+        "file": "search-96dpi.png",
+        "dpi": 96,
+        "bounds": [
+          4040,
+          775,
+          4800,
+          1229
+        ],
+        "pid": 33080
+      }
+    ]
+  },
+  "repair_regression": {
+    "status": "passed",
+    "version": "0.3.7",
+    "cases": [
+      {
+        "name": "bare EXE bootstrap / same version / responsive input",
+        "passed": true,
+        "frame": {
+          "file": "repair-progress-168dpi.png",
+          "dpi": 168,
+          "bounds": [
+            200,
+            1100,
+            1530,
+            1895
+          ],
+          "pid": 26236
+        },
+        "old_pid": 26236,
+        "new_pid": 43128
+      },
+      {
+        "name": "local missing EXE / whole directory / malformed manifest",
+        "passed": true
+      },
+      {
+        "name": "GUI explicit uninstall survives full same-version repair",
+        "passed": true
+      },
+      {
+        "name": "prepared repair waits for open owned tool to close (off-screen fixture)",
+        "passed": true
+      },
+      {
+        "name": "offline keeps UI / backoff / manual retry restores same version",
+        "passed": true,
+        "frame": {
+          "file": "repair-error-96dpi.png",
+          "dpi": 96,
+          "bounds": [
+            4040,
+            775,
+            4800,
+            1229
+          ],
+          "pid": 29332
+        }
+      }
+    ],
+    "requests": [
+      "/latest",
+      "/SHA256SUMS.txt",
+      "/ptools-0.3.7-windows-x64.zip",
+      "/latest",
+      "/SHA256SUMS.txt",
+      "/ptools-0.3.7-windows-x64.zip",
+      "/latest",
+      "/SHA256SUMS.txt",
+      "/ptools-0.3.7-windows-x64.zip",
+      "/latest",
+      "/github",
+      "/latest",
+      "/SHA256SUMS.txt",
+      "/ptools-0.3.7-windows-x64.zip"
+    ],
+    "program_sha256": "c7ea8c0c64c10af26ae6c4d40f142f5be4a6190a44860bce8c53b48a3be4671c",
+    "scope": "Real native program/helper; local simulated Release metadata; actual ZIP download/hash/extraction/restart; synthetic data",
+    "update_storage": "single .ptools/backup; real helper exited; staging removed",
+    "active_probe": {
+      "host_pid": 58920,
+      "history_pid": 56084,
+      "history_hwnd": 21500292,
+      "history_image": "d:\\code\\ptools\\artifacts\\auto-repair-20261101-195834\\active-tool\\private-data\\plugins\\capture\\ptools-capture.exe",
+      "after_host_exit": null,
+      "after_history_visible": 1,
+      "after_history_pid": 56084,
+      "source_restored": false,
+      "hidden_window_waited": true
+    }
+  },
+  "screens": [
+    {
+      "bounds": [
+        0,
+        0,
+        3840,
+        2160
+      ],
+      "work_area": [
+        0,
+        0,
+        3840,
+        2076
+      ]
+    },
+    {
+      "bounds": [
+        3840,
+        535,
+        5760,
+        1615
+      ],
+      "work_area": [
+        3840,
+        535,
+        5760,
+        1567
+      ]
+    }
+  ],
+  "checks": {
+    "passed": 129,
+    "ignored": 5,
+    "clippy": "passed",
+    "package": "passed"
+  },
+  "images": {
+    "before-168dpi.png": "38f118a874274db12c0270de85e617f159d77ba3203f675fe5d82e02b380885b",
+    "before-96dpi.png": "d1406d38c5329d039f7f8af9e066aa21a6c2e55d1227cc23951afee830d16f8f",
+    "plugins-disabled-168dpi.png": "fd4f01568ba38ad6da63af7ed237fde45947f9775ea8af2118ba7af0dee4563a",
+    "plugins-disabled-96dpi.png": "ce11461d3cc34d7420e60280af9ea828cddf396a4f3d90a3ae9619a91e7241a4",
+    "plugins-enabled-96dpi.png": "ca646916edaae19e2c0dbb4288e5459319994ebf2e063e1b219d99a9eeccd10e",
+    "plugins-fallback-96dpi.png": "74b7ba9b7bd06e75e47b37f11cc76ff8f78994a927a175e0c628a925885515a7",
+    "search-96dpi.png": "a8a3ace1727c8e959d6b5946fe6b22c34ce31573f3cafda0078dfd6f3afeb316"
+  },
+  "limits": [
+    "Native tests used synthetic data under artifacts; daily run not launched/updated/cleaned.",
+    "Repair metadata and outages simulated; actual native full ZIP/checksum/helper/restart.",
+    "Public release update acceptance recorded separately after publishing.",
+    "Unknown/linked/in-use update content is preserved; not all historical third-party directory layouts are auto-deleted."
+  ]
+}

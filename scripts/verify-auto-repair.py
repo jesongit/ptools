@@ -265,6 +265,10 @@ try:
         state["delay"] = 0
         assert (data / "plugins/capture/ptools-capture.exe").exists()
         assert "已修复到 " + version in (data / "last-update.txt").read_text(encoding="utf-8")
+        wait(lambda: (folder / ".ptools/backup/old/ptools.exe").exists(), "completed update consolidated after helper exit")
+        assert not list(folder.glob(".ptools-update-*"))
+        assert [path.name for path in (folder / ".ptools").iterdir()] == ["backup"]
+        result["update_storage"] = "single .ptools/backup; real helper exited; staging removed"
         preserved(data, saved)
         result["cases"].append({"name": "bare EXE bootstrap / same version / responsive input", "passed": True, "frame": frame, "old_pid": process.pid, "new_pid": pid_of(new)})
         print("PASS:",result["cases"][-1]["name"],flush=True)

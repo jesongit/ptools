@@ -113,6 +113,7 @@ enum Action {
 struct Row {
     title: String,
     subtitle: String,
+    icon_path: Option<String>,
     #[allow(dead_code)]
     badge: String,
     action: Action,
@@ -903,6 +904,7 @@ fn command(title: &str, subtitle: &str, badge: &str, action: Action) -> Row {
     Row {
         title: title.into(),
         subtitle: subtitle.into(),
+        icon_path: None,
         badge: badge.into(),
         action,
     }
@@ -1099,6 +1101,7 @@ unsafe fn rebuild(hwnd: HWND) {
                     rows.push(Row {
                         title: hit.entry.title.clone(),
                         subtitle: hit.entry.subtitle.clone(),
+                        icon_path: None,
                         badge: entry_badge(&hit.entry).into(),
                         action: Action::Launch(Box::new(hit)),
                     });
@@ -1110,6 +1113,7 @@ unsafe fn rebuild(hwnd: HWND) {
                         rows.push(Row {
                             title: hit.entry.title.clone(),
                             subtitle: "常用应用".into(),
+                            icon_path: None,
                             badge: entry_badge(&hit.entry).into(),
                             action: Action::Launch(Box::new(hit)),
                         });
@@ -1200,7 +1204,7 @@ unsafe fn rebuild(hwnd: HWND) {
                 let id = plugin.manifest.id.clone();
                 let enabled = !(*s).settings.disabled_plugins.contains(&id);
                 let count = (*s).cache.plugins.get(&id).map_or(0, Vec::len);
-                let row = command(
+                let mut row = command(
                     &plugin.manifest.name,
                     &format!(
                         "{} · {} · {} 个入口",
@@ -1211,6 +1215,19 @@ unsafe fn rebuild(hwnd: HWND) {
                     "插件",
                     Action::Detail(id),
                 );
+                // Resolve once while rebuilding, never read manifests during painting.
+                if matches!(
+                    plugin.manifest.runtime,
+                    Runtime::Executable | Runtime::Interactive
+                ) {
+                    row.icon_path = plugin.manifest.executable.as_ref().map(|executable| {
+                        plugin
+                            .directory
+                            .join(executable)
+                            .to_string_lossy()
+                            .into_owned()
+                    });
+                }
                 if query.is_empty() || row.title.to_lowercase().contains(&query) {
                     rows.push(row);
                 }
@@ -2200,25 +2217,39 @@ unsafe fn draw_text(dc: HDC, text: &str, mut rect: RECT, font: HFONT, rgb: u32, 
 }
 
 unsafe fn app_icon(hwnd: HWND, s: *mut State, row: &Row) -> HICON {
-    let Action::Launch(entry) = &row.action else {
+    let path = if let Some(path) = &row.icon_path {
+        path.clone()
+    } else if let Action::Launch(entry) = &row.action {
+        match &entry.entry.target {
+            Target::Path { path } => path.clone(),
+            Target::System { id } => {
+                let Some(command) = system_command(id) else {
+                    return null_mut();
+                };
+                if !matches!(command.location, SystemLocation::File(_)) {
+                    return null_mut();
+                }
+                let Ok(path) = command.resolve() else {
+                    return null_mut();
+                };
+                path
+            }
+            _ => return null_mut(),
+        }
+    } else {
         return null_mut();
     };
-    let path = match &entry.entry.target {
-        Target::Path { path } => path.clone(),
-        Target::System { id } => {
-            let Some(command) = system_command(id) else {
-                return null_mut();
-            };
-            if !matches!(command.location, SystemLocation::File(_)) {
-                return null_mut();
-            }
-            let Ok(path) = command.resolve() else {
-                return null_mut();
-            };
-            path
-        }
-        _ => return null_mut(),
-    };
+    // current_exe/portable paths can use the extended local namespace. They
+    // are local files, while extended UNC paths must still avoid Shell queries.
+    let path = path
+        .strip_prefix("\\\\?\\")
+        .filter(|value| {
+            !value
+                .get(..4)
+                .is_some_and(|prefix| prefix.eq_ignore_ascii_case("UNC\\"))
+        })
+        .unwrap_or(&path)
+        .to_owned();
     if let Some(icon) = (*s).icons.get(&path) {
         return *icon;
     }
@@ -3283,6 +3314,12 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM
                 && now().saturating_sub((*s).repair_last_probe) >= 30
                 && now().saturating_sub((*s).repair_last_try) >= crate::repair::RETRY_SECONDS
             {
+                if let Ok(exe) = std::env::current_exe()
+                    && let Some(target) = exe.parent()
+                {
+                    let target = target.to_owned();
+                    std::thread::spawn(move || crate::updater::cleanup(&target));
+                }
                 (*s).repair_last_probe = now();
                 if let Ok(exe) = std::env::current_exe()
                     && let Some(dir) = exe.parent()
