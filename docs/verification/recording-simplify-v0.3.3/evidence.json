@@ -178,5 +178,42 @@
     "Tool ROI checks count complete separated swatches and selected icon or explicit native focus outline; not an entire-window no-flicker claim",
     "Primary full image/annotation checks at 168 DPI, secondary at 96 DPI; recovery opens on primary 168 DPI",
     "Other Windows/hardware, long recordings, human microphone listening and full Pinyin candidate interaction not rerun"
-  ]
+  ],
+  "delivery": {
+    "status": "published_and_updated_via_running_gui",
+    "source_commit": "85bf1c7d18d9b80460e1450373e2eadca93ed712",
+    "release": "http://192.168.31.10:13000/posase/ptools/releases/tag/v0.3.3",
+    "runtime_binaries": [
+      {
+        "path": "D:\\code\\ptools\\run\\ptools.exe",
+        "version": "0.3.3",
+        "sha256": "72ED776C3CD4B14ECF5BC6448509F5971DADDEBEBD7398CA118ED6E5CA0250E3"
+      },
+      {
+        "path": "D:\\code\\ptools\\run\\data\\plugins\\capture\\ptools-capture.exe",
+        "version": "0.3.3",
+        "sha256": "AEF83D467EB78693CF557CD9B0C55480129BC47F7704477E9E2F6D71D66A8793"
+      }
+    ],
+    "protected_files_unchanged": 220,
+    "history_count": 95,
+    "png_count": 190,
+    "daily_report": "artifacts/recording-20261101-114436",
+    "runtime_processes": [
+      {
+        "ProcessId": 40172,
+        "ParentProcessId": 56552,
+        "ExecutablePath": "D:\\code\\ptools\\run\\ptools.exe",
+        "CommandLine": "\"\\\\?\\D:\\code\\ptools\\run\\ptools.exe\" --hidden --data-dir D:\\code\\ptools\\run\\data"
+      },
+      {
+        "ProcessId": 18916,
+        "ParentProcessId": 40172,
+        "ExecutablePath": "D:\\code\\ptools\\run\\data\\plugins\\capture\\ptools-capture.exe",
+        "CommandLine": "\"D:\\code\\ptools\\run\\data\\plugins\\capture\\ptools-capture.exe\" --interactive"
+      }
+    ],
+    "startup": "\"D:\\code\\ptools\\run\\ptools.exe\" --hidden --data-dir \"D:\\code\\ptools\\run\\data\"",
+    "portable_flag": true
+  }
 }
