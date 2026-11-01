@@ -1,0 +1,87 @@
+{
+  "status": "passed",
+  "version": "0.3.9",
+  "cases": [],
+  "requests": [],
+  "program_sha256": "c51d9a93dfe45a147b130e8f57b68582327774fd3c786ae1fd8b3e1993703a16",
+  "scope": "Final native builds; private synthetic 89-item 4K fixture; first usable UI and asynchronous preview measured separately; warm filesystem cache; hardware and actual daily-history acceptance not claimed",
+  "fixture": {
+    "records": 89,
+    "pixels": [
+      3840,
+      2160
+    ],
+    "png_bytes": 34544107,
+    "kind": "synthetic RGB noise; hardlinked identical PNGs; warm filesystem cache; no daily history read/copy"
+  },
+  "measurements": {
+    "before": {
+      "sha256": "6a8cfd1dc52ddeb6e7745c7cecf0d4b3a8dcc028ca8fe3f5db0d7269e98b97dc",
+      "samples": [
+        {
+          "controls_visible_ms": 173.2,
+          "initial_ui_responsive_ms": 561.4,
+          "preview_ready_ms": null,
+          "ping_max_ms": 34.7
+        },
+        {
+          "controls_visible_ms": 168.9,
+          "initial_ui_responsive_ms": 481.6,
+          "preview_ready_ms": null,
+          "ping_max_ms": 61.5
+        },
+        {
+          "controls_visible_ms": 283.0,
+          "initial_ui_responsive_ms": 472.7,
+          "preview_ready_ms": null,
+          "ping_max_ms": 56.0
+        }
+      ]
+    },
+    "after": {
+      "sha256": "0b5eda1c8ce95fbd5bdf96504b8ed1ba638ba73448c255a31655f8a82022ef21",
+      "samples": [
+        {
+          "controls_visible_ms": 193.9,
+          "initial_ui_responsive_ms": 383.9,
+          "preview_ready_ms": 627.1,
+          "ping_max_ms": 0.6
+        },
+        {
+          "controls_visible_ms": 147.5,
+          "initial_ui_responsive_ms": 252.6,
+          "preview_ready_ms": 595.6,
+          "ping_max_ms": 0.2
+        },
+        {
+          "controls_visible_ms": 137.8,
+          "initial_ui_responsive_ms": 234.3,
+          "preview_ready_ms": 577.8,
+          "ping_max_ms": 0.2
+        }
+      ]
+    }
+  },
+  "before_frame": {
+    "file": "before-history-96dpi.png",
+    "dpi": 96,
+    "bounds": [
+      4040,
+      775,
+      4930,
+      1355
+    ],
+    "pid": 48736
+  },
+  "after_frame": {
+    "file": "after-history-96dpi.png",
+    "dpi": 96,
+    "bounds": [
+      4040,
+      775,
+      4930,
+      1355
+    ],
+    "pid": 18960
+  }
+}

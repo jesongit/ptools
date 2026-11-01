@@ -1,5 +1,7 @@
 # 当前验证基准与证据索引
 
+0.3.9 截图内快捷键、F1 录入、主窗口拖动及历史打开性能见 [专项验收](verification/local-shortcuts-v0.3.9/README.md)。仅发布，不更新 run。
+
 0.3.8 快捷键设置、整屏历史回溯及双屏原生验证见 [专项验收](verification/history-replay-v0.3.8/README.md)。本次不更新 run，不登记新视觉基准。
 
 0.3.1 直接框选、录制侧栏与紧凑编辑页见 [界面修正验收](http://192.168.31.10:13000/posase/ptools/src/branch/main/docs/verification/recording-compact-20261101.md)。总体已确认视觉基准仍为 0.2.6。

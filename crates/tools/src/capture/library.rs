@@ -1,6 +1,6 @@
 //! History keeps its image files and JSON index; OCR text is a separate local cache.
 use super::*;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::sync::mpsc::Sender;
 use std::sync::{
     Arc,
@@ -47,6 +47,11 @@ pub(super) struct Library {
     query: String,
     selected: Option<String>,
     preview: Option<RgbaImage>,
+    media_sender: Sender<(crate::history::HistoryItem, bool)>,
+    media_receiver: Receiver<(String, bool, Result<RgbaImage>)>,
+    thumbnails: HashMap<String, Option<RgbaImage>>,
+    thumbnail_order: VecDeque<String>,
+    thumbnail_pending: HashSet<String>,
     sender: Sender<Vec<crate::history::HistoryItem>>,
     receiver: Receiver<(String, Result<String>)>,
     cancelled: Arc<AtomicBool>,
@@ -192,6 +197,46 @@ pub(super) unsafe fn open(state: &mut App) -> Result<()> {
         }
         windows_sys::Win32::System::Com::CoUninitialize();
     });
+    // Disk access, PNG decoding and preview resizing never run inside paint/select.
+    let (media_sender, media_tasks) = mpsc::channel::<(crate::history::HistoryItem, bool)>();
+    let (media_results, media_receiver) = mpsc::channel();
+    let media_root = state.root.clone();
+    let media_stop = cancelled.clone();
+    std::thread::spawn(move || {
+        let mut pending = VecDeque::new();
+        while !media_stop.load(Ordering::Relaxed) {
+            let Some(mut task) = pending.pop_front().or_else(|| {
+                media_tasks
+                    .recv_timeout(std::time::Duration::from_millis(100))
+                    .ok()
+            }) else {
+                continue;
+            };
+            while let Ok(next) = media_tasks.try_recv() {
+                if !next.1 {
+                    if task.1 {
+                        pending.push_back(task);
+                    }
+                    task = next;
+                    pending.retain(|task: &(crate::history::HistoryItem, bool)| task.1);
+                } else {
+                    pending.push_back(next);
+                }
+            }
+            let (item, thumbnail) = task;
+            let result = History::new(&media_root, days)
+                .and_then(|store| store.load_item(&item, thumbnail))
+                .map(|image| {
+                    let bounds = if thumbnail { (240, 160) } else { (1280, 1280) };
+                    image::DynamicImage::ImageRgba8(image)
+                        .thumbnail(bounds.0, bounds.1)
+                        .to_rgba8()
+                });
+            if media_results.send((item.id, thumbnail, result)).is_err() {
+                break;
+            }
+        }
+    });
     let filter = child(
         hwnd,
         "EDIT",
@@ -275,6 +320,11 @@ pub(super) unsafe fn open(state: &mut App) -> Result<()> {
         query: String::new(),
         selected: None,
         preview: None,
+        media_sender,
+        media_receiver,
+        thumbnails: HashMap::new(),
+        thumbnail_order: VecDeque::new(),
+        thumbnail_pending: HashSet::new(),
         sender,
         receiver,
         cancelled,
@@ -420,7 +470,9 @@ unsafe fn select(hwnd: HWND) {
         })
         .as_ptr(),
     );
-    lib.selected = item.as_ref().map(|i| i.id.clone());
+    let next_selected = item.as_ref().map(|i| i.id.clone());
+    let changed = lib.selected != next_selected;
+    lib.selected = next_selected;
     EnableWindow(
         lib.buttons[7],
         i32::from(
@@ -431,12 +483,15 @@ unsafe fn select(hwnd: HWND) {
                 }),
         ),
     );
-    lib.preview = item.as_ref().and_then(|i| {
-        History::new(&(*data.app).root, (*data.app).settings.history_days)
-            .ok()?
-            .load_item(i, false)
-            .ok()
-    });
+    if changed {
+        lib.preview = item
+            .as_ref()
+            .and_then(|i| lib.thumbnails.get(&i.id))
+            .and_then(|image| image.clone());
+        if let Some(item) = &item {
+            let _ = lib.media_sender.send((item.clone(), false));
+        }
+    }
     let content = match item.as_ref() {
         None => "没有选中图片".into(),
         Some(item) => {
@@ -571,6 +626,16 @@ unsafe extern "system" fn control_proc(
 pub(super) unsafe fn message(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> Option<LRESULT> {
     let data = &mut *view(hwnd);
     data.library.as_ref()?;
+    if msg == WM_APP + 26 {
+        let lib = data.library.as_ref().unwrap();
+        let _ = write_json(
+            &(*data.app).root.join(".history-diagnostics.json"),
+            &serde_json::json!({
+                "count":data.history.len(),"preview_size":lib.preview.as_ref().map(|image|[image.width(),image.height()]),"thumbnails":lib.thumbnails.len()
+            }),
+        );
+        return Some(0);
+    }
     match msg {
         WM_PAINT | WM_PRINTCLIENT => {
             let mut ps = PAINTSTRUCT::default();
@@ -841,24 +906,29 @@ pub(super) unsafe fn message(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> Opti
                         theme::BORDER
                     }),
                 );
-                if let Ok(store) =
-                    History::new(&(*data.app).root, (*data.app).settings.history_days)
-                    && let Ok(image) = store.load_item(h, true)
                 {
-                    let ratio = (s(78) as f64 / image.width() as f64)
-                        .min(s(62) as f64 / image.height() as f64);
-                    let w = (image.width() as f64 * ratio) as i32;
-                    let height = (image.height() as f64 * ratio) as i32;
-                    draw_image(
-                        item.hDC,
-                        &image,
-                        [
-                            r.left + s(8) + (s(78) - w) / 2,
-                            r.top + (r.bottom - r.top - height) / 2,
-                            w,
-                            height,
-                        ],
-                    );
+                    let lib = data.library.as_mut().unwrap();
+                    if !lib.thumbnails.contains_key(&h.id)
+                        && lib.thumbnail_pending.insert(h.id.clone())
+                    {
+                        let _ = lib.media_sender.send((h.clone(), true));
+                    }
+                    if let Some(Some(image)) = lib.thumbnails.get(&h.id) {
+                        let ratio = (s(78) as f64 / image.width() as f64)
+                            .min(s(62) as f64 / image.height() as f64);
+                        let w = (image.width() as f64 * ratio) as i32;
+                        let height = (image.height() as f64 * ratio) as i32;
+                        draw_image(
+                            item.hDC,
+                            image,
+                            [
+                                r.left + s(8) + (s(78) - w) / 2,
+                                r.top + (r.bottom - r.top - height) / 2,
+                                w,
+                                height,
+                            ],
+                        );
+                    }
                 }
                 let badge = RECT {
                     left: r.right - s(66),
@@ -947,6 +1017,33 @@ pub(super) unsafe fn message(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> Opti
             Some(0)
         }
         WM_TIMER if w == POLL => {
+            let lib = data.library.as_mut().unwrap();
+            let mut media_changed = false;
+            while let Ok((id, thumbnail, result)) = lib.media_receiver.try_recv() {
+                if thumbnail {
+                    lib.thumbnail_pending.remove(&id);
+                    if lib.all.iter().any(|item| item.id == id) {
+                        if lib.thumbnail_order.len() >= 64
+                            && let Some(old) = lib.thumbnail_order.pop_front()
+                        {
+                            lib.thumbnails.remove(&old);
+                        }
+                        lib.thumbnail_order.push_back(id.clone());
+                        lib.thumbnails.insert(id, result.ok());
+                        media_changed = true;
+                    }
+                } else if lib.selected.as_deref() == Some(id.as_str()) {
+                    match result {
+                        Ok(image) => lib.preview = Some(image),
+                        Err(error) => lib.status = format!("预览不可用：{error}"),
+                    };
+                    media_changed = true;
+                }
+            }
+            if media_changed {
+                InvalidateRect(data.list, null(), 0);
+                InvalidateRect(hwnd, null(), 0);
+            }
             let item = selected(data);
             let available = selected_ids(data).len() == 1
                 && item.as_ref().is_some_and(|item| {
@@ -1003,7 +1100,11 @@ pub(super) unsafe fn message(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> Opti
                 if lib.pending == 0 {
                     lib.indexing = false;
                 }
-                refresh(hwnd, true);
+                if lib.query.is_empty() {
+                    select(hwnd);
+                } else {
+                    refresh(hwnd, true);
+                }
             }
             Some(0)
         }

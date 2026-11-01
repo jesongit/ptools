@@ -1,0 +1,25 @@
+{
+  "checked_at": "2026-11-01T23:43:48.8543757+08:00",
+  "agent_updated_run": false,
+  "policy": "Read only; do not install v0.3.9 or restart/clean daily instance",
+  "main_sha256": "2845da73fd410fa778fcc9e37ca7f2bb71ee4c77372949e16ca5f05521b997b0",
+  "file_version": "0.3.8",
+  "portable": true,
+  "data_directory": true,
+  "startup": "\"D:\\code\\ptools\\run\\ptools.exe\" --hidden --data-dir \"D:\\code\\ptools\\run\\data\"",
+  "processes": [
+    {
+      "ProcessId": 49240,
+      "ParentProcessId": 30888,
+      "ExecutablePath": "D:\\code\\ptools\\run\\ptools.exe",
+      "CreationDate": "2026-11-01T22:53:56.613245+08:00"
+    },
+    {
+      "ProcessId": 54992,
+      "ParentProcessId": 49240,
+      "ExecutablePath": "D:\\code\\ptools\\run\\data\\plugins\\capture\\ptools-capture.exe",
+      "CreationDate": "2026-11-01T22:53:56.854601+08:00"
+    }
+  ],
+  "observation": "Daily instance changed to v0.3.8 at 22:53 during ongoing work; no run update command was issued by this task."
+}

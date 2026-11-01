@@ -1,0 +1,112 @@
+{
+  "version": "0.3.9",
+  "capture": "0.3.7",
+  "applications": "0.1.7",
+  "base_commit": "38a17d316419c5ce88a86e910a46d3a565f45bc0",
+  "source_state": "Final native builds; working tree before release commit; code and script hashes below",
+  "source_sha256": {
+    "Cargo.lock": "8467d668d947e288363d123bdabc84139f0649b4c5ff0cfa998946793b2fd815",
+    "Cargo.toml": "5ae8d2df2889de6783214b0ae85d7175aa177cd7c3e5eb33ff769c81c1219ad0",
+    "PRODUCT.md": "757ef016df89a7f950445374924b2659680e32321a779bf48aa108421bc8dba6",
+    "README.md": "1fe10022fd2c53d885ac296854d8f0637793713f247f1ce7967d72375e47c5cb",
+    "THIRD_PARTY_NOTICES.txt": "e5ccdd27ed4683c7036c555759b0c6e53b26e707eb6d8415ec3756789868b0e6",
+    "crates/core/src/lib.rs": "72f4633173a72b2ce225f951b65494c35f26e5d347243f7e8aa27f35d9dd340b",
+    "crates/desktop/src/interactive.rs": "86fabb9f047431f2068ba6493cb440b9388f5c1c5cfd77b226d39998b32e271c",
+    "crates/desktop/src/ui.rs": "545b869f9f1c81eafb9e815703e6a17b905c3aebf1b7f5d623f400460f117c7b",
+    "crates/desktop/src/ui/modern.rs": "809a61aba2be0b44a08bd391f33a4ab5bc7d62959efc10555f1a20a607fb7c35",
+    "crates/tools/src/capture.rs": "93f04a91fae56e616271dbdcbf409e7e74b6f478226ea679a592cc5597acd064",
+    "crates/tools/src/capture/library.rs": "17f9433c25df58d22ef7ba27cdce6493bf9c73b720b43c2d3b4c9f3004f1ddfe",
+    "crates/tools/src/capture/replay.rs": "d58aea8b1ab9a5e9939e817268ccb1f0b73cbf6a0d1fa470eae5c7ce8aa2705c",
+    "docs/native-tools.md": "19f70eb2e2f78ec4982a336f5fd6a306353c5d580b29cb6a3a7a8c1d9c98df47",
+    "docs/plugin-development.md": "b12d9bfe44175113762fc1014c7089ff46698edb712c41f8f5f05f1ee7719ec6",
+    "plugins/capture/plugin.json": "46f0d1d1db06e7b9df7f7141a4524532bb6002660840a7df1a7d1b9bbc1bb142",
+    "scripts/verify-history-replay.py": "1530ac4bb31dff0c519a44d8a31416bb7a6945bf7cceeaa2ac36b9eca52fa0ad",
+    "scripts/verify-hotkey-settings.py": "680046cb4e2b2f19ca14bf5b12bbdf352f4552a6fc99b4937a95713e7c5e1fdd",
+    "crates/core/src/capture_keys.rs": "127f0dd061395671036fefe7f51f757a597ad42caaf5d60952a320d7a1832d05",
+    "scripts/verify-history-open.py": "477c9556dcfbcffa029e049fdc5d7630da892f39181cc0122eebf3dd76c119a0"
+  },
+  "program_sha256": "f9d10b1a0620993d00d3b9c70c72c8dbe1988c8443cba2840d30a7324a156faf",
+  "capture_sha256": "0b5eda1c8ce95fbd5bdf96504b8ed1ba638ba73448c255a31655f8a82022ef21",
+  "baseline": "ptools 0.2.6 / capture 0.2.5; no new baseline",
+  "monitors": [
+    {
+      "device": "\\\\.\\DISPLAY1",
+      "bounds": [
+        0,
+        0,
+        3840,
+        2160
+      ],
+      "work_area": [
+        0,
+        0,
+        3840,
+        2076
+      ],
+      "dpi": [
+        168,
+        168
+      ]
+    },
+    {
+      "device": "\\\\.\\DISPLAY2",
+      "bounds": [
+        3840,
+        535,
+        5760,
+        1615
+      ],
+      "work_area": [
+        3840,
+        535,
+        5760,
+        1567
+      ],
+      "dpi": [
+        96,
+        96
+      ]
+    }
+  ],
+  "automated": {
+    "passed": 133,
+    "ignored": 5,
+    "clippy": "passed",
+    "package_log": "artifacts/local-shortcuts-package.log"
+  },
+  "native_report_locations": {
+    "hotkeys": "artifacts/hotkey-settings-20261101-233633",
+    "replay-default": "artifacts/history-replay-20261101-232722",
+    "replay-custom": "artifacts/history-replay-20261101-232737",
+    "history-open": "artifacts/history-open-20261101-232751"
+  },
+  "scope_notes": [
+    "Hotkey report tests final host. Replay/performance reports test standalone capture; their capture hashes match final release. A host hash in standalone reports is contextual only.",
+    "F1 uses injected Windows key events through actual WH_KEYBOARD_LL then real global registration and WM_HOTKEY capture launch; hardware Fn row not claimed.",
+    "Two physical screens at 168/96 DPI; actual drag measured on 96 DPI.",
+    "Synthetic 89-item 4K fixture, three opens per build, warm filesystem cache. No daily images copied, no daily history benchmark.",
+    "Existing HDR/recording suite and full physical keyboard matrix not rerun.",
+    "No run update/restart/cleanup."
+  ],
+  "frame_sha256": {
+    "history-open-after-history-96dpi.png": "58a3bc62298a6a59bd303276092230d91eee306e8ac10e937e3b39c0cd0e6536",
+    "history-open-before-history-96dpi.png": "fad3d36b7a160d194859fd3da6d6678e14d11fa5ec9fa46bf52cb70f7e52a77f",
+    "hotkeys-before-168dpi.png": "617d3f5abec9464da7d5086e8c12a2c60733d34bb3c6b2bb0bd1bd360b6e7d95",
+    "hotkeys-before-96dpi.png": "8bff74a0fd8e8a5076b918bd78c6c13f8c74971809e57642f5a7e8ead3e3d8fc",
+    "hotkeys-global-f1-96dpi.png": "39867be77107f4277f000393a850888b58e421370801cae9ed1b38f454357c23",
+    "hotkeys-hotkeys-bound-96dpi.png": "558c7190b23b0666f54e12c81b28f1843c849110002cba8d30f5308eb80c2a40",
+    "hotkeys-hotkeys-changing-96dpi.png": "1ba43c1766cba9bef2e04a9274672c2e50db7f889babe01ea67c03765cf59738",
+    "hotkeys-hotkeys-default-168dpi.png": "38bd3895decf55e95b861f3cc81595197bec6355d103f246f41c3d001bdce1b9",
+    "hotkeys-hotkeys-unbound-168dpi.png": "77b3f0bff84a043561f2b68528686ec4f18132bc0979c055027193d73cfad196",
+    "hotkeys-hotkeys-unbound-96dpi.png": "376622e142199ac35b6d42390f8fd0914bbe2a8f044ba90765d6b45e91f4e629",
+    "hotkeys-local-customized-96dpi.png": "1d779ca5e68b892e2e67e6b00f8ebaf67875d3f8bcfb67793fbd5d5e962983ca",
+    "hotkeys-local-default-168dpi.png": "f80dcceb6fc89aad465e70faf144a8ad44a04006d0bfeb2dbef4377f84beb2a8",
+    "hotkeys-local-default-96dpi.png": "b67c59399696c3f4932e124ac1d27025af7192639af9ec04213d42b6ca80be52",
+    "replay-custom-before-history-168dpi.png": "c8fbc82bd3bfd32b5a9de69cca52fa47fcdac4797afdeb78a4f0f564d3c722ac",
+    "replay-custom-before-history-96dpi.png": "0b97f9cce4d2e1496b8a00d3592dc1345ff9dfadaeaa3f326771bb0e1b27c6d9",
+    "replay-custom-history-legacy-96dpi.png": "0d47e544bf3fd5b598ed6917d94f4d859bf1985a08c477fa072d88afa795e580",
+    "replay-custom-history-replay-168dpi.png": "3f08bd0662829bf55a42e51f69dd300030990c1874d75afe96e32d8190900331",
+    "replay-custom-history-replay-96dpi.png": "47710efb6c48574e3c6fd14c380023fa9e3337337273fb88d8ab80c4ca8a61bc",
+    "replay-custom-replay-fullscreen.png": "668907012c9baf3d61f8ba259d432b065793788b8512b873880e73288acf8f3d"
+  }
+}

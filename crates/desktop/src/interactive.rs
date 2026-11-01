@@ -252,6 +252,9 @@ pub fn hotkey(value: &str) -> Option<(u32, u32)> {
             "shift" => modifiers |= 4,
             "win" => modifiers |= 8,
             "space" if key.is_none() => key = Some(32),
+            _ if key.is_none() && ptools_core::capture_keys::function_key(part).is_some() => {
+                key = ptools_core::capture_keys::function_key(part);
+            }
             _ => {
                 if key.is_none() && part.len() == 1 && part.as_bytes()[0].is_ascii_alphanumeric() {
                     key = Some(part.as_bytes()[0].to_ascii_uppercase() as u32);
@@ -261,7 +264,7 @@ pub fn hotkey(value: &str) -> Option<(u32, u32)> {
             }
         }
     }
-    if modifiers == 0 {
+    if modifiers == 0 && !key.is_some_and(|key| (0x70..=0x87).contains(&key)) {
         None
     } else {
         key.map(|key| (modifiers | 0x4000, key))
@@ -272,8 +275,14 @@ pub fn hotkey(value: &str) -> Option<(u32, u32)> {
 mod tests {
     use super::*;
     #[test]
-    fn hotkeys_reject_multiple_primary_keys_and_require_modifiers() {
+    fn hotkeys_require_modifiers_except_function_keys_and_reject_multiple_primary_keys() {
         assert_eq!(hotkey("Ctrl+1"), Some((0x4002, 49)));
+        assert_eq!(hotkey("F1"), Some((0x4000, 0x70)));
+        assert_eq!(hotkey("Ctrl+F1"), Some((0x4002, 0x70)));
+        assert_eq!(hotkey("Alt+Shift+F24"), Some((0x4005, 0x87)));
+        for invalid in ["F0", "F25", "F1+F2"] {
+            assert!(hotkey(invalid).is_none());
+        }
         assert_eq!(hotkey("Alt+Shift+Space"), Some((0x4005, 32)));
         for invalid in ["Ctrl+A+B", "Ctrl+Space+A", "Ctrl", "A", "Ctrl+unknown"] {
             assert!(hotkey(invalid).is_none(), "{invalid}");

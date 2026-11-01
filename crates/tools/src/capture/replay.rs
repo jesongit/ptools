@@ -288,13 +288,21 @@ pub(super) unsafe fn draw(hwnd: HWND, dc: HDC, data: &View) {
     let Some(cursor) = data.replay.as_ref() else {
         return;
     };
-    let label = match cursor.position {
-        Some(p) => format!(
-            "历史截图 {} · , 上一张 · . 下一张",
-            library::local_time(cursor.items[p].created)
-        ),
-        None => "本次截图 · , 回溯上一张".into(),
+    let keys = if data.app.is_null() {
+        ptools_core::capture_keys::CaptureKeys::default()
+    } else {
+        (*data.app).settings.replay_keys.clone()
     };
+    let mut label = match cursor.position {
+        Some(p) => format!("历史截图 {}", library::local_time(cursor.items[p].created)),
+        None => "本次截图".into(),
+    };
+    if !keys.previous.is_empty() {
+        label.push_str(&format!(" · {} 上一张", keys.previous));
+    }
+    if cursor.position.is_some() && !keys.next.is_empty() {
+        label.push_str(&format!(" · {} 下一张", keys.next));
+    }
     let mut point = POINT::default();
     GetCursorPos(&mut point);
     let monitor = MonitorFromPoint(point, MONITOR_DEFAULTTONEAREST);
@@ -337,9 +345,52 @@ pub(super) unsafe fn draw(hwnd: HWND, dc: HDC, data: &View) {
     SelectObject(dc, old);
 }
 
+pub(super) unsafe fn key_direction(
+    data: &View,
+    mods: u32,
+    key: u32,
+    repeated: bool,
+) -> Option<bool> {
+    if repeated
+        || data.screen.is_none()
+        || data.long.is_some()
+        || data.text_editor.is_some()
+        || !data.record_region.is_null()
+    {
+        return None;
+    }
+    if data.app.is_null() {
+        ptools_core::capture_keys::CaptureKeys::default().direction(mods, key)
+    } else {
+        (*data.app).settings.replay_keys.direction(mods, key)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn replay_keys_are_limited_to_the_screenshot_canvas() {
+        unsafe {
+            let mut data = empty_view(RgbaImage::new(4, 4));
+            assert_eq!(key_direction(&data, 0, 0xbc, false), None); // pin
+            data.screen = Some(RECT {
+                left: 0,
+                top: 0,
+                right: 4,
+                bottom: 4,
+            });
+            assert_eq!(key_direction(&data, 0, 0xbc, false), Some(true));
+            assert_eq!(key_direction(&data, 0, 0xbe, false), Some(false));
+            assert_eq!(key_direction(&data, 0, 0xbc, true), None);
+            assert_eq!(key_direction(&data, 2, 0xbc, false), None);
+            data.text_editor = Some(zeroed());
+            assert_eq!(key_direction(&data, 0, 0xbc, false), None);
+            data.text_editor = None;
+            data.record_region = 1usize as HWND;
+            assert_eq!(key_direction(&data, 0, 0xbc, false), None);
+        }
+    }
     #[test]
     fn state_restores_editable_marks_redo_and_rejects_invalid_geometry() {
         unsafe {

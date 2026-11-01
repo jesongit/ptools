@@ -2,9 +2,10 @@
 // Raw-pointer field borrows must be explicit under dangerous_implicit_autorefs.
 #![allow(clippy::needless_borrow)]
 use super::*;
-use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 
 const WM_RECORD: u32 = WM_APP + 45;
+static RECORD_LOCAL: AtomicBool = AtomicBool::new(false);
 static RECORD_WINDOW: AtomicUsize = AtomicUsize::new(0);
 static RECORD_MODIFIERS: AtomicU32 = AtomicU32::new(0);
 unsafe extern "system" fn record_hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
@@ -30,6 +31,8 @@ unsafe extern "system" fn record_hook(code: i32, w: WPARAM, l: LPARAM) -> LRESUL
             let mods = RECORD_MODIFIERS.load(Ordering::Relaxed);
             if [VK_ESCAPE as u32, VK_BACK as u32].contains(&vk)
                 || mods != 0 && ((0x30..=0x5A).contains(&vk) || vk == VK_SPACE as u32)
+                || (0x70..=0x87).contains(&vk)
+                || RECORD_LOCAL.load(Ordering::Relaxed) && [0xbc, 0xbe].contains(&vk)
             {
                 PostMessageW(hwnd, WM_RECORD, vk as usize, mods as isize);
             }
@@ -47,6 +50,7 @@ pub(super) enum HotkeyTarget {
     Search,
     Command,
     Plugin(String, String),
+    CaptureLocal(String),
 }
 #[derive(Clone, Copy)]
 enum Operation {
@@ -333,7 +337,7 @@ pub(super) unsafe fn sync(hwnd: HWND) {
         y = (rc.bottom as f64 / (*s).scale).round() as i32 - 83;
     }
     if recording {
-        details="请直接按下新的组合键\n\n按下后立即生效，无需另点保存\nEsc 取消，保留当前设置\n发生冲突时不会覆盖原快捷键".into();
+        details="请直接按下新快捷键（如 F1、Ctrl+1）\n\n按下后立即生效，无需另点保存\nEsc 取消，保留当前设置\n发生冲突时不会覆盖原快捷键".into();
         actions.push((Operation::CancelHotkey, "取消修改\tEsc"));
     } else if calc {
         actions = vec![
@@ -422,7 +426,7 @@ pub(super) unsafe fn sync(hwnd: HWND) {
                 });
             }
         } else if matches!(row.action,Action::RecordHotkey(ref target) if !matches!(target,HotkeyTarget::Search))
-            && row.subtitle.contains('+')
+            && binding_set(&row.subtitle)
         {
             actions.push((Operation::Disable, "清除\t"));
         }
@@ -697,8 +701,14 @@ pub(super) fn grouped(value: &str) -> String {
     }
     out
 }
+pub(super) fn binding_set(value: &str) -> bool {
+    let binding = value.split('·').next().unwrap_or("").trim();
+    crate::interactive::hotkey(binding).is_some()
+        || ptools_core::capture_keys::parse(binding).is_some()
+}
 fn hotkey_scope(row: &Row) -> &str {
     match &row.action {
+        Action::RecordHotkey(HotkeyTarget::CaptureLocal(_)) => "仅截图画布内 · 文字输入时不触发",
         Action::RecordHotkey(HotkeyTarget::Search) => "全局呼出主输入框",
         Action::RecordHotkey(HotkeyTarget::Command) => "直接进入命令模式面板",
         Action::RecordHotkey(HotkeyTarget::Plugin(plugin, action)) if plugin == "capture" => {
@@ -722,7 +732,11 @@ unsafe fn keycaps(hwnd: HWND, dc: HDC, binding: &str, area: RECT) {
         text(
             hwnd,
             dc,
-            binding,
+            match binding {
+                "," => "逗号  ,",
+                "." => "句号  .",
+                _ => binding,
+            },
             area,
             14,
             500,
@@ -1144,7 +1158,14 @@ pub(super) unsafe fn paint(hwnd: HWND, printed: Option<HDC>) {
                 text(
                     hwnd,
                     dc,
-                    "当前快捷键（全局）",
+                    if matches!(
+                        row.action,
+                        Action::RecordHotkey(HotkeyTarget::CaptureLocal(_))
+                    ) {
+                        "当前快捷键（截图内）"
+                    } else {
+                        "当前快捷键（全局）"
+                    },
                     r(sx + 34, 162, sw as i32 - 68, 18),
                     11,
                     500,
@@ -1159,7 +1180,7 @@ pub(super) unsafe fn paint(hwnd: HWND, printed: Option<HDC>) {
                     Some(theme::BORDER),
                 );
                 let binding = if (*s).modern.recording.is_some() {
-                    "请按组合键…"
+                    "请按快捷键…"
                 } else {
                     row.subtitle.split('·').next().unwrap_or("未设置").trim()
                 };
@@ -1167,7 +1188,7 @@ pub(super) unsafe fn paint(hwnd: HWND, printed: Option<HDC>) {
                 text(
                     hwnd,
                     dc,
-                    "点击组合键或“修改快捷键”",
+                    "点击上方按键或“修改快捷键”",
                     r(sx + 34, 247, sw as i32 - 68, 18),
                     11,
                     400,
@@ -1179,8 +1200,13 @@ pub(super) unsafe fn paint(hwnd: HWND, printed: Option<HDC>) {
                     dc,
                     if (*s).modern.recording.is_some() {
                         "按下组合键后立即生效。Esc 取消；冲突时保留原设置。"
+                    } else if matches!(
+                        row.action,
+                        Action::RecordHotkey(HotkeyTarget::CaptureLocal(_))
+                    ) {
+                        "只在截图画布内生效。文字输入、贴图、长截图和录屏中不触发，不会注册为全局热键。"
                     } else if matches!((*s).page,Page::Plugin(ref id) if id=="capture") {
-                        "全局快捷键在其他应用也能使用。截图内的工具键和 , / . 回溯按键只在截图中生效。"
+                        "全局快捷键在其他应用也能使用。回溯按键在此页单独设置，只在截图画布内生效。"
                     } else {
                         "在其他应用也能使用。按下新的组合键后立即生效；冲突时保留原设置。"
                     },
@@ -1307,10 +1333,18 @@ pub(super) unsafe fn paint(hwnd: HWND, printed: Option<HDC>) {
     }
     let plugin_status = if let Page::Plugin(id) = &(*s).page {
         format!(
-            "{} · 全局快捷键",
+            "{} · {}",
             load_plugin(&(*s).paths.plugins.join(id))
                 .map(|p| p.manifest.name)
-                .unwrap_or_else(|_| id.clone())
+                .unwrap_or_else(|_| id.clone()),
+            if selected(hwnd).is_some_and(|row| matches!(
+                row.action,
+                Action::RecordHotkey(HotkeyTarget::CaptureLocal(_))
+            )) {
+                "截图内快捷键"
+            } else {
+                "全局快捷键"
+            }
         )
     } else {
         String::new()
@@ -1454,6 +1488,12 @@ unsafe fn operate(hwnd: HWND, op: Operation) {
             }) = selected(hwnd)
             {
                 let name = match &target {
+                    HotkeyTarget::CaptureLocal(id) => ptools_core::capture_keys::DEFINITIONS
+                        .iter()
+                        .find(|d| d.0 == id)
+                        .map(|d| d.2)
+                        .unwrap_or("")
+                        .into(),
                     HotkeyTarget::Search => Settings::default().hotkey,
                     HotkeyTarget::Command => Settings::default().command_hotkey,
                     HotkeyTarget::Plugin(plugin, action) => {
@@ -1465,18 +1505,22 @@ unsafe fn operate(hwnd: HWND, op: Operation) {
                     }
                 };
                 save_hotkey(hwnd, target.clone(), name.clone());
-                if let HotkeyTarget::Plugin(plugin, action) = target {
-                    let key = format!("{plugin}:{action}");
-                    if (*s).settings.plugin_hotkeys.get(&key) == Some(&name) {
-                        let old = (*s).settings.plugin_hotkeys.remove(&key);
-                        if !save_settings(hwnd)
-                            && let Some(old) = old
-                        {
-                            (*s).settings.plugin_hotkeys.insert(key, old);
-                        }
-                        sync_plugin_hotkeys(hwnd);
-                        rebuild(hwnd);
+                let override_key = match target {
+                    HotkeyTarget::Plugin(plugin, action) => Some(format!("{plugin}:{action}")),
+                    HotkeyTarget::CaptureLocal(action) => Some(format!("capture:{action}")),
+                    _ => None,
+                };
+                if let Some(key) = override_key
+                    && (*s).settings.plugin_hotkeys.get(&key) == Some(&name)
+                {
+                    let old = (*s).settings.plugin_hotkeys.remove(&key);
+                    if !save_settings(hwnd)
+                        && let Some(old) = old
+                    {
+                        (*s).settings.plugin_hotkeys.insert(key, old);
                     }
+                    sync_plugin_hotkeys(hwnd);
+                    rebuild(hwnd);
                 }
             }
         }
@@ -1573,6 +1617,10 @@ unsafe fn operate(hwnd: HWND, op: Operation) {
 
 pub(super) unsafe fn record(hwnd: HWND, target: HotkeyTarget) {
     let s = state(hwnd);
+    RECORD_LOCAL.store(
+        matches!(target, HotkeyTarget::CaptureLocal(_)),
+        Ordering::Relaxed,
+    );
     (*s).modern.recording = Some(target);
     (*s).composing = false;
     let mut mods = 0;
@@ -1606,6 +1654,7 @@ pub(super) unsafe fn record(hwnd: HWND, target: HotkeyTarget) {
 pub(super) unsafe fn cancel_recording(hwnd: HWND) {
     let s = state(hwnd);
     RECORD_WINDOW.store(0, Ordering::Relaxed);
+    RECORD_LOCAL.store(false, Ordering::Relaxed);
     if !(*s).modern.record_hook.is_null() {
         UnhookWindowsHookEx((*s).modern.record_hook);
         (*s).modern.record_hook = null_mut();
@@ -1622,6 +1671,17 @@ pub(super) unsafe fn dispose(hwnd: HWND) {
 unsafe fn save_hotkey(hwnd: HWND, target: HotkeyTarget, name: String) {
     cancel_recording(hwnd);
     let s = state(hwnd);
+    if !matches!(target, HotkeyTarget::CaptureLocal(_))
+        && crate::interactive::hotkey(&name).is_some_and(|(_, key)| key == 0x7b)
+    {
+        alert(
+            hwnd,
+            "F12 是 Windows 为调试器保留的按键，不能设为全局快捷键；保留原设置。",
+            false,
+        );
+        rebuild(hwnd);
+        return;
+    }
     match target {
         HotkeyTarget::Search => {
             if name.is_empty() {
@@ -1646,6 +1706,70 @@ unsafe fn save_hotkey(hwnd: HWND, target: HotkeyTarget, name: String) {
             } else {
                 register_command_hotkey(hwnd);
                 alert(hwnd, "快捷键已被占用，保留原设置。", false);
+            }
+        }
+        HotkeyTarget::CaptureLocal(action) => {
+            let key = format!("capture:{action}");
+            let old = (*s)
+                .settings
+                .plugin_hotkeys
+                .insert(key.clone(), name.clone());
+            let keys = ptools_core::capture_keys::CaptureKeys::from_overrides(
+                &(*s).settings.plugin_hotkeys,
+            );
+            let chord = ptools_core::capture_keys::parse(&name);
+            let global_conflict = chord.is_some_and(|chord| {
+                let same = |value: &str| {
+                    crate::interactive::hotkey(value)
+                        .is_some_and(|(mods, key)| (mods & 15, key) == chord)
+                };
+                same(&(*s).settings.hotkey)
+                    || same(&(*s).settings.command_hotkey)
+                    || discover_plugins(&(*s).paths.plugins)
+                        .0
+                        .iter()
+                        .any(|plugin| {
+                            !(*s).settings.disabled_plugins.contains(&plugin.manifest.id)
+                                && plugin.manifest.actions.iter().any(|action| {
+                                    same(
+                                        (*s).settings
+                                            .plugin_hotkeys
+                                            .get(&format!("{}:{}", plugin.manifest.id, action.id))
+                                            .map(String::as_str)
+                                            .or(action.hotkey.as_deref())
+                                            .unwrap_or(""),
+                                    )
+                                })
+                        })
+            });
+            let result = if global_conflict {
+                Err("与已启用的全局快捷键冲突，请换一个按键".into())
+            } else {
+                keys.validate()
+            };
+            if let Err(error) = result {
+                if let Some(old) = old {
+                    (*s).settings.plugin_hotkeys.insert(key, old);
+                } else {
+                    (*s).settings.plugin_hotkeys.remove(&key);
+                }
+                alert(hwnd, &error, false);
+            } else if !save_settings(hwnd) {
+                if let Some(old) = old {
+                    (*s).settings.plugin_hotkeys.insert(key, old);
+                } else {
+                    (*s).settings.plugin_hotkeys.remove(&key);
+                }
+            } else if let Err(error) = keys.store(&(*s).paths.root.join("plugin-data/capture")) {
+                if let Some(old) = old {
+                    (*s).settings.plugin_hotkeys.insert(key, old);
+                } else {
+                    (*s).settings.plugin_hotkeys.remove(&key);
+                }
+                save_settings(hwnd);
+                alert(hwnd, &format!("保存失败，保留原设置：{error}"), false);
+            } else {
+                sync_plugin_hotkeys(hwnd);
             }
         }
         HotkeyTarget::Plugin(plugin, action) => {
@@ -1717,8 +1841,12 @@ pub(super) unsafe fn key(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> bool {
                 save_hotkey(hwnd, target, String::new());
                 return true;
             }
-            let key = if (0x30..=0x5A).contains(&w) {
+            let key = if (0x70..=0x87).contains(&w) {
+                Some(format!("F{}", w - 0x6f))
+            } else if (0x30..=0x5A).contains(&w) {
                 char::from_u32(w as u32).map(|c| c.to_string())
+            } else if [0xbc, 0xbe].contains(&w) && matches!(target, HotkeyTarget::CaptureLocal(_)) {
+                Some(if w == 0xbc { "," } else { "." }.into())
             } else if w == VK_SPACE as usize {
                 Some("Space".into())
             } else {
@@ -1739,8 +1867,15 @@ pub(super) unsafe fn key(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> bool {
                 if GetKeyState(VK_RWIN as i32) < 0 && !parts.contains(&"Win") {
                     parts.push("Win");
                 }
-                if !parts.is_empty() {
-                    let name = format!("{}+{key}", parts.join("+"));
+                if !parts.is_empty()
+                    || (0x70..=0x87).contains(&w)
+                    || matches!(target, HotkeyTarget::CaptureLocal(_))
+                {
+                    let name = if parts.is_empty() {
+                        key
+                    } else {
+                        format!("{}+{key}", parts.join("+"))
+                    };
                     save_hotkey(hwnd, target, name);
                 }
             }
@@ -1935,6 +2070,23 @@ pub(super) unsafe fn menu(hwnd: HWND) {
 
 pub(super) unsafe fn message(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> Option<LRESULT> {
     let s = state(hwnd);
+    if msg == WM_NCHITTEST {
+        let mut point = POINT {
+            x: l as u16 as i16 as i32,
+            y: (l >> 16) as u16 as i16 as i32,
+        };
+        ScreenToClient(hwnd, &mut point);
+        let mut client = RECT::default();
+        GetClientRect(hwnd, &mut client);
+        if point.x >= 0
+            && point.x < client.right
+            && point.y >= 0
+            && point.y < px(s, 62)
+            && ChildWindowFromPointEx(hwnd, point, CWP_SKIPINVISIBLE) == hwnd
+        {
+            return Some(HTCAPTION as isize);
+        }
+    }
     if msg == WM_ACTIVATE && w & 0xffff == WA_INACTIVE as usize && (*s).modern.recording.is_some() {
         cancel_recording(hwnd);
         sync(hwnd);
@@ -1977,12 +2129,21 @@ pub(super) unsafe fn message(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> Opti
                         parts.push(name);
                     }
                 }
-                let key = if w == VK_SPACE as usize {
+                let key = if (0x70..=0x87).contains(&w) {
+                    format!("F{}", w - 0x6f)
+                } else if [0xbc, 0xbe].contains(&w) {
+                    if w == 0xbc { "," } else { "." }.into()
+                } else if w == VK_SPACE as usize {
                     "Space".into()
                 } else {
                     char::from_u32(w as u32).unwrap_or(' ').to_string()
                 };
-                save_hotkey(hwnd, target, format!("{}+{key}", parts.join("+")));
+                let name = if parts.is_empty() {
+                    key
+                } else {
+                    format!("{}+{key}", parts.join("+"))
+                };
+                save_hotkey(hwnd, target, name);
             }
         }
         return Some(0);

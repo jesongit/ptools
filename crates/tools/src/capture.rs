@@ -50,6 +50,8 @@ const LONG_HOTKEYS: [(i32, u32, u32, usize); 5] = [
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
+    #[serde(skip)]
+    pub replay_keys: ptools_core::capture_keys::CaptureKeys,
     pub history_days: u32,
     pub color_format: String,
     pub annotation_color: u32,
@@ -68,6 +70,7 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
+            replay_keys: Default::default(),
             history_days: 7,
             color_format: "HEX".into(),
             annotation_color: toolbar::COLORS[0],
@@ -2690,6 +2693,8 @@ unsafe extern "system" fn controller_proc(
                         (*state).settings.translation.api_key = key;
                     }
                 }
+                (*state).settings.replay_keys =
+                    ptools_core::capture_keys::CaptureKeys::load(&(*state).root);
                 if request.operation == "prepare" {
                     (*state).keep_warm = true;
                     return crate::hdr::prewarm();
@@ -3286,6 +3291,18 @@ unsafe extern "system" fn view_proc(hwnd: HWND, message: u32, w: WPARAM, l: LPAR
     } else {
         w
     };
+    if [WM_KEYDOWN, WM_SYSKEYDOWN].contains(&message) {
+        let mods = u32::from(GetKeyState(VK_MENU as i32) < 0)
+            | (u32::from(GetKeyState(VK_CONTROL as i32) < 0) << 1)
+            | (u32::from(GetKeyState(VK_SHIFT as i32) < 0) << 2)
+            | (u32::from(GetKeyState(VK_LWIN as i32) < 0 || GetKeyState(VK_RWIN as i32) < 0) << 3);
+        if let Some(previous) = replay::key_direction(data, mods, w as u32, l & (1 << 30) != 0) {
+            if let Err(error) = replay::navigate(hwnd, previous) {
+                alert(hwnd, &error);
+            }
+            return 0;
+        }
+    }
     if message == WM_APP + 24 {
         if let Some(long) = &data.long {
             let value = serde_json::json!({"width":long.image.width(),"height":long.image.height(),"status":long.status,"paused":long.paused,"hdr":crate::hdr::diagnostics()});
@@ -3323,6 +3340,10 @@ unsafe extern "system" fn view_proc(hwnd: HWND, message: u32, w: WPARAM, l: LPAR
             return 0;
         }
         WM_SETFOCUS => {
+            if data.screen.is_some() && !data.app.is_null() {
+                (*data.app).settings.replay_keys =
+                    ptools_core::capture_keys::CaptureKeys::load(&(*data.app).root);
+            }
             ImmAssociateContextEx(hwnd, null_mut(), 0);
             return 0;
         }
@@ -3940,21 +3961,6 @@ unsafe extern "system" fn view_proc(hwnd: HWND, message: u32, w: WPARAM, l: LPAR
             return 0;
         }
         WM_KEYDOWN => {
-            if data.screen.is_some()
-                && data.long.is_none()
-                && data.text_editor.is_none()
-                && data.record_region.is_null()
-                && [0xbc, 0xbe].contains(&w)
-                && l & (1 << 30) == 0
-                && GetKeyState(VK_CONTROL as i32) >= 0
-                && GetKeyState(VK_SHIFT as i32) >= 0
-                && GetKeyState(VK_MENU as i32) >= 0
-            {
-                if let Err(error) = replay::navigate(hwnd, w == 0xbc) {
-                    alert(hwnd, &error);
-                }
-                return 0;
-            }
             if l & (1 << 30) != 0 && (w == 0x56 || w == 0x43 && GetKeyState(VK_SHIFT as i32) < 0) {
                 return 0;
             }

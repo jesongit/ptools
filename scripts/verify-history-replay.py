@@ -68,6 +68,11 @@ try:
     folder=report/"native";folder.mkdir();owned.append(folder)
     exe=folder/"ptools-capture.exe";shutil.copy2(package/"plugins/capture/ptools-capture.exe",exe)
     data=folder/"private-data";data.mkdir()
+    keys=json.loads(Path(os.environ["PTOOLS_REPLAY_TEST_SHORTCUTS"]).read_text(encoding="utf-8")) if os.environ.get("PTOOLS_REPLAY_TEST_SHORTCUTS") else {"previous":",","next":"."}
+    (data/"shortcuts.json").write_text(json.dumps(keys),encoding="utf-8")
+    previous_key=0xBC if keys["previous"]=="," else 0xBE
+    next_key=0xBC if keys["next"]=="," else 0xBE
+    result["configured_shortcuts"]=keys
     (data/"settings.json").write_text(json.dumps({"history_days":7,"detect_ui":False,"annotation_color":0,"annotation_stroke":3}),encoding="utf-8")
     cap=subprocess.Popen([str(exe),"--interactive"],stdin=subprocess.PIPE,creationflags=0x08000000)
     cap.stdin.write((json.dumps({"protocol_version":2,"operation":"prepare","action":"capture","data_dir":str(data)})+"\n").encode());cap.stdin.flush();time.sleep(.2)
@@ -82,7 +87,7 @@ try:
     result["full_screen_png_bytes"]=(data/"images"/(a["id"]+"-screen.png")).stat().st_size
     scene=0xF5F5F5;u.InvalidateRect(fixture,None,0);u.UpdateWindow(fixture)
     before=report/"before";before.mkdir();owned.append(before)
-    shutil.copy2(root/"dist/release-0.3.7/ptools/plugins/capture/ptools-capture.exe",before/"ptools-capture.exe")
+    shutil.copy2(root/"dist/release-0.3.8/ptools/plugins/capture/ptools-capture.exe",before/"ptools-capture.exe")
     olddata=before/"private-data";(olddata/"images").mkdir(parents=True)
     for suffix in (".png","-thumb.png"):shutil.copy2(data/"images"/(a["id"]+suffix),olddata/"images"/(a["id"]+suffix))
     (olddata/"images/index.json").write_text(json.dumps([a]),encoding="utf-8")
@@ -93,12 +98,12 @@ try:
     invoke("capture");canvas=wait(lambda:overlay(folder),"new live capture")
     command(canvas,0);move(canvas,(800,600),(1100,800));wait(green,"green live frame")
     probe=time.monotonic();source_pixel();result["desktop_pixel_probe_ms"]=round((time.monotonic()-probe)*1000,1)
-    started=time.monotonic();send(canvas,0x100,0xBC,0);result["recall_handler_ms"]=round((time.monotonic()-started)*1000,1);wait(red,"comma restores red screen")
+    started=time.monotonic();send(canvas,0x100,previous_key,0);result["recall_handler_ms"]=round((time.monotonic()-started)*1000,1);wait(red,"comma restores red screen")
     result["recall_ms"]=round((time.monotonic()-started)*1000,1)
     rectangle=w.RECT();u.GetWindowRect(canvas,c.byref(rectangle))
     assert u.IsWindowVisible(canvas) and pid_of(u.WindowFromPoint(w.POINT(1000,1000)))==cap.pid
     ImageGrab.grab(bbox=(rectangle.left,rectangle.top,rectangle.right,rectangle.bottom),all_screens=True).save(report/"replay-fullscreen.png")
-    command(canvas,21);send(canvas,0x100,0xBE,0);wait(green,"period returns to unfinished live frame")
+    command(canvas,21);send(canvas,0x100,next_key,0);wait(green,"period returns to unfinished live frame")
     command(canvas,10);b,sb=saved(2);assert sb["selection"]==[800,600,1100,800] and not sb["marks"];close_pins(folder)
     # A plain old record remains usable but cannot pretend to contain a desktop.
     legacy={"id":"123456789-1","created":int(time.time()),"source":"旧图片","width":8,"height":8}

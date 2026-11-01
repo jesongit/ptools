@@ -1,0 +1,83 @@
+{
+  "status": "passed",
+  "version": "0.3.9",
+  "cases": [],
+  "requests": [],
+  "program_sha256": "c51d9a93dfe45a147b130e8f57b68582327774fd3c786ae1fd8b3e1993703a16",
+  "scope": "Final native executable; self-painted desktop across physical screens; real capture/PNG/editable annotations/replay/expanded crop/history UI; private data; no clipboard writes",
+  "configured_shortcuts": {
+    "previous": ",",
+    "next": "."
+  },
+  "first_capture_to_snapshot_ms": 1486.1,
+  "full_screen_png_bytes": 263397,
+  "before_frames": [
+    {
+      "file": "before-history-168dpi.png",
+      "dpi": 168,
+      "bounds": [
+        200,
+        1100,
+        1758,
+        2115
+      ],
+      "pid": 46836
+    },
+    {
+      "file": "before-history-96dpi.png",
+      "dpi": 96,
+      "bounds": [
+        4040,
+        775,
+        4930,
+        1355
+      ],
+      "pid": 46836
+    }
+  ],
+  "desktop_pixel_probe_ms": 6.1,
+  "recall_handler_ms": 61.9,
+  "recall_ms": 485.4,
+  "frames": [
+    {
+      "file": "history-legacy-96dpi.png",
+      "dpi": 96,
+      "bounds": [
+        4040,
+        775,
+        4930,
+        1355
+      ],
+      "pid": 54692
+    },
+    {
+      "file": "history-replay-168dpi.png",
+      "dpi": 168,
+      "bounds": [
+        200,
+        1100,
+        1758,
+        2115
+      ],
+      "pid": 54692
+    },
+    {
+      "file": "history-replay-96dpi.png",
+      "dpi": 96,
+      "bounds": [
+        4040,
+        775,
+        4930,
+        1355
+      ],
+      "pid": 54692
+    }
+  ],
+  "screen": [
+    0,
+    0,
+    5760,
+    2160
+  ],
+  "capture_sha256": "0b5eda1c8ce95fbd5bdf96504b8ed1ba638ba73448c255a31655f8a82022ef21"
+}

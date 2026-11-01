@@ -447,6 +447,13 @@ unsafe fn sync_plugin_hotkeys(hwnd: HWND) {
         UnregisterHotKey(hwnd, id);
     }
     let (plugins, _) = discover_plugins(&(*s).paths.plugins);
+    if plugins.iter().any(|plugin| plugin.manifest.id == "capture")
+        && let Err(error) =
+            ptools_core::capture_keys::CaptureKeys::from_overrides(&(*s).settings.plugin_hotkeys)
+                .store(&(*s).paths.root.join("plugin-data/capture"))
+    {
+        (*s).status = format!("截图内快捷键保存失败：{error}");
+    }
     let capture_enabled = plugins.iter().any(|plugin| {
         plugin.manifest.id == "capture"
             && !(*s).settings.disabled_plugins.contains("capture")
@@ -1285,6 +1292,35 @@ unsafe fn rebuild(hwnd: HWND) {
                         "热键",
                         Action::RecordHotkey(modern::HotkeyTarget::Plugin(id.clone(), action.id)),
                     ));
+                }
+                if id == "capture" {
+                    for (key, title, default) in ptools_core::capture_keys::DEFINITIONS {
+                        let current = (*s)
+                            .settings
+                            .plugin_hotkeys
+                            .get(&format!("capture:{key}"))
+                            .map(String::as_str)
+                            .unwrap_or(default);
+                        let subtitle = if current.is_empty() {
+                            "未绑定"
+                        } else {
+                            current
+                        };
+                        if query.is_empty()
+                            || format!("{title} 截图内 {subtitle}")
+                                .to_lowercase()
+                                .contains(&query)
+                        {
+                            rows.push(command(
+                                title,
+                                subtitle,
+                                "截图内",
+                                Action::RecordHotkey(modern::HotkeyTarget::CaptureLocal(
+                                    key.into(),
+                                )),
+                            ));
+                        }
+                    }
                 }
             }
         }
@@ -2454,25 +2490,26 @@ unsafe fn draw_row(hwnd: HWND, draw: &DRAWITEMSTRUCT) {
         Action::Detail(_) => "管理",
         _ => "",
     };
-    let binding_width =
-        if is_setting && matches!(row.action, Action::RecordHotkey(_)) && setting_key.contains('+')
-        {
-            let font = modern::font(hwnd, theme::KEY_SIZE, 500, true);
-            let previous = SelectObject(draw.hDC, font);
-            let value = wide(setting_key);
-            let mut extent = SIZE::default();
-            GetTextExtentPoint32W(
-                draw.hDC,
-                value.as_ptr(),
-                value.len() as i32 - 1,
-                &mut extent,
-            );
-            SelectObject(draw.hDC, previous);
-            DeleteObject(font);
-            Some(extent.cx + px(s, 26))
-        } else {
-            None
-        };
+    let binding_width = if is_setting
+        && matches!(row.action, Action::RecordHotkey(_))
+        && modern::binding_set(setting_key)
+    {
+        let font = modern::font(hwnd, theme::KEY_SIZE, 500, true);
+        let previous = SelectObject(draw.hDC, font);
+        let value = wide(setting_key);
+        let mut extent = SIZE::default();
+        GetTextExtentPoint32W(
+            draw.hDC,
+            value.as_ptr(),
+            value.len() as i32 - 1,
+            &mut extent,
+        );
+        SelectObject(draw.hDC, previous);
+        DeleteObject(font);
+        Some(extent.cx + px(s, 26))
+    } else {
+        None
+    };
     let display = row_display_title(&row);
     let title_rect = RECT {
         left: rect.left + px(s, if has_icon { 58 } else { 24 }),
@@ -2531,7 +2568,7 @@ unsafe fn draw_row(hwnd: HWND, draw: &DRAWITEMSTRUCT) {
     }
     if (*s).page.hotkey_settings() && !setting_key.is_empty() {
         let key = setting_key;
-        let bound = matches!(row.action, Action::RecordHotkey(_)) && key.contains('+');
+        let bound = matches!(row.action, Action::RecordHotkey(_)) && modern::binding_set(key);
         let mut rr = RECT {
             left: rect.right - px(s, 130),
             top: rect.top,

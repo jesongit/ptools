@@ -1,3 +1,4 @@
+pub mod capture_keys;
 pub mod model;
 pub mod plugins;
 pub mod search;

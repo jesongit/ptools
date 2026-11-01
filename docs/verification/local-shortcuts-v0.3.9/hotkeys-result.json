@@ -1,0 +1,182 @@
+{
+  "status": "passed",
+  "version": "0.3.9",
+  "cases": [],
+  "requests": [],
+  "program_sha256": "f9d10b1a0620993d00d3b9c70c72c8dbe1988c8443cba2840d30a7324a156faf",
+  "scope": "Real native UI/hook and OS registration; injected F1 traverses real hook and triggers capture; other captured messages simulated; private enabled plugin; native header drag; click/edit/clear/default/cancel/conflict; two physical screens; daily run untouched",
+  "before_frames": [
+    {
+      "file": "before-168dpi.png",
+      "dpi": 168,
+      "bounds": [
+        200,
+        1100,
+        1425,
+        1930
+      ],
+      "pid": 49568
+    },
+    {
+      "file": "before-96dpi.png",
+      "dpi": 96,
+      "bounds": [
+        4040,
+        775,
+        4740,
+        1249
+      ],
+      "pid": 49568
+    }
+  ],
+  "after_frames": [
+    {
+      "file": "hotkeys-unbound-168dpi.png",
+      "dpi": 168,
+      "bounds": [
+        200,
+        1100,
+        1425,
+        1930
+      ],
+      "pid": 15880
+    },
+    {
+      "file": "hotkeys-unbound-96dpi.png",
+      "dpi": 96,
+      "bounds": [
+        4040,
+        775,
+        4740,
+        1249
+      ],
+      "pid": 15880
+    },
+    {
+      "file": "hotkeys-bound-96dpi.png",
+      "dpi": 96,
+      "bounds": [
+        4040,
+        775,
+        4740,
+        1249
+      ],
+      "pid": 15880
+    },
+    {
+      "file": "hotkeys-changing-96dpi.png",
+      "dpi": 96,
+      "bounds": [
+        4040,
+        775,
+        4740,
+        1249
+      ],
+      "pid": 15880
+    },
+    {
+      "file": "hotkeys-default-168dpi.png",
+      "dpi": 168,
+      "bounds": [
+        200,
+        1100,
+        1425,
+        1930
+      ],
+      "pid": 15880
+    },
+    {
+      "file": "local-default-168dpi.png",
+      "dpi": 168,
+      "bounds": [
+        200,
+        1100,
+        1425,
+        1930
+      ],
+      "pid": 15880
+    },
+    {
+      "file": "local-default-96dpi.png",
+      "dpi": 96,
+      "bounds": [
+        4040,
+        775,
+        4740,
+        1249
+      ],
+      "pid": 15880
+    },
+    {
+      "file": "local-customized-96dpi.png",
+      "dpi": 96,
+      "bounds": [
+        4040,
+        775,
+        4740,
+        1249
+      ],
+      "pid": 15880
+    },
+    {
+      "file": "global-f1-96dpi.png",
+      "dpi": 96,
+      "bounds": [
+        4040,
+        775,
+        4740,
+        1249
+      ],
+      "pid": 15880
+    }
+  ],
+  "conflict_probe": {
+    "foreground": 197058,
+    "host": 30215160,
+    "recording_caption": "取消修改\tEsc",
+    "dialogs": [
+      {
+        "handle": 10949570,
+        "visible": 1,
+        "title": "ptools",
+        "body": "快捷键已被占用，保留原设置。",
+        "buttons": {
+          "1": null,
+          "2": 54924028,
+          "6": null,
+          "7": null
+        }
+      }
+    ],
+    "binding": null
+  },
+  "filter_probe": {
+    "typed": "Ctrl+Alt+Shift+7",
+    "rows": [
+      "录屏"
+    ],
+    "expected": "Ctrl+Alt+Shift+7"
+  },
+  "customized_shortcuts": {
+    "previous": ".",
+    "next": ","
+  },
+  "local_global_registration_probe": "Both bare punctuation keys remained available for OS registration while enabled host and capture worker were running",
+  "f1_input_scope": "Injected Windows key events -> real WH_KEYBOARD_LL recorder -> saved F1 -> actual global F1 WM_HOTKEY -> capture overlay; no physical hardware key claim",
+  "native_drag": {
+    "before": [
+      4040,
+      775,
+      4740,
+      1249
+    ],
+    "after": [
+      4088,
+      799,
+      4788,
+      1273
+    ],
+    "dpi": 96,
+    "input_hit_test_preserved": true
+  }
+}
