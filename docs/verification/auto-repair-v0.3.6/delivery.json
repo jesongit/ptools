@@ -1,0 +1,81 @@
+{
+  "version": "0.3.6",
+  "commit": "1e52ad378424548df3509ef2871b7ef7a4b51652",
+  "release": "http://192.168.31.10:13000/posase/ptools/releases/tag/v0.3.6",
+  "remote_assets": "4 assets re-downloaded and SHA256 verified",
+  "gui_update": {
+    "expectedVersion": "0.3.6",
+    "status": "passed",
+    "path": "D:\\code\\ptools\\run\\ptools.exe",
+    "log": "已更新到 0.3.6",
+    "originalPid": 42576,
+    "method": "running GUI searches update, checks published release, confirms download and checksum, then restarts itself",
+    "newPid": 38412
+  },
+  "automatic_daily_repair": {
+    "status": "passed",
+    "version": "0.3.6",
+    "old_pid": 38412,
+    "source_file": "D:\\code\\ptools\\run\\plugins\\capture\\ptools-capture.exe",
+    "scope": "Delete one daily bundle-source executable; preserve installed plugins and all user data; real published same-version update",
+    "new_pid": 57904,
+    "processes": [
+      {
+        "ProcessId": 57904,
+        "ParentProcessId": 51392,
+        "ExecutablePath": "D:\\code\\ptools\\run\\ptools.exe",
+        "CommandLine": "\"\\\\?\\D:\\code\\ptools\\run\\ptools.exe\" --hidden --data-dir D:\\code\\ptools\\run\\data"
+      },
+      {
+        "ProcessId": 59012,
+        "ParentProcessId": 57904,
+        "ExecutablePath": "D:\\code\\ptools\\run\\data\\plugins\\capture\\ptools-capture.exe",
+        "CommandLine": "\"D:\\code\\ptools\\run\\data\\plugins\\capture\\ptools-capture.exe\" --interactive"
+      }
+    ],
+    "elapsed_seconds": 24.525,
+    "protected_files": 239,
+    "changed": [],
+    "source_sha256": "8fbe56704b7cd274f3e6702d992a512738b3ea76e56b4e9f7f1cbab1dc70f88c",
+    "program_sha256": "5d3d11a569fbd44037fb139437dfd78cc688f3ef25b8a8dc8c6a404b25447d5d",
+    "log": "已修复到 0.3.6"
+  },
+  "protected_files_across_update_and_repair": 237,
+  "changed": [],
+  "png_files": 201,
+  "runtime": {
+    "processes": [
+      {
+        "ProcessId": 57904,
+        "ParentProcessId": 51392,
+        "ExecutablePath": "D:\\code\\ptools\\run\\ptools.exe",
+        "CommandLine": "\"\\\\?\\D:\\code\\ptools\\run\\ptools.exe\" --hidden --data-dir D:\\code\\ptools\\run\\data"
+      },
+      {
+        "ProcessId": 59012,
+        "ParentProcessId": 57904,
+        "ExecutablePath": "D:\\code\\ptools\\run\\data\\plugins\\capture\\ptools-capture.exe",
+        "CommandLine": "\"D:\\code\\ptools\\run\\data\\plugins\\capture\\ptools-capture.exe\" --interactive"
+      }
+    ],
+    "program_path": "D:\\code\\ptools\\run\\ptools.exe",
+    "data": "D:\\code\\ptools\\run\\data",
+    "portable_flag": true,
+    "startup": "\"D:\\code\\ptools\\run\\ptools.exe\" --hidden --data-dir \"D:\\code\\ptools\\run\\data\"",
+    "startup_preserved": true
+  },
+  "plugins": {
+    "capture": "0.3.4",
+    "applications": "0.1.6"
+  },
+  "host_sha256": "5d3d11a569fbd44037fb139437dfd78cc688f3ef25b8a8dc8c6a404b25447d5d",
+  "daily_check": {
+    "update": null,
+    "message": "未发现更高版本 · 内网"
+  },
+  "limits": [
+    "Daily fault injection only removed replaceable bundled source EXE; installed plugins and user data were preserved.",
+    "Explicit uninstall preservation used real isolated GUI test; did not uninstall the daily user plugin.",
+    "Public GitHub still offers an older version; actual installation and same-version repair used published LAN Release."
+  ]
+}
