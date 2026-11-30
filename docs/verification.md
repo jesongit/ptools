@@ -1,6 +1,6 @@
 # 当前验证基准与证据索引
 
-0.3.16 首选更新源切换到 `git.posase.net`：实测该域名经反向代理提供同一 Forgejo 的 Release API（无需令牌，v0.3.15 四个附件齐全），`https://git.posase.net/posase/ptools/releases/download/...` 可下载且 ZIP SHA256 与 `SHA256SUMS.txt` 一致；但 API 返回的附件链接指向内网 `ROOT_URL`，因此更新客户端新增附件钉源。自动化：135 项工作区测试通过（新增反代附件钉源、私网主机判定、旧默认值迁移三项）；完整包检查通过。隔离实机：以 0.3.16 隔离副本删除一个必需文件，由宿主自动修复经 `git.posase.net` 真实下载同版本完整包、校验并替换。`run/` 日常实例经更新器升级验收见下方记录。
+0.3.16 首选更新源切换到 `git.posase.net`：实测该域名经反向代理提供同一 Forgejo 的 Release API（无需令牌，v0.3.15 四个附件齐全），`https://git.posase.net/posase/ptools/releases/download/...` 可下载且 ZIP SHA256 与 `SHA256SUMS.txt` 一致；但 API 返回的附件链接指向内网 `ROOT_URL`，因此更新客户端新增附件钉源。自动化：135 项工作区测试通过（新增反代附件钉源、私网主机判定、旧默认值迁移三项）；完整包检查通过。隔离实机（`scripts/verify-public-update.py`，证据 `artifacts/public-update-20261130-231610`）：0.3.16 隔离副本删除 `plugins/capture/ptools-capture.exe`，宿主自动修复经注入的字节计数 CONNECT 代理访问 `git.posase.net:443`，三条隧道分别为 Release 元数据 11,916 字节、校验清单 8,500 字节、完整包 3,897,807 字节，无任何内网目标；被删文件恢复且 SHA256 与原件一致，`last-update.txt` 记录“已修复到 0.3.16”。同一脚本的前一次运行（`public-update-20261130-231149`）因测试代理串行尝试被黑洞的 IPv6 地址而失败，属测试工具缺陷，已修正为上游仅用 IPv4。`run/` 日常实例：0.3.15 → 0.3.16 经自身更新器完成（`last-update.txt`“已更新到 0.3.16”），`--check-update` 返回“未发现更高版本 · git.posase.net”，证明旧内网默认值在加载时被迁移；settings.json 中的旧地址将在下一次保存设置时才被持久化为新值。
 
 0.3.15 图片历史内嵌：图片历史改为主启动器 `Page::History`，不再创建独立窗口。隔离实机截图（175% DPI，1400×1050）确认启动器展开为内嵌页面、缩略图 / 预览 / OCR 文本正常渲染、截图插件运行中且无可见历史窗口；同时验证了 OCR 经插件 `history_ocr` 后台识别并回填。另用 0.3.13 旧版宿主实测确认能解析带内部动作的新插件清单（`--doctor` 退出码 0、无错误），修复了已撤回的 0.3.14 在原地升级时因未知清单字段中止更新的问题。完整 workspace 测试、完整包检查与 `run/` 更新链路随发布完成。
 
