@@ -1,5 +1,7 @@
 # 当前验证基准与证据索引
 
+0.3.10 参考 uTools 的 Win32 + WebView2（`wry`）现代浅色界面重写：完成全工作区单元测试、完整包检查（`scripts/check-package.ps1`）、零外部 `WebView2Loader.dll` PE 导入检查，以及 168 DPI 独立隔离实机 10 页面截图验收（含图片历史 WebView2 与贴图工具栏）。本次仅发布供用户在 `run/` 自行升级体验，未修改或重启 `run/` 日常实例。
+
 0.3.9 截图内快捷键、F1 录入、主窗口拖动及历史打开性能见 [专项验收](verification/local-shortcuts-v0.3.9/README.md)。仅发布，不更新 run。
 
 0.3.8 快捷键设置、整屏历史回溯及双屏原生验证见 [专项验收](verification/history-replay-v0.3.8/README.md)。本次不更新 run，不登记新视觉基准。

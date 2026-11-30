@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ptools</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div id="app" class="shell">
+    <!-- Top Super Search Bar -->
+    <header class="search-bar" data-drag-region>
+      <div class="search-leading" id="search-leading"></div>
+      <input
+        id="search-input"
+        class="search-input"
+        type="text"
+        autocomplete="off"
+        autocorrect="off"
+        autocapitalize="off"
+        spellcheck="false"
+        placeholder="Hi, ptools  ·  搜索应用，= 计算，> 运行命令"
+      />
+      <button
+        id="brand-btn"
+        class="brand-btn"
+        type="button"
+        title="偏好设置 (Tab)"
+        aria-label="偏好设置"
+      >
+        <img id="brand-img" src="/brand.png" alt="ptools" draggable="false" />
+      </button>
+    </header>
+
+    <!-- Dynamic Body -->
+    <main id="body" class="body hidden"></main>
+
+    <!-- Floating Context Menu for Grid Apps -->
+    <div id="context-menu" class="context-menu hidden" role="menu"></div>
+  </div>
+
+  <script type="module" src="/app.js"></script>
+</body>
+</html>

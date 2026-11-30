@@ -1187,7 +1187,14 @@ mod tests {
                 });
                 let r = layout.buttons[0].1;
                 let p = frame.get_pixel((r.left + 16) as u32, (r.top + 5) as u32);
-                assert_eq!([p[0], p[1], p[2]], [0, 113, 227]);
+                assert_eq!(
+                    [p[0], p[1], p[2]],
+                    [
+                        (theme::ACCENT & 255) as u8,
+                        ((theme::ACCENT >> 8) & 255) as u8,
+                        ((theme::ACCENT >> 16) & 255) as u8,
+                    ]
+                );
                 if let Some(root) = std::env::var_os("PTOOLS_CAPTURE_EVIDENCE") {
                     let root = PathBuf::from(root);
                     fs::create_dir_all(&root).unwrap();

@@ -26,7 +26,7 @@ unsafe fn enable_accent(hwnd: HWND) {
         let mut accent = Accent {
             state: 4,
             flags: 2,
-            gradient: 0x99ff_ffff,
+            gradient: 0xeaff_ffff,
             animation: 0,
         };
         let mut data = CompositionData {
@@ -372,11 +372,11 @@ unsafe fn alpha_rect(dc: HDC, r: RECT, mut f: impl FnMut(i32, i32, &mut u8)) {
 }
 fn material_alpha(color: u32) -> u8 {
     if color == BACKGROUND {
-        112
+        238
     } else if color == SURFACE {
-        196
-    } else if color & 255 >= 245 && (color >> 8) & 255 >= 245 && (color >> 16) & 255 >= 245 {
-        186
+        246
+    } else if color & 255 >= 242 && (color >> 8) & 255 >= 242 && (color >> 16) & 255 >= 242 {
+        242
     } else {
         255
     }

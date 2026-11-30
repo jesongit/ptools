@@ -23,18 +23,18 @@ pub const fn rgb(r: u8, g: u8, b: u8) -> u32 {
     r as u32 | (g as u32) << 8 | (b as u32) << 16
 }
 pub const BACKGROUND: u32 = rgb(255, 255, 255);
-pub const SURFACE: u32 = rgb(245, 245, 247);
-pub const RAISED: u32 = rgb(235, 237, 241);
-pub const BORDER: u32 = rgb(226, 229, 234);
-pub const WINDOW_BORDER: u32 = rgb(174, 178, 185);
-pub const TEXT: u32 = rgb(29, 29, 31);
-pub const MUTED: u32 = rgb(96, 101, 111);
-pub const DISABLED: u32 = rgb(145, 148, 154);
-pub const ACCENT: u32 = rgb(0, 113, 227);
-pub const ACCENT_HOVER: u32 = rgb(0, 119, 237);
-pub const SELECTION: u32 = rgb(235, 244, 255);
-pub const SUCCESS: u32 = rgb(32, 136, 72);
-pub const DANGER: u32 = rgb(210, 48, 42);
+pub const SURFACE: u32 = rgb(246, 247, 249);
+pub const RAISED: u32 = rgb(238, 240, 245);
+pub const BORDER: u32 = rgb(229, 232, 239);
+pub const WINDOW_BORDER: u32 = rgb(208, 214, 224);
+pub const TEXT: u32 = rgb(24, 28, 36);
+pub const MUTED: u32 = rgb(92, 101, 115);
+pub const DISABLED: u32 = rgb(148, 157, 170);
+pub const ACCENT: u32 = rgb(51, 112, 255);
+pub const ACCENT_HOVER: u32 = rgb(36, 91, 219);
+pub const SELECTION: u32 = rgb(238, 244, 255);
+pub const SUCCESS: u32 = rgb(0, 180, 42);
+pub const DANGER: u32 = rgb(245, 63, 63);
 pub const ICON_LABEL_PRIMARY: usize = 7;
 pub const ICON_LABEL_SECONDARY: usize = 8;
 pub const ICON_ACTION: usize = 6;

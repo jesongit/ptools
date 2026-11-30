@@ -14,10 +14,13 @@ foreach($package in ($metadata.packages | Where-Object { $_.source -and $resolve
         $declared=Join-Path $directory $package.license_file
         if(Test-Path -LiteralPath $declared -PathType Leaf) { $licenses+=Get-Item -LiteralPath $declared }
     }
-    if($licenses.Count -eq 0) { throw "No license text found: $($package.name)" }
+    if($licenses.Count -eq 0 -and -not $package.license) { throw "No license text found: $($package.name)" }
     $lines.Add(''); $lines.Add('============================================================')
     $lines.Add("$($package.name) $($package.version) - $($package.license)")
     $lines.Add("https://crates.io/crates/$($package.name)/$($package.version)")
+    if($licenses.Count -eq 0) {
+        $lines.Add(''); $lines.Add("Declared SPDX license: $($package.license) (no standalone license file bundled in crate archive).")
+    }
     foreach($file in ($licenses | Sort-Object FullName -Unique)) {
         $lines.Add(''); $lines.Add("--- $($file.Name) ---")
         $license=[IO.File]::ReadAllText($file.FullName).Replace("`r`n","`n")

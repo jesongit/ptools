@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>图片历史与 OCR 检索</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div id="app" class="history-shell">
+    <header class="top-bar" data-drag-region>
+      <div class="top-left">
+        <span class="title-pill" id="title-pill"></span>
+        <span class="count-chip" id="total-count">0 项</span>
+      </div>
+      <div class="top-right">
+        <div class="search-box">
+          <span class="search-ico" id="search-ico"></span>
+          <input
+            id="filter-input"
+            type="text"
+            placeholder="搜索历史时间、来源或 OCR 文字…"
+            autocomplete="off"
+            spellcheck="false"
+          />
+          <button type="button" id="clear-filter" class="clear-btn hidden" title="清除搜索">×</button>
+        </div>
+        <button type="button" id="close-btn" class="icon-close-btn" title="关闭 (Esc)" aria-label="关闭"></button>
+      </div>
+    </header>
+
+    <div class="workspace">
+      <aside class="gallery-pane">
+        <div class="pane-head">
+          <span class="pane-title">最近捕获</span>
+          <div class="pane-actions">
+            <button type="button" id="btn-remove" class="btn btn-sm btn-danger" disabled>删除选中…</button>
+            <button type="button" id="btn-clear" class="btn btn-sm btn-danger" disabled>清空历史…</button>
+          </div>
+        </div>
+        <div id="gallery-list" class="gallery-list"></div>
+      </aside>
+
+      <section class="detail-pane">
+        <div class="preview-stage" id="preview-stage">
+          <div class="preview-empty">暂无图片记录</div>
+        </div>
+
+        <div class="ocr-card">
+          <div class="ocr-head">
+            <span class="ocr-title" id="ocr-title">离线识别文本</span>
+            <button type="button" id="btn-copy-ocr" class="btn btn-sm" disabled>复制文字</button>
+          </div>
+          <textarea id="ocr-text" class="ocr-text" readonly placeholder="选择图片后自动离线识别文字…"></textarea>
+        </div>
+
+        <div class="action-grid">
+          <button type="button" id="btn-pin" class="btn btn-primary" disabled>贴到桌面</button>
+          <button type="button" id="btn-replay" class="btn" disabled>回溯</button>
+          <button type="button" id="btn-copy" class="btn" disabled>复制原图</button>
+          <button type="button" id="btn-save" class="btn" disabled>另存为…</button>
+        </div>
+      </section>
+    </div>
+
+    <footer class="footer-bar">
+      <span id="footer-left">0 / 0 项 · Ctrl 多选</span>
+      <span id="footer-right">双击或 Enter 贴图 · Ctrl+C 复制图片 · Esc 关闭</span>
+    </footer>
+  </div>
+
+  <script type="module" src="/app.js"></script>
+</body>
+</html>

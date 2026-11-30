@@ -1,57 +1,71 @@
-//! History keeps its image files and JSON index; OCR text is a separate local cache.
+//! Image History & OCR library rendered with wry (WebView2) in the unified uTools modern light style.
 use super::*;
-use std::collections::{BTreeMap, HashMap, VecDeque};
-use std::sync::mpsc::Sender;
+use raw_window_handle::{HandleError, HasWindowHandle, RawWindowHandle, Win32WindowHandle};
+use serde_json::json;
+use std::collections::{BTreeMap, HashSet};
+use std::num::NonZeroIsize;
 use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
+    mpsc::Sender,
+};
+use windows_sys::Win32::Graphics::Dwm::*;
+use wry::{
+    Rect, WebContext, WebView, WebViewBuilder,
+    dpi::{PhysicalPosition, PhysicalSize},
+    http::{Response, StatusCode, header::CONTENT_TYPE},
 };
 
-const FILTER: usize = 701;
-const TEXT: usize = 702;
-const PIN: usize = 703;
-const COPY: usize = 704;
-const SAVE: usize = 705;
-const OCR_COPY: usize = 706;
-const CLEAR: usize = 707;
-const REMOVE: usize = 708;
-const CLOSE: usize = 709;
-const REPLAY: usize = 710;
+const INDEX_HTML: &str = include_str!("../../../../ui/history/index.html");
+const STYLES_CSS: &str = include_str!("../../../../ui/history/styles.css");
+const APP_JS: &str = include_str!("../../../../ui/history/app.js");
+const ICONS_JS: &str = include_str!("../../../../ui/launcher/icons.js");
+
 const POLL: usize = 708;
+const WM_HISTORY_IPC: u32 = WM_APP + 27;
+
+struct ParentHwnd(HWND);
+impl HasWindowHandle for ParentHwnd {
+    fn window_handle(&self) -> std::result::Result<raw_window_handle::WindowHandle<'_>, HandleError> {
+        let hwnd = NonZeroIsize::new(self.0 as isize).ok_or(HandleError::Unavailable)?;
+        let handle = Win32WindowHandle::new(hwnd);
+        Ok(unsafe { raw_window_handle::WindowHandle::borrow_raw(RawWindowHandle::Win32(handle)) })
+    }
+}
+
 unsafe fn unit(hwnd: HWND, v: i32) -> i32 {
     (v * GetDpiForWindow(hwnd).max(96) as i32 + 48) / 96
 }
-unsafe fn rect(hwnd: HWND, x: i32, y: i32, w: i32, h: i32) -> RECT {
-    RECT {
-        left: unit(hwnd, x),
-        top: unit(hwnd, y),
-        right: unit(hwnd, x + w),
-        bottom: unit(hwnd, y + h),
-    }
+
+fn valid_id(id: &str) -> bool {
+    !id.is_empty() && id.len() < 80 && id.bytes().all(|b| b.is_ascii_digit() || b == b'-')
 }
-unsafe fn label(dc: HDC, data: &View, value: &str, mut r: RECT, color: u32, flags: u32) {
-    SelectObject(dc, data.font);
-    SetBkMode(dc, TRANSPARENT as i32);
-    SetTextColor(dc, color);
-    theme::draw_text(dc, wide(value).as_ptr(), -1, &mut r, flags | DT_NOPREFIX);
+
+fn http_response(
+    status: StatusCode,
+    mime: &str,
+    body: Vec<u8>,
+) -> Response<std::borrow::Cow<'static, [u8]>> {
+    Response::builder()
+        .status(status)
+        .header(CONTENT_TYPE, mime)
+        .header("Cache-Control", "public, max-age=3600")
+        .body(std::borrow::Cow::Owned(body))
+        .unwrap()
 }
 
 pub(super) struct Library {
-    filter: HWND,
-    text: HWND,
-    buttons: Vec<HWND>,
+    _context: WebContext,
+    webview: WebView,
+    web_ready: bool,
+    ipc_rx: Receiver<String>,
     all: Vec<crate::history::HistoryItem>,
     texts: BTreeMap<String, String>,
     errors: BTreeMap<String, String>,
     attempted: HashSet<String>,
     query: String,
-    selected: Option<String>,
-    preview: Option<RgbaImage>,
-    media_sender: Sender<(crate::history::HistoryItem, bool)>,
-    media_receiver: Receiver<(String, bool, Result<RgbaImage>)>,
-    thumbnails: HashMap<String, Option<RgbaImage>>,
-    thumbnail_order: VecDeque<String>,
-    thumbnail_pending: HashSet<String>,
+    selected_ids: Vec<String>,
+    active_id: Option<String>,
     sender: Sender<Vec<crate::history::HistoryItem>>,
     receiver: Receiver<(String, Result<String>)>,
     cancelled: Arc<AtomicBool>,
@@ -59,11 +73,13 @@ pub(super) struct Library {
     pending: usize,
     status: String,
 }
+
 impl Drop for Library {
     fn drop(&mut self) {
         self.cancelled.store(true, Ordering::Relaxed);
     }
 }
+
 pub(super) fn local_time(created: u64) -> String {
     let ticks = created
         .saturating_add(11_644_473_600)
@@ -86,31 +102,13 @@ pub(super) fn local_time(created: u64) -> String {
         time.wYear, time.wMonth, time.wDay, time.wHour, time.wMinute, time.wSecond
     )
 }
-unsafe fn selected(data: &View) -> Option<crate::history::HistoryItem> {
-    let i = SendMessageW(data.list, LB_GETCARETINDEX, 0, 0);
-    let caret =
-        (i >= 0 && SendMessageW(data.list, LB_GETSEL, i as usize, 0) > 0).then_some(i as usize);
-    let index = caret.or_else(|| {
-        (0..data.history.len()).find(|&i| SendMessageW(data.list, LB_GETSEL, i, 0) > 0)
-    });
-    index.and_then(|i| data.history.get(i)).cloned()
+
+fn active_item(data: &View) -> Option<crate::history::HistoryItem> {
+    let lib = data.library.as_ref()?;
+    let id = lib.active_id.as_deref()?;
+    data.history.iter().find(|i| i.id == id).cloned()
 }
-unsafe fn selected_ids(data: &View) -> Vec<String> {
-    let count = SendMessageW(data.list, LB_GETSELCOUNT, 0, 0).max(0) as usize;
-    let mut indices = vec![0i32; count];
-    let actual = SendMessageW(
-        data.list,
-        LB_GETSELITEMS,
-        count,
-        indices.as_mut_ptr() as isize,
-    )
-    .max(0) as usize;
-    indices
-        .into_iter()
-        .take(actual)
-        .filter_map(|i| data.history.get(i as usize).map(|item| item.id.clone()))
-        .collect()
-}
+
 pub(super) unsafe fn open(state: &mut App) -> Result<()> {
     let all = History::new(&state.root, state.settings.history_days)?.list()?;
     let data = empty_view(RgbaImage::new(1, 1));
@@ -121,8 +119,8 @@ pub(super) unsafe fn open(state: &mut App) -> Result<()> {
         RECT {
             left: 200,
             top: 160,
-            right: 1200,
-            bottom: 820,
+            right: 1120,
+            bottom: 760,
         },
         false,
     );
@@ -134,15 +132,29 @@ pub(super) unsafe fn open(state: &mut App) -> Result<()> {
         GWL_EXSTYLE,
         GetWindowLongPtrW(hwnd, GWL_EXSTYLE) & !(WS_EX_LAYERED as isize),
     );
-    theme::acrylic(hwnd);
-    let data = &mut *view(hwnd);
+    SetWindowLongPtrW(
+        hwnd,
+        GWL_STYLE,
+        GetWindowLongPtrW(hwnd, GWL_STYLE) | WS_CLIPCHILDREN as isize,
+    );
+    ImmAssociateContextEx(hwnd, null_mut(), IACE_DEFAULT);
+    let corner: i32 = DWMWCP_ROUND;
+    DwmSetWindowAttribute(
+        hwnd,
+        DWMWA_WINDOW_CORNER_PREFERENCE as u32,
+        (&corner as *const i32).cast(),
+        4,
+    );
+    let border: u32 = theme::WINDOW_BORDER;
+    DwmSetWindowAttribute(hwnd, 34, (&border as *const u32).cast(), 4);
+
     let mut work = MONITORINFO {
         cbSize: size_of::<MONITORINFO>() as u32,
         ..zeroed()
     };
     GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &mut work);
-    let width = unit(hwnd, 890).min(work.rcWork.right - work.rcWork.left - 32);
-    let height = unit(hwnd, 580).min(work.rcWork.bottom - work.rcWork.top - 32);
+    let width = unit(hwnd, 920).min(work.rcWork.right - work.rcWork.left - 32);
+    let height = unit(hwnd, 600).min(work.rcWork.bottom - work.rcWork.top - 32);
     SetWindowPos(
         hwnd,
         HWND_TOPMOST,
@@ -150,26 +162,9 @@ pub(super) unsafe fn open(state: &mut App) -> Result<()> {
         work.rcWork.top + (work.rcWork.bottom - work.rcWork.top - height) / 2,
         width,
         height,
-        SWP_NOACTIVATE,
+        SWP_SHOWWINDOW | SWP_FRAMECHANGED,
     );
-    let old = data.font;
-    data.font = CreateFontW(
-        -unit(hwnd, theme::ACTION_SIZE),
-        0,
-        0,
-        0,
-        400,
-        0,
-        0,
-        0,
-        DEFAULT_CHARSET as u32,
-        0,
-        0,
-        theme::TEXT_QUALITY,
-        0,
-        wide(theme::sans()).as_ptr(),
-    );
-    DeleteObject(old);
+
     let (sender, tasks) = mpsc::channel::<Vec<crate::history::HistoryItem>>();
     let (results, receiver) = mpsc::channel();
     let cancelled = Arc::new(AtomicBool::new(false));
@@ -197,134 +192,85 @@ pub(super) unsafe fn open(state: &mut App) -> Result<()> {
         }
         windows_sys::Win32::System::Com::CoUninitialize();
     });
-    // Disk access, PNG decoding and preview resizing never run inside paint/select.
-    let (media_sender, media_tasks) = mpsc::channel::<(crate::history::HistoryItem, bool)>();
-    let (media_results, media_receiver) = mpsc::channel();
-    let media_root = state.root.clone();
-    let media_stop = cancelled.clone();
-    std::thread::spawn(move || {
-        let mut pending = VecDeque::new();
-        while !media_stop.load(Ordering::Relaxed) {
-            let Some(mut task) = pending.pop_front().or_else(|| {
-                media_tasks
-                    .recv_timeout(std::time::Duration::from_millis(100))
-                    .ok()
-            }) else {
-                continue;
-            };
-            while let Ok(next) = media_tasks.try_recv() {
-                if !next.1 {
-                    if task.1 {
-                        pending.push_back(task);
+
+    let (ipc_tx, ipc_rx) = mpsc::channel::<String>();
+    let mut context = WebContext::new(Some(state.root.join("webview2")));
+    let images_root = state.root.join("images");
+    let owner = hwnd as usize;
+    let mut cr = RECT::default();
+    GetClientRect(hwnd, &mut cr);
+
+    let webview = WebViewBuilder::new_with_web_context(&mut context)
+        .with_bounds(Rect {
+            position: PhysicalPosition::new(0, 0).into(),
+            size: PhysicalSize::new(cr.right.max(1) as u32, cr.bottom.max(1) as u32).into(),
+        })
+        .with_background_color((255, 255, 255, 255))
+        .with_hotkeys_zoom(false)
+        .with_custom_protocol("ptools-history".into(), move |_id, request| {
+            let path = request.uri().path();
+            match path {
+                "/" | "/index.html" => {
+                    http_response(StatusCode::OK, "text/html; charset=utf-8", INDEX_HTML.into())
+                }
+                "/styles.css" => {
+                    http_response(StatusCode::OK, "text/css; charset=utf-8", STYLES_CSS.into())
+                }
+                "/app.js" => http_response(
+                    StatusCode::OK,
+                    "application/javascript; charset=utf-8",
+                    APP_JS.into(),
+                ),
+                "/icons.js" => http_response(
+                    StatusCode::OK,
+                    "application/javascript; charset=utf-8",
+                    ICONS_JS.into(),
+                ),
+                _ if path.starts_with("/thumb/") => {
+                    let id = &path["/thumb/".len()..];
+                    if valid_id(id) {
+                        let p = images_root.join(format!("{id}-thumb.png"));
+                        let fallback = images_root.join(format!("{id}.png"));
+                        if let Ok(bytes) = fs::read(&p).or_else(|_| fs::read(&fallback)) {
+                            return http_response(StatusCode::OK, "image/png", bytes);
+                        }
                     }
-                    task = next;
-                    pending.retain(|task: &(crate::history::HistoryItem, bool)| task.1);
-                } else {
-                    pending.push_back(next);
+                    http_response(StatusCode::NOT_FOUND, "text/plain", b"not found".to_vec())
                 }
-            }
-            let (item, thumbnail) = task;
-            let result = History::new(&media_root, days)
-                .and_then(|store| store.load_item(&item, thumbnail))
-                .map(|image| {
-                    let bounds = if thumbnail { (240, 160) } else { (1280, 1280) };
-                    image::DynamicImage::ImageRgba8(image)
-                        .thumbnail(bounds.0, bounds.1)
-                        .to_rgba8()
-                });
-            if media_results.send((item.id, thumbnail, result)).is_err() {
-                break;
-            }
-        }
-    });
-    let filter = child(
-        hwnd,
-        "EDIT",
-        "",
-        ES_AUTOHSCROLL as u32,
-        FILTER,
-        [20, 16, 600, 34],
-    );
-    SendMessageW(
-        filter,
-        EM_SETCUEBANNER,
-        1,
-        wide("搜索历史 / OCR…").as_ptr() as isize,
-    );
-    let text = child(
-        hwnd,
-        "EDIT",
-        "",
-        ES_MULTILINE as u32 | ES_READONLY as u32 | ES_AUTOVSCROLL as u32 | WS_VSCROLL,
-        TEXT,
-        [450, 430, 500, 130],
-    );
-    let mut buttons = vec![];
-    for (id, label) in [
-        (PIN, "贴到桌面"),
-        (COPY, "复制原图"),
-        (SAVE, "另存为…"),
-        (OCR_COPY, "复制文字"),
-        (CLEAR, "清空历史…"),
-        (REMOVE, "删除选中…"),
-        (CLOSE, "close"),
-        (REPLAY, "回溯"),
-    ] {
-        let button = child(
-            hwnd,
-            "BUTTON",
-            label,
-            BS_PUSHBUTTON as u32,
-            id,
-            [0, 0, 100, 32],
-        );
-        theme::button(
-            button,
-            if id == PIN {
-                theme::ICON_LABEL_PRIMARY
-            } else if [CLEAR, REMOVE].contains(&id) {
-                theme::DANGER_BUTTON
-            } else if [COPY, SAVE, REPLAY].contains(&id) {
-                theme::ICON_LABEL_SECONDARY
-            } else {
-                if id == CLOSE {
-                    theme::ICON_BUTTON
-                } else {
-                    theme::ACTION_BUTTON
+                _ if path.starts_with("/preview/") => {
+                    let id = &path["/preview/".len()..];
+                    if valid_id(id)
+                        && let Ok(bytes) = fs::read(images_root.join(format!("{id}.png")))
+                    {
+                        return http_response(StatusCode::OK, "image/png", bytes);
+                    }
+                    http_response(StatusCode::NOT_FOUND, "text/plain", b"not found".to_vec())
                 }
-            },
-        );
-        buttons.push(button);
-    }
-    data.list = child(
-        hwnd,
-        "LISTBOX",
-        "",
-        WS_VSCROLL
-            | LBS_EXTENDEDSEL as u32
-            | LBS_NOTIFY as u32
-            | LBS_OWNERDRAWFIXED as u32
-            | LBS_HASSTRINGS as u32
-            | LBS_NOINTEGRALHEIGHT as u32,
-        1,
-        [10, 65, 390, 500],
-    );
+                _ => http_response(StatusCode::NOT_FOUND, "text/plain", b"not found".to_vec()),
+            }
+        })
+        .with_ipc_handler(move |req| {
+            if ipc_tx.send(req.into_body()).is_ok() {
+                PostMessageW(owner as HWND, WM_HISTORY_IPC, 0, 0);
+            }
+        })
+        .with_url("http://ptools-history.localhost/index.html")
+        .build_as_child(&ParentHwnd(hwnd))
+        .map_err(|e| format!("初始化图片历史 WebView2 失败：{e}"))?;
+
+    let data = &mut *view(hwnd);
     data.library = Some(Library {
-        filter,
-        text,
-        buttons,
+        _context: context,
+        webview,
+        web_ready: false,
+        ipc_rx,
         all,
         texts: read_json(&state.root.join("history-ocr.json")).unwrap_or_default(),
         errors: BTreeMap::new(),
         attempted: HashSet::new(),
         query: String::new(),
-        selected: None,
-        preview: None,
-        media_sender,
-        media_receiver,
-        thumbnails: HashMap::new(),
-        thumbnail_order: VecDeque::new(),
-        thumbnail_pending: HashSet::new(),
+        selected_ids: vec![],
+        active_id: None,
         sender,
         receiver,
         cancelled,
@@ -332,84 +278,88 @@ pub(super) unsafe fn open(state: &mut App) -> Result<()> {
         pending: 0,
         status: "双击或 Enter 贴图 · Ctrl+C 复制图片 · Esc 关闭".into(),
     });
-    for control in [filter, text, data.list]
-        .into_iter()
-        .chain(data.library.as_ref().unwrap().buttons.iter().copied())
-    {
-        if [filter, text, data.list].contains(&control) {
-            theme::native_control(control);
-        }
-        SendMessageW(control, WM_SETFONT, data.font as usize, 1);
-        SetWindowSubclass(control, Some(control_proc), 7, hwnd as usize);
-    }
     refresh(hwnd, true);
-    layout(hwnd);
     SetTimer(hwnd, POLL, 120, None);
-    SetFocus(filter);
+    SetForegroundWindow(hwnd);
+    if let Some(lib) = &data.library {
+        let _ = lib.webview.focus();
+    }
     Ok(())
 }
-unsafe fn layout(hwnd: HWND) {
+
+unsafe fn push_state(hwnd: HWND) {
     let data = &mut *view(hwnd);
-    let Some(lib) = &data.library else {
+    let Some(lib) = data.library.as_ref() else {
         return;
     };
-    let mut rc = RECT::default();
-    GetClientRect(hwnd, &mut rc);
-    let s = |v| unit(hwnd, v);
-    let split = rc.right * 45 / 100;
-    MoveWindow(lib.filter, rc.right - s(206), s(17), s(158), s(23), 1);
-    theme::floating(lib.filter, s(10));
-    MoveWindow(
-        data.list,
-        s(10),
-        s(96),
-        split - s(20),
-        (rc.bottom - s(168)).max(1),
-        1,
-    );
-    SendMessageW(data.list, LB_SETITEMHEIGHT, 0, s(86) as isize);
-    MoveWindow(
-        lib.text,
-        split + s(24),
-        s(308),
-        rc.right - split - s(48),
-        s(66),
-        1,
-    );
-    let footer = rc.bottom - s(32);
-    let inset = split + s(16);
-    let w = rc.right - split - s(32);
-    for (i, &button) in lib.buttons.iter().enumerate() {
-        let (x, y, width, height) = match i {
-            0 => (inset, footer - s(96), (w - s(8)) / 2, s(40)),
-            7 => (
-                inset + (w + s(8)) / 2,
-                footer - s(96),
-                (w - s(8)) / 2,
-                s(40),
-            ),
-            1 => (inset, footer - s(48), (w - s(8)) / 2, s(32)),
-            2 => (
-                inset + (w + s(8)) / 2,
-                footer - s(48),
-                (w - s(8)) / 2,
-                s(32),
-            ),
-            3 => (rc.right - s(104), s(281), s(80), s(24)),
-            4 => (split - s(100), s(62), s(88), s(26)),
-            5 => (split - s(200), s(62), s(96), s(26)),
-            _ => (rc.right - s(38), s(13), s(26), s(26)),
-        };
-        MoveWindow(button, x, y, width, height, 1);
+    if !lib.web_ready {
+        return;
     }
-    theme::framed_floating(hwnd, s(12));
-    InvalidateRect(hwnd, null(), 0);
+    let item = active_item(data);
+    let can_replay = lib.selected_ids.len() == 1
+        && item.as_ref().is_some_and(|i| {
+            History::new(&(*data.app).root, (*data.app).settings.history_days)
+                .is_ok_and(|h| h.has_replay(&i.id))
+        });
+    let ocr_text = match item.as_ref() {
+        None => "没有选中图片".into(),
+        Some(item) => {
+            if let Some(text) = lib.texts.get(&item.id) {
+                if text.trim().is_empty() {
+                    "未识别到文字，仍可复制或保存图片。".into()
+                } else {
+                    text.clone()
+                }
+            } else if let Some(error) = lib.errors.get(&item.id) {
+                format!("文字识别失败：{error}\n\n关闭并重新打开历史可重试；图片操作仍可使用。")
+            } else {
+                "正在离线识别文字…".into()
+            }
+        }
+    };
+    let can_copy_ocr = item
+        .as_ref()
+        .and_then(|i| lib.texts.get(&i.id))
+        .is_some_and(|s| !s.trim().is_empty());
+
+    let items: Vec<serde_json::Value> = data
+        .history
+        .iter()
+        .map(|h| {
+            json!({
+                "id": h.id,
+                "source": h.source,
+                "width": h.width,
+                "height": h.height,
+                "time": local_time(h.created).split_whitespace().last().unwrap_or(""),
+                "age": relative_age(h.created),
+            })
+        })
+        .collect();
+
+    let payload = json!({
+        "kind": "state",
+        "totalCount": lib.all.len(),
+        "query": lib.query,
+        "items": items,
+        "selectedIds": lib.selected_ids,
+        "activeId": lib.active_id,
+        "ocrText": ocr_text,
+        "canCopyOcr": can_copy_ocr,
+        "canReplay": can_replay,
+        "status": lib.status,
+    });
+    if let Ok(json_str) = serde_json::to_string(&payload) {
+        let script = format!("window.__ptoolsHistoryReceive&&window.__ptoolsHistoryReceive({json_str});");
+        let _ = lib.webview.evaluate_script(&script);
+    }
 }
+
 unsafe fn refresh(hwnd: HWND, select_first: bool) {
     let data = &mut *view(hwnd);
-    let selected_before = selected_ids(data);
     let lib = data.library.as_mut().unwrap();
-    let previous = lib.selected.clone();
+    let prev_active = lib.active_id.clone();
+    let prev_selected = lib.selected_ids.clone();
     let query = lib.query.to_lowercase();
     data.history = lib
         .all
@@ -429,97 +379,35 @@ unsafe fn refresh(hwnd: HWND, select_first: bool) {
         })
         .cloned()
         .collect();
-    SendMessageW(data.list, WM_SETREDRAW, 0, 0);
-    SendMessageW(data.list, LB_RESETCONTENT, 0, 0);
-    for item in &data.history {
-        SendMessageW(
-            data.list,
-            LB_ADDSTRING,
-            0,
-            wide(&format!("{} · {}×{}", item.source, item.width, item.height)).as_ptr() as isize,
-        );
+
+    let visible_ids: HashSet<&str> = data.history.iter().map(|i| i.id.as_str()).collect();
+    lib.selected_ids.retain(|id| visible_ids.contains(id.as_str()));
+    if lib.selected_ids.is_empty() && select_first && !data.history.is_empty() {
+        let pick = prev_active
+            .filter(|id| visible_ids.contains(id.as_str()))
+            .or_else(|| {
+                prev_selected
+                    .into_iter()
+                    .find(|id| visible_ids.contains(id.as_str()))
+            })
+            .unwrap_or_else(|| data.history[0].id.clone());
+        lib.selected_ids = vec![pick.clone()];
+        lib.active_id = Some(pick);
+    } else if !lib
+        .active_id
+        .as_deref()
+        .is_some_and(|id| visible_ids.contains(id))
+    {
+        lib.active_id = lib.selected_ids.first().cloned();
     }
-    let selection = previous
-        .and_then(|id| data.history.iter().position(|i| i.id == id))
-        .or_else(|| (!data.history.is_empty() && select_first).then_some(0));
-    if let Some(i) = selection {
-        SendMessageW(data.list, LB_SETSEL, 1, i as isize);
-        SendMessageW(data.list, LB_SETCARETINDEX, i, 0);
-    }
-    for (i, item) in data.history.iter().enumerate() {
-        if selected_before.contains(&item.id) {
-            SendMessageW(data.list, LB_SETSEL, 1, i as isize);
-        }
-    }
-    SendMessageW(data.list, WM_SETREDRAW, 1, 0);
-    InvalidateRect(data.list, null(), 1);
-    select(hwnd);
+    ensure_ocr_for_active(hwnd);
+    push_state(hwnd);
 }
-unsafe fn select(hwnd: HWND) {
+
+unsafe fn ensure_ocr_for_active(hwnd: HWND) {
     let data = &mut *view(hwnd);
-    let item = selected(data);
-    let count = selected_ids(data).len();
+    let item = active_item(data);
     let lib = data.library.as_mut().unwrap();
-    EnableWindow(lib.buttons[5], i32::from(count > 0));
-    SetWindowTextW(
-        lib.buttons[5],
-        wide(&if count > 1 {
-            format!("删除选中 ({count})")
-        } else {
-            "删除选中…".into()
-        })
-        .as_ptr(),
-    );
-    let next_selected = item.as_ref().map(|i| i.id.clone());
-    let changed = lib.selected != next_selected;
-    lib.selected = next_selected;
-    EnableWindow(
-        lib.buttons[7],
-        i32::from(
-            count == 1
-                && item.as_ref().is_some_and(|item| {
-                    History::new(&(*data.app).root, (*data.app).settings.history_days)
-                        .is_ok_and(|h| h.has_replay(&item.id))
-                }),
-        ),
-    );
-    if changed {
-        lib.preview = item
-            .as_ref()
-            .and_then(|i| lib.thumbnails.get(&i.id))
-            .and_then(|image| image.clone());
-        if let Some(item) = &item {
-            let _ = lib.media_sender.send((item.clone(), false));
-        }
-    }
-    let content = match item.as_ref() {
-        None => "没有选中图片".into(),
-        Some(item) => {
-            if let Some(text) = lib.texts.get(&item.id) {
-                if text.trim().is_empty() {
-                    "未识别到文字，仍可复制或保存图片。".into()
-                } else {
-                    text.clone()
-                }
-            } else if let Some(error) = lib.errors.get(&item.id) {
-                format!("文字识别失败：{error}\r\n\r\n关闭并重新打开历史可重试；图片操作仍可使用。")
-            } else {
-                "正在离线识别文字…".into()
-            }
-        }
-    };
-    SetWindowTextW(lib.text, wide(&content).as_ptr());
-    for &button in &lib.buttons[..4] {
-        EnableWindow(button, i32::from(item.is_some()));
-    }
-    EnableWindow(
-        lib.buttons[3],
-        i32::from(
-            item.as_ref()
-                .and_then(|i| lib.texts.get(&i.id))
-                .is_some_and(|s| !s.is_empty()),
-        ),
-    );
     if let Some(item) = item
         && !lib.texts.contains_key(&item.id)
         && !lib.attempted.contains(&item.id)
@@ -529,17 +417,94 @@ unsafe fn select(hwnd: HWND) {
         lib.attempted.insert(item.id.clone());
         let _ = lib.sender.send(vec![item]);
     }
-    InvalidateRect(hwnd, null(), 0);
 }
-unsafe fn action(hwnd: HWND, id: usize) -> Result<()> {
-    if id == CLOSE {
-        DestroyWindow(hwnd);
-        return Ok(());
+
+unsafe fn handle_ipc(hwnd: HWND) {
+    let data = &mut *view(hwnd);
+    let messages: Vec<String> = data
+        .library
+        .as_ref()
+        .map(|l| l.ipc_rx.try_iter().collect())
+        .unwrap_or_default();
+    for raw in messages {
+        let Ok(msg) = serde_json::from_str::<serde_json::Value>(&raw) else {
+            continue;
+        };
+        let kind = msg.get("type").and_then(|v| v.as_str()).unwrap_or("");
+        match kind {
+            "ready" => {
+                if let Some(lib) = data.library.as_mut() {
+                    lib.web_ready = true;
+                }
+                push_state(hwnd);
+            }
+            "startDrag" => {
+                ReleaseCapture();
+                SendMessageW(hwnd, WM_NCLBUTTONDOWN, HTCAPTION as usize, 0);
+            }
+            "close" => {
+                DestroyWindow(hwnd);
+                return;
+            }
+            "filter" => {
+                let query = msg
+                    .get("query")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .to_string();
+                let lib = data.library.as_mut().unwrap();
+                lib.query = query;
+                if !lib.query.is_empty() && !lib.indexing {
+                    let batch: Vec<_> = lib
+                        .all
+                        .iter()
+                        .filter(|i| !lib.texts.contains_key(&i.id) && !lib.attempted.contains(&i.id))
+                        .cloned()
+                        .collect();
+                    if !batch.is_empty() {
+                        lib.pending += batch.len();
+                        lib.attempted.extend(batch.iter().map(|i| i.id.clone()));
+                        lib.indexing = true;
+                        lib.status = "正在建立离线文字索引，可继续操作".into();
+                        let _ = lib.sender.send(batch);
+                    }
+                }
+                refresh(hwnd, true);
+            }
+            "select" => {
+                let ids: Vec<String> = msg
+                    .get("ids")
+                    .and_then(|v| v.as_array())
+                    .map(|arr| {
+                        arr.iter()
+                            .filter_map(|v| v.as_str().map(String::from))
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                let active = msg.get("activeId").and_then(|v| v.as_str()).map(String::from);
+                if let Some(lib) = data.library.as_mut() {
+                    lib.selected_ids = ids;
+                    lib.active_id = active;
+                }
+                ensure_ocr_for_active(hwnd);
+                push_state(hwnd);
+            }
+            "pin" | "copyImage" | "saveImage" | "copyOcr" | "replay" | "removeSelected"
+            | "clearAll" => {
+                if let Err(e) = perform_action(hwnd, kind) {
+                    alert(hwnd, &e);
+                }
+            }
+            _ => {}
+        }
     }
+}
+
+unsafe fn perform_action(hwnd: HWND, kind: &str) -> Result<()> {
     let data = &mut *view(hwnd);
     let state = &mut *data.app;
-    if id == CLEAR || id == REMOVE {
-        let ids: Vec<String> = if id == CLEAR {
+    if kind == "clearAll" || kind == "removeSelected" {
+        let ids: Vec<String> = if kind == "clearAll" {
             data.library
                 .as_ref()
                 .unwrap()
@@ -548,12 +513,12 @@ unsafe fn action(hwnd: HWND, id: usize) -> Result<()> {
                 .map(|i| i.id.clone())
                 .collect()
         } else {
-            selected_ids(data)
+            data.library.as_ref().unwrap().selected_ids.clone()
         };
         if ids.is_empty() {
             return Ok(());
         }
-        let message = if id == CLEAR {
+        let message = if kind == "clearAll" {
             "删除全部图片历史？当前桌面贴图不受影响。".to_string()
         } else {
             format!(
@@ -572,57 +537,34 @@ unsafe fn action(hwnd: HWND, id: usize) -> Result<()> {
         refresh(hwnd, true);
         return Ok(());
     }
-    let Some(item) = selected(data) else {
+    let Some(item) = active_item(data) else {
         return Ok(());
     };
-    if id == REPLAY {
+    if kind == "replay" {
         return replay::open(state, &item.id);
     }
+    if kind == "copyOcr" {
+        if let Some(text) = data.library.as_ref().and_then(|l| l.texts.get(&item.id)) {
+            copy_text(hwnd, text)?;
+        }
+        return Ok(());
+    }
     let image = History::new(&state.root, state.settings.history_days)?.load_item(&item, false)?;
-    match id {
-        PIN => {
+    match kind {
+        "pin" => {
             pin(state, image, None, false, None)?;
         }
-        COPY => copy_image(hwnd, &image)?,
-        SAVE => {
+        "copyImage" => copy_image(hwnd, &image)?,
+        "saveImage" => {
             if let Some(path) = save_dialog(hwnd) {
                 save_image(&path, &image)?;
-            }
-        }
-        OCR_COPY => {
-            if let Some(text) = data.library.as_ref().and_then(|l| l.texts.get(&item.id)) {
-                copy_text(hwnd, text)?;
             }
         }
         _ => {}
     }
     Ok(())
 }
-unsafe extern "system" fn control_proc(
-    hwnd: HWND,
-    msg: u32,
-    w: WPARAM,
-    l: LPARAM,
-    _id: usize,
-    parent: usize,
-) -> LRESULT {
-    if msg == WM_KEYDOWN && [VK_RETURN as usize, VK_ESCAPE as usize].contains(&w) {
-        PostMessageW(parent as HWND, WM_KEYDOWN, w, l);
-        return 0;
-    }
-    if msg == WM_KEYDOWN
-        && w == 0x43
-        && GetKeyState(VK_CONTROL as i32) < 0
-        && hwnd == (*view(parent as HWND)).list
-    {
-        PostMessageW(parent as HWND, WM_COMMAND, COPY, 0);
-        return 0;
-    }
-    if msg == WM_CHAR && [VK_RETURN as usize, VK_ESCAPE as usize].contains(&w) {
-        return 0;
-    }
-    DefSubclassProc(hwnd, msg, w, l)
-}
+
 pub(super) unsafe fn message(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> Option<LRESULT> {
     let data = &mut *view(hwnd);
     data.library.as_ref()?;
@@ -630,375 +572,41 @@ pub(super) unsafe fn message(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> Opti
         let lib = data.library.as_ref().unwrap();
         let _ = write_json(
             &(*data.app).root.join(".history-diagnostics.json"),
-            &serde_json::json!({
-                "count":data.history.len(),"preview_size":lib.preview.as_ref().map(|image|[image.width(),image.height()]),"thumbnails":lib.thumbnails.len()
+            &json!({
+                "count": data.history.len(),
+                "total": lib.all.len(),
+                "selected": lib.selected_ids.len(),
             }),
         );
         return Some(0);
     }
     match msg {
-        WM_PAINT | WM_PRINTCLIENT => {
+        WM_ERASEBKGND => Some(1),
+        WM_PAINT => {
             let mut ps = PAINTSTRUCT::default();
-            let dc = if msg == WM_PAINT {
-                BeginPaint(hwnd, &mut ps)
-            } else {
-                w as HDC
-            };
-            let glass = theme::GlassPaint::new(hwnd, dc);
-            let dc = glass.dc();
+            let dc = BeginPaint(hwnd, &mut ps);
             let mut rc = RECT::default();
             GetClientRect(hwnd, &mut rc);
-            theme::fill(dc, &rc, theme::BACKGROUND);
-            let split = rc.right * 45 / 100;
-            let s = |v| unit(hwnd, v);
-            let footer = rc.bottom - s(32);
-            theme::fill(
-                dc,
-                &RECT {
-                    left: 0,
-                    top: s(56),
-                    right: split,
-                    bottom: footer,
-                },
-                theme::SURFACE,
-            );
-            theme::fill(
-                dc,
-                &RECT {
-                    left: split,
-                    top: s(56),
-                    right: rc.right,
-                    bottom: footer,
-                },
-                theme::rgb(252, 251, 253),
-            );
-            theme::fill(
-                dc,
-                &RECT {
-                    left: 0,
-                    top: footer,
-                    right: rc.right,
-                    bottom: rc.bottom,
-                },
-                theme::SURFACE,
-            );
-            for line in [
-                RECT {
-                    left: 0,
-                    top: s(56),
-                    right: rc.right,
-                    bottom: s(56) + 1,
-                },
-                RECT {
-                    left: split,
-                    top: s(56),
-                    right: split + 1,
-                    bottom: footer,
-                },
-            ] {
-                theme::fill(dc, &line, theme::BORDER);
-            }
-            let lib = data.library.as_ref().unwrap();
-            theme::icon(dc, rect(hwnd, 16, 18, 22, 22), "history", theme::ACCENT);
-            let heading = CreateFontW(
-                -s(16),
-                0,
-                0,
-                0,
-                600,
-                0,
-                0,
-                0,
-                DEFAULT_CHARSET as u32,
-                0,
-                0,
-                theme::TEXT_QUALITY,
-                0,
-                wide(theme::sans()).as_ptr(),
-            );
-            let old_heading = SelectObject(dc, heading);
-            SetBkMode(dc, TRANSPARENT as i32);
-            SetTextColor(dc, theme::TEXT);
-            let mut heading_rect = rect(hwnd, 48, 15, 380, 28);
-            theme::draw_text(
-                dc,
-                wide(&format!("历史与贴图库  {} 项", lib.all.len())).as_ptr(),
-                -1,
-                &mut heading_rect,
-                DT_SINGLELINE | DT_VCENTER,
-            );
-            SelectObject(dc, old_heading);
-            DeleteObject(heading);
-            theme::rounded(
-                dc,
-                RECT {
-                    left: rc.right - s(232),
-                    top: s(13),
-                    right: rc.right - s(44),
-                    bottom: s(43),
-                },
-                s(15),
-                theme::SURFACE,
-                None,
-            );
-            theme::icon(
-                dc,
-                RECT {
-                    left: rc.right - s(225),
-                    top: s(20),
-                    right: rc.right - s(211),
-                    bottom: s(34),
-                },
-                "search",
-                theme::MUTED,
-            );
-            label(
-                dc,
-                data,
-                "",
-                rect(hwnd, 48, 15, 380, 28),
-                theme::TEXT,
-                DT_SINGLELINE | DT_VCENTER,
-            );
-            label(
-                dc,
-                data,
-                "最近捕获",
-                rect(hwnd, 12, 64, 160, 24),
-                theme::MUTED,
-                DT_SINGLELINE | DT_VCENTER,
-            );
-            let preview = RECT {
-                left: split + s(16),
-                top: s(73),
-                right: rc.right - s(16),
-                bottom: s(265),
-            };
-            theme::rounded(dc, preview, s(12), theme::SURFACE, Some(theme::BORDER));
-            if let Some(image) = &lib.preview {
-                let space = [
-                    (preview.right - preview.left - s(18)).max(1),
-                    (preview.bottom - preview.top - s(18)).max(1),
-                ];
-                let ratio = (space[0] as f64 / image.width() as f64)
-                    .min(space[1] as f64 / image.height() as f64);
-                let w = (image.width() as f64 * ratio) as i32;
-                let h = (image.height() as f64 * ratio) as i32;
-                draw_image(
-                    dc,
-                    image,
-                    [
-                        preview.left + (preview.right - preview.left - w) / 2,
-                        preview.top + (preview.bottom - preview.top - h) / 2,
-                        w,
-                        h,
-                    ],
-                );
-            }
-            theme::rounded(
-                dc,
-                RECT {
-                    left: split + s(16),
-                    top: s(277),
-                    right: rc.right - s(16),
-                    bottom: s(384),
-                },
-                s(12),
-                theme::SURFACE,
-                None,
-            );
-            theme::icon(
-                dc,
-                RECT {
-                    left: split + s(26),
-                    top: s(286),
-                    right: split + s(42),
-                    bottom: s(302),
-                },
-                "copy",
-                theme::ACCENT,
-            );
-            label(
-                dc,
-                data,
-                "离线识别文本",
-                RECT {
-                    left: split + s(48),
-                    top: s(280),
-                    right: rc.right - s(80),
-                    bottom: s(306),
-                },
-                theme::TEXT,
-                DT_SINGLELINE | DT_VCENTER,
-            );
-            label(
-                dc,
-                data,
-                &format!("{} / {} 项 · Ctrl 多选", data.history.len(), lib.all.len()),
-                RECT {
-                    left: s(16),
-                    top: footer,
-                    right: split - s(16),
-                    bottom: rc.bottom,
-                },
-                theme::MUTED,
-                DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS,
-            );
-            label(
-                dc,
-                data,
-                &lib.status,
-                RECT {
-                    left: split + s(16),
-                    top: footer,
-                    right: rc.right - s(16),
-                    bottom: rc.bottom,
-                },
-                theme::MUTED,
-                DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS,
-            );
-            if !theme::has_native_frame(hwnd) {
-                theme::window_outline(dc, rc, s(12));
-            }
-            glass.finish();
-            if msg == WM_PAINT {
-                EndPaint(hwnd, &ps);
+            FillRect(dc, &rc, theme::background_brush());
+            EndPaint(hwnd, &ps);
+            Some(0)
+        }
+        WM_HISTORY_IPC => {
+            handle_ipc(hwnd);
+            Some(0)
+        }
+        WM_SIZE => {
+            let mut cr = RECT::default();
+            GetClientRect(hwnd, &mut cr);
+            if let Some(lib) = &data.library {
+                let _ = lib.webview.set_bounds(Rect {
+                    position: PhysicalPosition::new(0, 0).into(),
+                    size: PhysicalSize::new(cr.right.max(1) as u32, cr.bottom.max(1) as u32).into(),
+                });
             }
             Some(0)
         }
-        WM_CTLCOLOREDIT | WM_CTLCOLORSTATIC | WM_CTLCOLORLISTBOX => {
-            let dc = w as HDC;
-            SetBkColor(dc, theme::SURFACE);
-            SetTextColor(dc, theme::TEXT);
-            Some(theme::material_brush(dc, theme::surface_brush()) as isize)
-        }
-        WM_MEASUREITEM => {
-            let item = &mut *(l as *mut MEASUREITEMSTRUCT);
-            if item.CtlType == ODT_LISTBOX {
-                item.itemHeight = unit(hwnd, 86) as u32;
-                Some(1)
-            } else {
-                None
-            }
-        }
-        WM_DRAWITEM => {
-            let item = &*(l as *const DRAWITEMSTRUCT);
-            if item.CtlType != ODT_LISTBOX {
-                return None;
-            }
-            let s = |v| unit(hwnd, v);
-            theme::fill(item.hDC, &item.rcItem, theme::SURFACE);
-            if let Some(h) = data.history.get(item.itemID as usize) {
-                let r = RECT {
-                    left: item.rcItem.left + s(2),
-                    top: item.rcItem.top + s(3),
-                    right: item.rcItem.right - s(2),
-                    bottom: item.rcItem.bottom - s(3),
-                };
-                theme::rounded(
-                    item.hDC,
-                    r,
-                    s(12),
-                    theme::BACKGROUND,
-                    Some(if item.itemState & ODS_SELECTED != 0 {
-                        theme::ACCENT
-                    } else {
-                        theme::BORDER
-                    }),
-                );
-                {
-                    let lib = data.library.as_mut().unwrap();
-                    if !lib.thumbnails.contains_key(&h.id)
-                        && lib.thumbnail_pending.insert(h.id.clone())
-                    {
-                        let _ = lib.media_sender.send((h.clone(), true));
-                    }
-                    if let Some(Some(image)) = lib.thumbnails.get(&h.id) {
-                        let ratio = (s(78) as f64 / image.width() as f64)
-                            .min(s(62) as f64 / image.height() as f64);
-                        let w = (image.width() as f64 * ratio) as i32;
-                        let height = (image.height() as f64 * ratio) as i32;
-                        draw_image(
-                            item.hDC,
-                            image,
-                            [
-                                r.left + s(8) + (s(78) - w) / 2,
-                                r.top + (r.bottom - r.top - height) / 2,
-                                w,
-                                height,
-                            ],
-                        );
-                    }
-                }
-                let badge = RECT {
-                    left: r.right - s(66),
-                    top: r.top + s(14),
-                    right: r.right - s(10),
-                    bottom: r.top + s(34),
-                };
-                theme::rounded(item.hDC, badge, s(4), theme::SURFACE, None);
-                label(
-                    item.hDC,
-                    data,
-                    &h.source,
-                    badge,
-                    theme::MUTED,
-                    DT_SINGLELINE | DT_CENTER | DT_VCENTER | DT_END_ELLIPSIS,
-                );
-                label(
-                    item.hDC,
-                    data,
-                    local_time(h.created)
-                        .split_whitespace()
-                        .last()
-                        .unwrap_or(""),
-                    RECT {
-                        left: r.left + s(96),
-                        top: r.top + s(16),
-                        right: r.right - s(10),
-                        bottom: r.top + s(35),
-                    },
-                    theme::TEXT,
-                    DT_SINGLELINE | DT_END_ELLIPSIS,
-                );
-                label(
-                    item.hDC,
-                    data,
-                    &format!("{} × {} · {}", h.width, h.height, relative_age(h.created)),
-                    RECT {
-                        left: r.left + s(96),
-                        top: r.top + s(42),
-                        right: r.right - s(10),
-                        bottom: r.top + s(63),
-                    },
-                    theme::MUTED,
-                    DT_SINGLELINE | DT_END_ELLIPSIS,
-                );
-            }
-            Some(1)
-        }
         WM_DPICHANGED => {
-            let mut font: LOGFONTW = zeroed();
-            GetObjectW(
-                data.font,
-                size_of::<LOGFONTW>() as i32,
-                (&mut font as *mut LOGFONTW).cast(),
-            );
-            font.lfHeight = -unit(hwnd, theme::ACTION_SIZE);
-            let next = CreateFontIndirectW(&font);
-            if !next.is_null() {
-                let previous = data.font;
-                data.font = next;
-                let lib = data.library.as_ref().unwrap();
-                for control in [lib.filter, lib.text, data.list]
-                    .into_iter()
-                    .chain(lib.buttons.iter().copied())
-                {
-                    SendMessageW(control, WM_SETFONT, next as usize, 1);
-                }
-                DeleteObject(previous);
-            }
-            SendMessageW(data.list, LB_SETITEMHEIGHT, 0, unit(hwnd, 86) as isize);
             let rect = &*(l as *const RECT);
             SetWindowPos(
                 hwnd,
@@ -1009,51 +617,10 @@ pub(super) unsafe fn message(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> Opti
                 rect.bottom - rect.top,
                 SWP_NOZORDER | SWP_NOACTIVATE,
             );
-            layout(hwnd);
-            Some(0)
-        }
-        WM_SIZE => {
-            layout(hwnd);
             Some(0)
         }
         WM_TIMER if w == POLL => {
-            let lib = data.library.as_mut().unwrap();
-            let mut media_changed = false;
-            while let Ok((id, thumbnail, result)) = lib.media_receiver.try_recv() {
-                if thumbnail {
-                    lib.thumbnail_pending.remove(&id);
-                    if lib.all.iter().any(|item| item.id == id) {
-                        if lib.thumbnail_order.len() >= 64
-                            && let Some(old) = lib.thumbnail_order.pop_front()
-                        {
-                            lib.thumbnails.remove(&old);
-                        }
-                        lib.thumbnail_order.push_back(id.clone());
-                        lib.thumbnails.insert(id, result.ok());
-                        media_changed = true;
-                    }
-                } else if lib.selected.as_deref() == Some(id.as_str()) {
-                    match result {
-                        Ok(image) => lib.preview = Some(image),
-                        Err(error) => lib.status = format!("预览不可用：{error}"),
-                    };
-                    media_changed = true;
-                }
-            }
-            if media_changed {
-                InvalidateRect(data.list, null(), 0);
-                InvalidateRect(hwnd, null(), 0);
-            }
-            let item = selected(data);
-            let available = selected_ids(data).len() == 1
-                && item.as_ref().is_some_and(|item| {
-                    History::new(&(*data.app).root, (*data.app).settings.history_days)
-                        .is_ok_and(|h| h.has_replay(&item.id))
-                });
-            EnableWindow(
-                data.library.as_ref().unwrap().buttons[7],
-                i32::from(available),
-            );
+            let item = active_item(data);
             let replay_note = item.as_ref().and_then(|item| {
                 let history =
                     History::new(&(*data.app).root, (*data.app).settings.history_days).ok()?;
@@ -1069,17 +636,17 @@ pub(super) unsafe fn message(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> Opti
                 })
             });
             let lib = data.library.as_mut().unwrap();
+            let mut changed = false;
             if let Some(note) = replay_note {
                 if lib.status != note {
                     lib.status = note;
-                    InvalidateRect(hwnd, null(), 0);
+                    changed = true;
                 }
-            } else if lib.status.starts_with("整屏快照") || lib.status.starts_with("此记录没有")
-            {
+            } else if lib.status.starts_with("整屏快照") || lib.status.starts_with("此记录没有") {
                 lib.status = "回溯恢复整屏、选区与标注 · Esc 关闭".into();
-                InvalidateRect(hwnd, null(), 0);
+                changed = true;
             }
-            let mut changed = false;
+            let mut ocr_changed = false;
             while let Ok((id, result)) = lib.receiver.try_recv() {
                 lib.pending = lib.pending.saturating_sub(1);
                 if lib.all.iter().any(|i| i.id == id) {
@@ -1092,81 +659,29 @@ pub(super) unsafe fn message(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> Opti
                             lib.errors.insert(id, error);
                         }
                     }
-                    changed = true;
+                    ocr_changed = true;
                 }
             }
-            if changed {
+            if ocr_changed {
                 let _ = write_json(&(*data.app).root.join("history-ocr.json"), &lib.texts);
                 if lib.pending == 0 {
                     lib.indexing = false;
                 }
                 if lib.query.is_empty() {
-                    select(hwnd);
+                    push_state(hwnd);
                 } else {
                     refresh(hwnd, true);
                 }
+            } else if changed {
+                push_state(hwnd);
             }
             Some(0)
-        }
-        WM_COMMAND => {
-            let id = w & 0xffff;
-            let event = (w >> 16) as u32;
-            if id == FILTER && event == EN_CHANGE {
-                let lib = data.library.as_mut().unwrap();
-                let mut text = vec![0u16; GetWindowTextLengthW(lib.filter).min(4096) as usize + 1];
-                let n = GetWindowTextW(lib.filter, text.as_mut_ptr(), text.len() as i32);
-                lib.query = String::from_utf16_lossy(&text[..n.max(0) as usize]);
-                if !lib.query.is_empty() && !lib.indexing {
-                    let batch: Vec<_> = lib
-                        .all
-                        .iter()
-                        .filter(|i| {
-                            !lib.texts.contains_key(&i.id) && !lib.attempted.contains(&i.id)
-                        })
-                        .cloned()
-                        .collect();
-                    if !batch.is_empty() {
-                        lib.pending += batch.len();
-                        lib.attempted.extend(batch.iter().map(|i| i.id.clone()));
-                        lib.indexing = true;
-                        lib.status = "正在建立离线文字索引，可继续操作".into();
-                        let _ = lib.sender.send(batch);
-                    }
-                }
-                refresh(hwnd, true);
-                Some(0)
-            } else if id == 1 && [LBN_SELCHANGE, LBN_DBLCLK].contains(&event) {
-                if event == LBN_DBLCLK {
-                    if let Err(e) = action(hwnd, PIN) {
-                        alert(hwnd, &e);
-                    }
-                } else {
-                    select(hwnd);
-                }
-                Some(0)
-            } else if (PIN..=REPLAY).contains(&id) {
-                if let Err(e) = action(hwnd, id) {
-                    alert(hwnd, &e);
-                }
-                Some(0)
-            } else {
-                None
-            }
         }
         WM_KEYDOWN if w == VK_ESCAPE as usize => {
             DestroyWindow(hwnd);
             Some(0)
         }
-        WM_KEYDOWN if w == VK_RETURN as usize => {
-            if let Err(e) = action(hwnd, PIN) {
-                alert(hwnd, &e);
-            }
-            Some(0)
-        }
         WM_CONTEXTMENU => Some(0),
-        _ => {
-            let _ = l;
-            None
-        }
+        _ => None,
     }
 }

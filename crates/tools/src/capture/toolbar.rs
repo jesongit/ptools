@@ -447,7 +447,7 @@ unsafe fn material(dc: HDC, data: &View, r: RECT, radius: i32, scale: i32) {
         .to_image();
         for pixel in frost.pixels_mut() {
             for c in 0..3 {
-                pixel[c] = ((pixel[c] as u32 * 38 + 255 * 217) / 255) as u8;
+                pixel[c] = ((pixel[c] as u32 * 24 + 255 * 231) / 255) as u8;
             }
             pixel[3] = 255;
         }
@@ -685,13 +685,15 @@ pub(super) unsafe fn draw(dc: HDC, data: &View, layout: &Layout) {
             + (data.stroke.clamp(1, MAX_STROKE) - 1) * (rail.right - rail.left) / (MAX_STROKE - 1);
         fill(dc, rail, theme::BORDER);
         fill(dc, RECT { right: x, ..rail }, theme::ACCENT);
-        let brush = CreateSolidBrush(theme::TEXT);
+        let brush = CreateSolidBrush(theme::BACKGROUND);
+        let pen = CreatePen(PS_SOLID, s(2).max(1), theme::ACCENT);
         let old = SelectObject(dc, brush);
-        let old_pen = SelectObject(dc, GetStockObject(NULL_PEN));
+        let old_pen = SelectObject(dc, pen);
         let y = (r.top + r.bottom) / 2;
-        Ellipse(dc, x - s(4), y - s(4), x + s(4) + 1, y + s(4) + 1);
+        Ellipse(dc, x - s(5), y - s(5), x + s(5) + 1, y + s(5) + 1);
         SelectObject(dc, old_pen);
         SelectObject(dc, old);
+        DeleteObject(pen);
         DeleteObject(brush);
         let (_, value) = stroke_value(data);
         let mut label = RECT {

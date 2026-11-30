@@ -1,149 +1,36 @@
 {
   "schemaVersion": 2,
-  "generatedAt": "2026-10-30T20:06:28.355436+08:00",
-  "title": "Design System: ptools",
-  "extensions": {
-    "colorMeta": {
-      "background": {
-        "role": "neutral",
-        "displayName": "白色工作面"
-      },
-      "surface": {
-        "role": "neutral",
-        "displayName": "浅灰辅助面"
-      },
-      "raised": {
-        "role": "neutral",
-        "displayName": "抬升灰"
-      },
-      "border": {
-        "role": "neutral",
-        "displayName": "轻分隔灰"
-      },
-      "text": {
-        "role": "neutral",
-        "displayName": "正文墨色"
-      },
-      "muted": {
-        "role": "neutral",
-        "displayName": "说明灰"
-      },
-      "disabled": {
-        "role": "neutral",
-        "displayName": "禁用灰"
-      },
-      "accent": {
-        "role": "primary",
-        "displayName": "操作蓝"
-      },
-      "accent-hover": {
-        "role": "primary",
-        "displayName": "悬停蓝"
-      },
-      "selection": {
-        "role": "neutral",
-        "displayName": "浅蓝选择面"
-      },
-      "success": {
-        "role": "neutral",
-        "displayName": "完成绿"
-      },
-      "danger": {
-        "role": "neutral",
-        "displayName": "警示红"
-      }
+  "generatedAt": "2026-11-30T08:50:00+08:00",
+  "title": "Design System: ptools (uTools WebView2 Modern Light)",
+  "tokens": {
+    "colors": {
+      "background": "#FFFFFF",
+      "surface": "#F6F7F9",
+      "raised": "#EEF0F5",
+      "border": "#E5E8EF",
+      "window-border": "#D0D6E0",
+      "text": "#181C24",
+      "muted": "#5C6573",
+      "disabled": "#949DAA",
+      "accent": "#3370FF",
+      "accent-hover": "#245BDB",
+      "selection": "#EEF4FF",
+      "success": "#00B42A",
+      "danger": "#F53F3F"
     },
-    "typographyMeta": {
-      "search": {
-        "purpose": "原生顶部输入，Microsoft YaHei UI。",
-        "displayName": "搜索输入"
-      },
-      "body": {
-        "purpose": "列表、面板正文和主要按钮。",
-        "displayName": "界面正文"
-      },
-      "label": {
-        "purpose": "状态、路径与说明。",
-        "displayName": "辅助说明"
-      },
-      "action": {
-        "purpose": "共享绘制的普通、命令和计算辅助动作。",
-        "displayName": "轻量动作"
-      },
-      "code": {
-        "purpose": "JetBrains Mono；原生可选择、可滚动的命令输出。",
-        "displayName": "命令正文"
-      },
-      "result": {
-        "purpose": "Plus Jakarta Sans；有效数值为36px半粗体，错误状态用较小界面字体。",
-        "displayName": "计算结果"
-      },
-      "keycap": {
-        "purpose": "JetBrains Mono 实际组合键；中文状态用 Microsoft YaHei UI，截图鼠标工具栏不常驻。",
-        "displayName": "启动器快捷键"
-      }
+    "typography": {
+      "search": { "fontFamily": "Microsoft YaHei UI", "fontSize": "20px", "fontWeight": 400 },
+      "body": { "fontFamily": "Microsoft YaHei UI", "fontSize": "13px", "fontWeight": 400 },
+      "label": { "fontFamily": "Microsoft YaHei UI", "fontSize": "12px", "fontWeight": 400 },
+      "code": { "fontFamily": "JetBrains Mono", "fontSize": "12.5px", "fontWeight": 400 },
+      "result": { "fontFamily": "Microsoft YaHei UI", "fontSize": "38px", "fontWeight": 700 },
+      "keycap": { "fontFamily": "JetBrains Mono", "fontSize": "12px", "fontWeight": 600 }
     },
-    "shadows": [],
-    "motion": [],
-    "breakpoints": [],
-    "materials": [
-      {
-        "name": "native-acrylic",
-        "value": "Win32 compositor backdrop with per-pixel alpha",
-        "purpose": "DWM alpha-bitmap-capable Windows 11 (26100+); unsupported systems retain solid rendering. White material alpha112/255, surface196/255, other near-white186/255; not CSS opacity."
-      },
-      {
-        "name": "frozen-capture-toolbar",
-        "value": "local frozen-pixel blur and white tint",
-        "purpose": "Only the covered UI material crop; stored and exported image pixels remain unchanged."
-      }
-    ],
-    "baseline": {
-      "version": "0.2.6",
-      "captureVersion": "0.2.5",
-      "commit": "70e4b7084cd19e76ea6a125aa1c17133f5b8a767",
-      "manifest": "design/baselines/v0.2.6/manifest.json",
-      "guide": "docs/ui-style-guide.md",
-      "normativeSource": "DESIGN.md"
+    "rounded": {
+      "control": "8px",
+      "card": "10px",
+      "panel": "12px",
+      "pill": "999px"
     }
-  },
-  "components": [],
-  "narrative": {
-    "northStar": "浅色原生工具界面",
-    "overview": "以用户确认、已发布并通过 run 验收的 ptools 0.2.6 / capture 0.2.5 为基准。白色工作面、浅灰辅助面、蓝色主操作、紧凑双栏和就近浮动工具。当前有效规则见 DESIGN.md、PRODUCT.md 与 docs/ui-style-guide.md；Stitch 和归档仅供参考。",
-    "keyCharacteristics": [
-      "复用共享原生主题、字体、图标和材质。",
-      "保持图文组合、列表中线、主操作位置与各场景一致。",
-      "保留全部已确认功能、原生交互与数据语义。",
-      "单行截图主栏、按需溢出菜单、长截图竖列与独立透明预览。",
-      "按实际变化更新，避免输入、选中与采样闪烁。"
-    ],
-    "rules": [
-      {
-        "section": "colors",
-        "name": "基准规则",
-        "body": "最新明确用户要求优先；当前已确认规则约束实现，代码偏差不自动成为规范，旧设计和归档不能覆盖当前基准。"
-      },
-      {
-        "section": "typography",
-        "name": "原生文字",
-        "body": "保留原生输入、中文组词、文字选区及按上下文复制；有效说明不以禁用色弱化。"
-      },
-      {
-        "section": "elevation",
-        "name": "真实证据",
-        "body": "原生界面需用所属最终构建和明确覆盖范围的实际证据验证，动态问题不能用静态图证明。"
-      }
-    ],
-    "dos": [
-      "复用共享主题和当前确认界面，按影响矩阵检查其他使用处。",
-      "基准变更同步更新有效规则、实际图片、清单、用户确认和验证限制。",
-      "产品行为见 PRODUCT.md，视觉规则见 DESIGN.md，验收见 docs/ui-style-guide.md。"
-    ],
-    "donts": [
-      "不用原始设计、生成稿、旧说明或临时实现偏差覆盖已确认基准。",
-      "不以精简画面为由移除能力或改变完成、历史语义。",
-      "不用空背景帧、HTML 仿制或旧构建冒充原生界面验收。"
-    ]
   }
 }

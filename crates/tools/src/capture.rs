@@ -2554,7 +2554,7 @@ unsafe fn history(state: &mut App) -> Result<()> {
 pub fn run(initial: Option<Invocation>, smoke: bool) -> Result<()> {
     unsafe {
         windows::Win32::System::WinRT::RoInitialize(
-            windows::Win32::System::WinRT::RO_INIT_MULTITHREADED,
+            windows::Win32::System::WinRT::RO_INIT_SINGLETHREADED,
         )
         .map_err(|e| e.to_string())?;
         SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);

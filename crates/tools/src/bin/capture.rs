@@ -8,8 +8,15 @@ fn main() {
 }
 fn run() -> Result<(), String> {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    let cli_ocr = args.first().map(String::as_str) == Some("--ocr")
+        || args.iter().any(|s| s == "--probe-ocr");
     unsafe {
-        windows_sys::Win32::System::Com::CoInitializeEx(std::ptr::null(), 0);
+        let mode = if cli_ocr {
+            0
+        } else {
+            windows_sys::Win32::System::Com::COINIT_APARTMENTTHREADED as u32
+        };
+        windows_sys::Win32::System::Com::CoInitializeEx(std::ptr::null(), mode);
     }
     if args.first().map(String::as_str) == Some("--ocr") {
         let path = args.get(1).ok_or("缺少图片路径")?;
