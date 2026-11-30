@@ -238,6 +238,7 @@ struct State {
     shell_pending: HashSet<String>,
     pending_ctx_menu: Option<(String, i32, i32, String)>,
     scale: f64,
+    positioning: bool,
     tx: Sender<Event>,
     rx: Receiver<Event>,
     tray: NOTIFYICONDATAW,
@@ -279,6 +280,18 @@ unsafe fn state(hwnd: HWND) -> *mut State {
 
 unsafe fn px(s: *mut State, n: i32) -> i32 {
     (n as f64 * (*s).scale).round() as i32
+}
+
+unsafe fn monitor_scale(monitor: HMONITOR) -> f64 {
+    let mut dpi_x: u32 = 0;
+    let mut dpi_y: u32 = 0;
+    if !monitor.is_null()
+        && GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &mut dpi_x, &mut dpi_y) == 0
+        && dpi_x > 0
+    {
+        return dpi_x as f64 / 96.0;
+    }
+    GetDpiForSystem().max(96) as f64 / 96.0
 }
 
 pub fn run(
@@ -367,7 +380,8 @@ pub fn run(
             shell_actions: HashMap::new(),
             shell_pending: HashSet::new(),
             pending_ctx_menu: None,
-            scale: GetDpiForSystem() as f64 / 96.0,
+            scale: GetDpiForSystem().max(96) as f64 / 96.0,
+            positioning: false,
             tx,
             rx,
             tray: zeroed(),
@@ -672,26 +686,58 @@ unsafe fn show(hwnd: HWND) {
     GetCursorPos(&mut point);
     let monitor = MonitorFromPoint(point, MONITOR_DEFAULTTONEAREST);
     (*s).monitor = monitor;
+    (*s).scale = monitor_scale(monitor);
     let mut info: MONITORINFO = zeroed();
     info.cbSize = size_of::<MONITORINFO>() as u32;
     GetMonitorInfoW(monitor, &mut info);
     let work = info.rcWork;
     let (lw, lh) = desired_dimensions(s);
-    let width = px(s, lw).min(work.right - work.left - 20).max(1);
-    let height = px(s, lh).min(work.bottom - work.top - 20).max(1);
-    let top = (work.top + (work.bottom - work.top) * 20 / 100)
-        .min(work.bottom - height - px(s, 16))
-        .max(work.top + px(s, 8));
-    SetWindowPos(
-        hwnd,
-        HWND_TOPMOST,
-        work.left + (work.right - work.left - width) / 2,
-        top,
-        width,
-        height,
-        SWP_SHOWWINDOW,
-    );
-    layout(hwnd);
+    let calc_rect = |scale: f64| -> (i32, i32, i32, i32) {
+        let width = ((lw as f64 * scale).round() as i32)
+            .min(work.right - work.left - 20)
+            .max(1);
+        let height = ((lh as f64 * scale).round() as i32)
+            .min(work.bottom - work.top - 20)
+            .max(1);
+        let pad_bottom = (16.0 * scale).round() as i32;
+        let pad_top = (8.0 * scale).round() as i32;
+        let x = work.left + (work.right - work.left - width) / 2;
+        let top = (work.top + (work.bottom - work.top) * 20 / 100)
+            .min(work.bottom - height - pad_bottom)
+            .max(work.top + pad_top);
+        (x, top, width, height)
+    };
+    let (x, top, width, height) = calc_rect((*s).scale);
+    (*s).positioning = true;
+    SetWindowPos(hwnd, HWND_TOPMOST, x, top, width, height, SWP_SHOWWINDOW);
+    let actual_dpi = GetDpiForWindow(hwnd);
+    if actual_dpi > 0 {
+        (*s).scale = actual_dpi as f64 / 96.0;
+    }
+    let (fx, fy, fw, fh) = calc_rect((*s).scale);
+    let mut actual = RECT::default();
+    GetWindowRect(hwnd, &mut actual);
+    if actual.left != fx
+        || actual.top != fy
+        || actual.right - actual.left != fw
+        || actual.bottom - actual.top != fh
+    {
+        SetWindowPos(
+            hwnd,
+            HWND_TOPMOST,
+            fx,
+            fy,
+            fw,
+            fh,
+            SWP_NOZORDER | SWP_NOACTIVATE,
+        );
+    }
+    (*s).positioning = false;
+    let mut cr = RECT::default();
+    GetClientRect(hwnd, &mut cr);
+    if let Some(wv) = &(*s).webview {
+        wv.resize(cr.right, cr.bottom);
+    }
     SetForegroundWindow(hwnd);
     if let Some(wv) = &(*s).webview {
         wv.focus();
@@ -2536,8 +2582,10 @@ unsafe fn handle_ipc(hwnd: HWND) {
                 }
             }
             "startDrag" => {
-                ReleaseCapture();
-                SendMessageW(hwnd, WM_NCLBUTTONDOWN, HTCAPTION as usize, 0);
+                if (GetAsyncKeyState(VK_LBUTTON as i32) as u16 & 0x8000) != 0 {
+                    ReleaseCapture();
+                    SendMessageW(hwnd, WM_NCLBUTTONDOWN, HTCAPTION as usize, 0);
+                }
             }
             "input" => {
                 let text = msg
@@ -3131,6 +3179,9 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM
         }
         WM_DPICHANGED => {
             (*s).scale = (w & 0xffff) as f64 / 96.0;
+            if (*s).positioning {
+                return 0;
+            }
             let rect = &*(l as *const RECT);
             SetWindowPos(
                 hwnd,
@@ -3141,7 +3192,16 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM
                 rect.bottom - rect.top,
                 SWP_NOZORDER | SWP_NOACTIVATE,
             );
+            (*s).monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
             layout(hwnd);
+            return 0;
+        }
+        WM_EXITSIZEMOVE => {
+            (*s).monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+            let dpi = GetDpiForWindow(hwnd);
+            if dpi > 0 {
+                (*s).scale = dpi as f64 / 96.0;
+            }
             return 0;
         }
         WM_TIMER if w == TIMER_REPAIR => {

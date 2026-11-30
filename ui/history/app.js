@@ -44,9 +44,72 @@ function escHtml(s) {
     .replace(/"/g, '&quot;');
 }
 
-document.querySelector('[data-drag-region]').addEventListener('mousedown', (e) => {
-  if (e.button !== 0 || e.target.closest('input, button')) return;
-  post({ type: 'startDrag' });
+// Disable default browser context menus everywhere
+document.addEventListener('contextmenu', (e) => {
+  e.preventDefault();
+});
+
+const _measureCanvas = document.createElement('canvas');
+const _measureCtx = _measureCanvas.getContext('2d');
+function measureInputTextWidth(input) {
+  if (!input.value) return 0;
+  const cs = getComputedStyle(input);
+  _measureCtx.font = `${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`;
+  return _measureCtx.measureText(input.value).width;
+}
+
+$filter.addEventListener('mousedown', (e) => {
+  if (e.button !== 0 || e.detail >= 2) return;
+  const rect = $filter.getBoundingClientRect();
+  const cs = getComputedStyle($filter);
+  const padLeft = parseFloat(cs.paddingLeft) || 0;
+  const relX = e.clientX - rect.left - padLeft + $filter.scrollLeft;
+  const textW = measureInputTextWidth($filter);
+  const inBlankArea = $filter.value.length === 0 || relX > textW + 8;
+
+  const startX = e.clientX;
+  const startY = e.clientY;
+  let started = false;
+
+  const cleanup = () => {
+    window.removeEventListener('mousemove', onMove, true);
+    window.removeEventListener('mouseup', cleanup, true);
+    window.removeEventListener('blur', cleanup);
+  };
+  const onMove = (me) => {
+    if ((me.buttons & 1) === 0) {
+      cleanup();
+      return;
+    }
+    const dx = Math.abs(me.clientX - startX);
+    const dy = Math.abs(me.clientY - startY);
+    const shouldDrag = inBlankArea
+      ? (dx >= 4 || dy >= 4)
+      : (dy >= 6 && dy > dx * 1.25);
+    if (shouldDrag && !started) {
+      started = true;
+      cleanup();
+      try {
+        if (inBlankArea) {
+          const end = $filter.value.length;
+          $filter.setSelectionRange(end, end);
+        }
+        window.getSelection()?.removeAllRanges();
+      } catch {}
+      post({ type: 'startDrag' });
+    }
+  };
+  window.addEventListener('mousemove', onMove, true);
+  window.addEventListener('mouseup', cleanup, true);
+  window.addEventListener('blur', cleanup);
+});
+
+document.addEventListener('mousedown', (e) => {
+  if (e.button !== 0) return;
+  if (e.target.closest('input, textarea, button, a, .history-card')) return;
+  if (e.target.closest('[data-drag-region], .footer-bar, .pane-head')) {
+    post({ type: 'startDrag' });
+  }
 });
 
 $filter.addEventListener('compositionstart', () => { composing = true; });

@@ -6,7 +6,7 @@ use raw_window_handle::{HandleError, HasWindowHandle, RawWindowHandle, Win32Wind
 use std::{num::NonZeroIsize, path::PathBuf, sync::mpsc::Sender};
 use windows_sys::Win32::{Foundation::HWND, UI::WindowsAndMessaging::PostMessageW};
 use wry::{
-    Rect, WebContext, WebView, WebViewBuilder,
+    Rect, Theme, WebContext, WebView, WebViewBuilder, WebViewBuilderExtWindows,
     dpi::{PhysicalPosition, PhysicalSize},
     http::{Response, StatusCode, header::CONTENT_TYPE},
 };
@@ -49,6 +49,9 @@ impl LauncherWebView {
             })
             .with_background_color((255, 255, 255, 255))
             .with_hotkeys_zoom(false)
+            .with_default_context_menus(false)
+            .with_browser_accelerator_keys(false)
+            .with_theme(Theme::Light)
             .with_custom_protocol("ptools".into(), |_webview_id, request| {
                 let uri = request.uri();
                 let path = uri.path();

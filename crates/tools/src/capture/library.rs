@@ -10,8 +10,9 @@ use std::sync::{
     mpsc::Sender,
 };
 use windows_sys::Win32::Graphics::Dwm::*;
+use windows_sys::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
 use wry::{
-    Rect, WebContext, WebView, WebViewBuilder,
+    Rect, Theme, WebContext, WebView, WebViewBuilder, WebViewBuilderExtWindows,
     dpi::{PhysicalPosition, PhysicalSize},
     http::{Response, StatusCode, header::CONTENT_TYPE},
 };
@@ -31,10 +32,6 @@ impl HasWindowHandle for ParentHwnd {
         let handle = Win32WindowHandle::new(hwnd);
         Ok(unsafe { raw_window_handle::WindowHandle::borrow_raw(RawWindowHandle::Win32(handle)) })
     }
-}
-
-unsafe fn unit(hwnd: HWND, v: i32) -> i32 {
-    (v * GetDpiForWindow(hwnd).max(96) as i32 + 48) / 96
 }
 
 fn valid_id(id: &str) -> bool {
@@ -148,13 +145,29 @@ pub(super) unsafe fn open(state: &mut App) -> Result<()> {
     let border: u32 = theme::WINDOW_BORDER;
     DwmSetWindowAttribute(hwnd, 34, (&border as *const u32).cast(), 4);
 
+    let mut cursor = POINT::default();
+    GetCursorPos(&mut cursor);
+    let monitor = MonitorFromPoint(cursor, MONITOR_DEFAULTTONEAREST);
     let mut work = MONITORINFO {
         cbSize: size_of::<MONITORINFO>() as u32,
         ..zeroed()
     };
-    GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &mut work);
-    let width = unit(hwnd, 920).min(work.rcWork.right - work.rcWork.left - 32);
-    let height = unit(hwnd, 600).min(work.rcWork.bottom - work.rcWork.top - 32);
+    GetMonitorInfoW(monitor, &mut work);
+    let mut dpi_x: u32 = 0;
+    let mut dpi_y: u32 = 0;
+    let dpi = if GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &mut dpi_x, &mut dpi_y) == 0 && dpi_x > 0
+    {
+        dpi_x as f64
+    } else {
+        GetDpiForWindow(hwnd).max(96) as f64
+    };
+    let scale = dpi / 96.0;
+    let width = ((920.0 * scale).round() as i32)
+        .min(work.rcWork.right - work.rcWork.left - 32)
+        .max(320);
+    let height = ((600.0 * scale).round() as i32)
+        .min(work.rcWork.bottom - work.rcWork.top - 32)
+        .max(240);
     SetWindowPos(
         hwnd,
         HWND_TOPMOST,
@@ -164,6 +177,33 @@ pub(super) unsafe fn open(state: &mut App) -> Result<()> {
         height,
         SWP_SHOWWINDOW | SWP_FRAMECHANGED,
     );
+    let actual_dpi = GetDpiForWindow(hwnd).max(96) as f64;
+    let actual_scale = actual_dpi / 96.0;
+    let final_w = ((920.0 * actual_scale).round() as i32)
+        .min(work.rcWork.right - work.rcWork.left - 32)
+        .max(320);
+    let final_h = ((600.0 * actual_scale).round() as i32)
+        .min(work.rcWork.bottom - work.rcWork.top - 32)
+        .max(240);
+    let final_x = work.rcWork.left + (work.rcWork.right - work.rcWork.left - final_w) / 2;
+    let final_y = work.rcWork.top + (work.rcWork.bottom - work.rcWork.top - final_h) / 2;
+    let mut actual_rc = RECT::default();
+    GetWindowRect(hwnd, &mut actual_rc);
+    if actual_rc.left != final_x
+        || actual_rc.top != final_y
+        || actual_rc.right - actual_rc.left != final_w
+        || actual_rc.bottom - actual_rc.top != final_h
+    {
+        SetWindowPos(
+            hwnd,
+            HWND_TOPMOST,
+            final_x,
+            final_y,
+            final_w,
+            final_h,
+            SWP_NOACTIVATE | SWP_FRAMECHANGED,
+        );
+    }
 
     let (sender, tasks) = mpsc::channel::<Vec<crate::history::HistoryItem>>();
     let (results, receiver) = mpsc::channel();
@@ -207,6 +247,9 @@ pub(super) unsafe fn open(state: &mut App) -> Result<()> {
         })
         .with_background_color((255, 255, 255, 255))
         .with_hotkeys_zoom(false)
+        .with_default_context_menus(false)
+        .with_browser_accelerator_keys(false)
+        .with_theme(Theme::Light)
         .with_custom_protocol("ptools-history".into(), move |_id, request| {
             let path = request.uri().path();
             match path {
@@ -439,8 +482,10 @@ unsafe fn handle_ipc(hwnd: HWND) {
                 push_state(hwnd);
             }
             "startDrag" => {
-                ReleaseCapture();
-                SendMessageW(hwnd, WM_NCLBUTTONDOWN, HTCAPTION as usize, 0);
+                if (GetAsyncKeyState(VK_LBUTTON as i32) as u16 & 0x8000) != 0 {
+                    ReleaseCapture();
+                    SendMessageW(hwnd, WM_NCLBUTTONDOWN, HTCAPTION as usize, 0);
+                }
             }
             "close" => {
                 DestroyWindow(hwnd);

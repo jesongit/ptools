@@ -35,16 +35,84 @@ function closeContextMenu() {
   $ctx.innerHTML = '';
 }
 
-// Native top-bar dragging on empty header space
-document.querySelector('[data-drag-region]').addEventListener('mousedown', (e) => {
-  if (e.button !== 0) return;
-  if (e.target.closest('input, button, .mode-pill')) return;
-  post({ type: 'startDrag' });
+// Prevent default browser context menus everywhere (custom app context menus handle their own)
+document.addEventListener('contextmenu', (e) => {
+  e.preventDefault();
 });
 
+const _measureCanvas = document.createElement('canvas');
+const _measureCtx = _measureCanvas.getContext('2d');
+function measureInputTextWidth(input) {
+  if (!input.value) return 0;
+  const cs = getComputedStyle(input);
+  _measureCtx.font = `${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`;
+  return _measureCtx.measureText(input.value).width;
+}
+
+// Allow dragging the window from the search input itself (empty area anywhere,
+// blank area right of text, or vertical drag over text) while keeping click-to-focus
+// and horizontal text selection intact.
+function attachInputDrag(input) {
+  input.addEventListener('mousedown', (e) => {
+    if (e.button !== 0 || e.detail >= 2) return;
+    const rect = input.getBoundingClientRect();
+    const cs = getComputedStyle(input);
+    const padLeft = parseFloat(cs.paddingLeft) || 0;
+    const relX = e.clientX - rect.left - padLeft + input.scrollLeft;
+    const textW = measureInputTextWidth(input);
+    const inBlankArea = input.value.length === 0 || relX > textW + 8;
+
+    const startX = e.clientX;
+    const startY = e.clientY;
+    let started = false;
+
+    const cleanup = () => {
+      window.removeEventListener('mousemove', onMove, true);
+      window.removeEventListener('mouseup', cleanup, true);
+      window.removeEventListener('blur', cleanup);
+    };
+    const onMove = (me) => {
+      if ((me.buttons & 1) === 0) {
+        cleanup();
+        return;
+      }
+      const dx = Math.abs(me.clientX - startX);
+      const dy = Math.abs(me.clientY - startY);
+      const shouldDrag = inBlankArea
+        ? (dx >= 4 || dy >= 4)
+        : (dy >= 6 && dy > dx * 1.25);
+      if (shouldDrag && !started) {
+        started = true;
+        cleanup();
+        try {
+          if (inBlankArea) {
+            const end = input.value.length;
+            input.setSelectionRange(end, end);
+          }
+          window.getSelection()?.removeAllRanges();
+        } catch {}
+        post({ type: 'startDrag' });
+      }
+    };
+    window.addEventListener('mousemove', onMove, true);
+    window.addEventListener('mouseup', cleanup, true);
+    window.addEventListener('blur', cleanup);
+  });
+}
+
+attachInputDrag($input);
+
+// Native dragging on header, section headers, footer, and sidebar blank spaces
 document.addEventListener('mousedown', (e) => {
   if (ctxState && !e.target.closest('#context-menu')) {
     closeContextMenu();
+  }
+  if (e.button !== 0) return;
+  if (e.target.closest('input, textarea, button, a, .mode-pill, .tile, .calc-hist-row, .term-output, .calc-main-value, .calc-expr, .nav-item, .setting-row, .plugin-card, .hk-item, .hotkey-recorder, .context-menu')) {
+    return;
+  }
+  if (e.target.closest('[data-drag-region], .section-head, .footer-bar, .prefs-sidebar, .panel-head')) {
+    post({ type: 'startDrag' });
   }
 });
 
