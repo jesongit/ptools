@@ -14,9 +14,9 @@
     {"id":"settings","title":"截图插件设置","keywords":["capture settings"]},
     {"id":"record","title":"录屏","subtitle":"区域或整屏录制，暂停编辑后导出 GIF 或 MP4","keywords":["lp","record","gif","mp4"],"hotkey":"Ctrl+4"},
     {"id":"quick","title":"快速截图并贴图","subtitle":"按住 Win + 鼠标左键拖动，松开左键复制并贴图","keywords":["quick","快速截图"]},
-    {"id":"history_ocr","title":"历史图片离线识别","internal":true},
-    {"id":"history_remove","title":"删除历史图片","internal":true},
-    {"id":"history_copy","title":"复制历史图片","internal":true},
-    {"id":"history_save","title":"另存历史图片","internal":true}
+    {"id":"history_ocr","title":"历史图片离线识别"},
+    {"id":"history_remove","title":"删除历史图片"},
+    {"id":"history_copy","title":"复制历史图片"},
+    {"id":"history_save","title":"另存历史图片"}
   ]
 }

@@ -593,7 +593,7 @@ unsafe fn sync_plugin_hotkeys(hwnd: HWND) {
             continue;
         }
         for action in &plugin.manifest.actions {
-            if action.internal {
+            if action_is_internal(&action.id) {
                 continue;
             }
             let key = format!("{}:{}", plugin.manifest.id, action.id);
@@ -1618,7 +1618,7 @@ unsafe fn rebuild(hwnd: HWND) {
         }
         Page::Plugin(id) => {
             if let Ok(plugin) = load_plugin(&(*s).paths.plugins.join(&id)) {
-                for action in plugin.manifest.actions.into_iter().filter(|a| !a.internal) {
+                for action in plugin.manifest.actions.into_iter().filter(|a| !action_is_internal(&a.id)) {
                     let key = format!("{id}:{}", action.id);
                     let current = (*s)
                         .settings

@@ -14,7 +14,7 @@
 | 主启动器前端界面 | `ui/launcher/`（`index.html`、`styles.css`、`app.js`、`icons.js`） | uTools 风格伸缩搜索框、8 列图标网格、计算、终端、统一偏好中心与内嵌图片历史 |
 | 主启动器 Win32 + WebView2 宿主 | `crates/desktop/src/ui.rs`、`ui/webview.rs`、`ui/icons.rs`、`ui/history.rs` | 窗口生命周期、DWM 圆角阴影、热键钩子、便携 `webview2/` 缓存、自定义协议与图标提取；图片历史直接读取截图插件的数据目录并通过其内部动作完成 OCR / 贴图 / 回溯 / 复制 / 另存 |
 | 图片历史前端界面 | `ui/launcher/app.js` 的 `renderHistory()` 与 `ui/launcher/styles.css` 的 `.history-*` 规则 | 缩略图卡片、Ctrl 多选、原图预览、OCR 检索与回溯；不再有独立窗口 |
-| 原生截图插件内部动作 | `plugins/capture/plugin.json` 中 `internal: true` 的动作、`crates/tools/src/capture.rs` | 供内嵌历史面板调用：`history_ocr`、`history_remove`、`history_copy`、`history_save`，不进入搜索入口与快捷键设置 |
+| 原生截图插件内部动作 | `plugins/capture/plugin.json` 中以 `history_` 开头的动作、`crates/core/src/model.rs::action_is_internal`、`crates/tools/src/capture.rs` | 供内嵌历史面板调用：`history_ocr`、`history_remove`、`history_copy`、`history_save`，不进入搜索入口与快捷键设置；以 id 前缀而非清单字段识别，保证旧版宿主升级时不因未知字段中止 |
 | 原生工具共享主题 | `crates/ui/src/lib.rs`、`fonts.rs`、`glass.rs` | 供截图/贴图/长截图/录屏工具栏与托盘菜单复用的统一色板与材质 |
 | 原生截图与录屏工具 | `crates/tools/src/capture/` | 纯原生画布、单行主工具栏、长截图竖列与录屏预览 |
 

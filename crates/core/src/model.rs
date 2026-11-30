@@ -33,11 +33,14 @@ pub struct PluginAction {
     pub keywords: Vec<String>,
     #[serde(default)]
     pub hotkey: Option<String>,
-    /// Host-internal helper actions (e.g. the embedded image history panel delegating
-    /// copy / OCR to the capture plugin). They are dispatchable but never shown as
-    /// launcher entries or offered for hotkey binding.
-    #[serde(default)]
-    pub internal: bool,
+}
+
+/// Host-internal helper actions are identified by a fixed id prefix rather than a
+/// manifest flag, so a plugin manifest that declares them stays readable by an older
+/// host (whose strict deserializer would reject an unknown field and abort the upgrade).
+/// They are dispatchable but never shown as launcher entries or offered for hotkeys.
+pub fn action_is_internal(id: &str) -> bool {
+    id.starts_with("history_")
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
