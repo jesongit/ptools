@@ -90,6 +90,70 @@ fn origin(url: &str) -> Result<String> {
     Ok(format!("{scheme}://{}", authority.to_ascii_lowercase()))
 }
 
+/// Internal key of the preferred source. User-facing text uses [`source_label`], which
+/// names the configured host, because the same Forgejo is reachable under several names.
+pub const PRIMARY_SOURCE: &str = "主源";
+
+/// Display name of a source: the configured API host for the primary source, so a
+/// reverse-proxied Forgejo shows up as `git.posase.net` rather than a fixed word.
+pub fn source_label(source: &str, api: &str) -> String {
+    if source != PRIMARY_SOURCE {
+        return source.to_owned();
+    }
+    origin(api)
+        .ok()
+        .and_then(|origin| origin.split_once("://").map(|(_, host)| host.to_owned()))
+        .unwrap_or_else(|| source.to_owned())
+}
+
+/// Forgejo advertises asset links under its own configured `ROOT_URL`, which for this
+/// instance is the LAN address (`http://192.168.31.10:13000/...`) even when the API was
+/// reached through `https://git.posase.net`. The proxy serves the same paths under the
+/// public origin, so pin every asset of the primary source to the API's origin and keep
+/// only path and query. This also keeps downloads on the host the user configured.
+fn pinned_asset(url: &str, api: &str) -> String {
+    let (Ok(target), Ok(current), Ok(uri)) = (origin(api), origin(url), url.parse::<ureq::http::Uri>()) else {
+        return url.to_owned();
+    };
+    if target == current {
+        return url.to_owned();
+    }
+    let query = uri.query().map(|q| format!("?{q}")).unwrap_or_default();
+    format!("{target}{}{}", uri.path(), query)
+}
+
+/// Hosts that are only reachable on the local network: bypass any system proxy for them.
+/// Public hosts such as git.posase.net keep the user's proxy settings.
+fn is_private_host(url: &str) -> bool {
+    let Some(host) = origin(url)
+        .ok()
+        .and_then(|origin| origin.rsplit_once("://").map(|(_, host)| host.to_owned()))
+    else {
+        return false;
+    };
+    // `[::1]:8080` → `::1`; `git.posase.net:443` → `git.posase.net`.
+    let host = match host.strip_prefix('[').and_then(|h| h.split_once(']')) {
+        Some((ipv6, _port)) => ipv6.to_owned(),
+        None => host.rsplit_once(':').map_or(host.clone(), |(h, _)| h.to_owned()),
+    };
+    if host.eq_ignore_ascii_case("localhost") || host.to_ascii_lowercase().ends_with(".local") {
+        return true;
+    }
+    if let Ok(ip) = host.parse::<std::net::IpAddr>() {
+        return match ip {
+            std::net::IpAddr::V4(v4) => v4.is_private() || v4.is_loopback() || v4.is_link_local(),
+            std::net::IpAddr::V6(v6) => {
+                let first = v6.segments()[0];
+                v6.is_loopback()
+                    || v6.is_unspecified()
+                    || first & 0xfe00 == 0xfc00 // fc00::/7 unique local
+                    || first & 0xffc0 == 0xfe80 // fe80::/10 link local
+            }
+        };
+    }
+    false
+}
+
 fn parse_token(text: &str) -> Option<String> {
     let lines: Vec<_> = text
         .trim_start_matches('\u{feff}')
@@ -153,8 +217,9 @@ fn fetch_direct(url: &str, api: &str, source: &str, limit: u64, timeout: u64) ->
                 .root_certs(RootCerts::PlatformVerifier)
                 .build(),
         );
-    // LAN traffic should remain direct even when the parent shell has a proxy.
-    let config = if source == "内网" {
+    // LAN-only hosts stay direct even when the parent shell has a proxy; public hosts
+    // (git.posase.net, GitHub) keep the user's proxy configuration.
+    let config = if is_private_host(url) {
         config.proxy(None)
     } else {
         config
@@ -164,7 +229,9 @@ fn fetch_direct(url: &str, api: &str, source: &str, limit: u64, timeout: u64) ->
         .get(url)
         .header("User-Agent", "ptools-updater")
         .header("Accept", "application/octet-stream, application/json");
-    if source == "内网"
+    // Credentials only ever travel to the configured primary origin, and only for the
+    // primary source; ureq drops Authorization on cross-origin redirects.
+    if source == PRIMARY_SOURCE
         && destination == origin(api)?
         && let Some(token) = update_token()
     {
@@ -172,7 +239,7 @@ fn fetch_direct(url: &str, api: &str, source: &str, limit: u64, timeout: u64) ->
     }
     // ureq's default redirect policy strips Authorization on cross-origin hops.
     let mut response = request.call().map_err(|e| match e {
-        ureq::Error::StatusCode(401 | 403) if source == "内网" => {
+        ureq::Error::StatusCode(401 | 403) if source == PRIMARY_SOURCE => {
             "更新源需要授权，请配置 PTOOLS_UPDATE_TOKEN".into()
         }
         ureq::Error::StatusCode(401 | 403) => "GitHub 访问受限，请稍后重试".into(),
@@ -405,10 +472,11 @@ fn select_mode(
     }
     let incoming = version(&release.tag_name)?;
     let current = version(current)?;
+    let label = source_label(source, api);
     if incoming < current || (incoming == current && !repair) {
         return Ok(Check {
             update: None,
-            message: format!("未发现更高版本 · {source}"),
+            message: format!("未发现更高版本 · {label}"),
         });
     }
     let v = format!("{}.{}.{}", incoming[0], incoming[1], incoming[2]);
@@ -419,7 +487,11 @@ fn select_mode(
             return Err(format!("Release 缺少或重复附件 {name}，需要上传完整软件包"));
         }
         origin(&matches[0].browser_download_url)?;
-        Ok(matches[0].browser_download_url.clone())
+        Ok(if source == PRIMARY_SOURCE {
+            pinned_asset(&matches[0].browser_download_url, api)
+        } else {
+            matches[0].browser_download_url.clone()
+        })
     };
     Ok(Check {
         update: Some(Candidate {
@@ -430,7 +502,7 @@ fn select_mode(
             checksum: asset("SHA256SUMS.txt")?,
             filename,
         }),
-        message: format!("发现 {v} · {source}"),
+        message: format!("发现 {v} · {label}"),
     })
 }
 
@@ -450,11 +522,12 @@ pub fn check_repair(settings: &Settings, current: &str) -> Result<Check> {
     check_mode(settings, current, true)
 }
 fn check_mode(settings: &Settings, current: &str, repair: bool) -> Result<Check> {
-    match check_source(&settings.update_lan_api, "内网", current, repair) {
+    let primary = source_label(PRIMARY_SOURCE, &settings.update_lan_api);
+    match check_source(&settings.update_lan_api, PRIMARY_SOURCE, current, repair) {
         Ok(result) if !repair || result.update.is_some() => Ok(result),
         lan => {
             let detail = match lan {
-                Ok(_) => "内网没有可修复的同版本或更高版本".to_owned(),
+                Ok(_) => format!("{primary} 没有可修复的同版本或更高版本"),
                 Err(error) => error,
             };
             let github = if repair {
@@ -464,10 +537,12 @@ fn check_mode(settings: &Settings, current: &str, repair: bool) -> Result<Check>
             };
             match github {
                 Ok(mut result) => {
-                    result.message.push_str(&format!("；内网不可用：{detail}"));
+                    result
+                        .message
+                        .push_str(&format!("；{primary} 不可用：{detail}"));
                     Ok(result)
                 }
-                Err(error) => Err(format!("内网：{detail}；GitHub：{error}")),
+                Err(error) => Err(format!("{primary}：{detail}；GitHub：{error}")),
             }
         }
     }
@@ -658,18 +733,19 @@ fn prepare_mode(
         return Err("不能降级或重复更新；同版本仅用于修复".into());
     }
     let mut chosen = candidate.clone();
+    let primary = source_label(PRIMARY_SOURCE, &candidate.api);
     let bytes = match download_candidate(&chosen) {
         Ok(bytes) => bytes,
-        Err(error) if chosen.source == "内网" => {
+        Err(error) if chosen.source == PRIMARY_SOURCE => {
             let fallback = check_github_mode(
                 &settings.update_github_api,
                 env!("CARGO_PKG_VERSION"),
                 repair,
             )?
             .update
-            .ok_or_else(|| format!("内网下载失败：{error}；GitHub 没有可用新版"))?;
+            .ok_or_else(|| format!("{primary} 下载失败：{error}；GitHub 没有可用新版"))?;
             if version(&fallback.version)? < version(&chosen.version)? {
-                return Err(format!("内网下载失败：{error}；GitHub 版本低于待更新版本"));
+                return Err(format!("{primary} 下载失败：{error}；GitHub 版本低于待更新版本"));
             }
             chosen = fallback;
             download_candidate(&chosen)?
@@ -929,10 +1005,84 @@ mod tests {
     }
 
     #[test]
+    fn reverse_proxied_forgejo_assets_are_pinned_to_the_public_api_origin() {
+        // Real shape served by git.posase.net: the API is public, but Forgejo's ROOT_URL
+        // makes every asset link point at the LAN address, which outsiders cannot reach.
+        let body = serde_json::to_vec(&json!({
+            "tag_name": "v0.3.16",
+            "assets": [
+                {"name": "ptools-0.3.16-windows-x64.zip",
+                 "browser_download_url": "http://192.168.31.10:13000/posase/ptools/releases/download/v0.3.16/ptools-0.3.16-windows-x64.zip"},
+                {"name": "SHA256SUMS.txt",
+                 "browser_download_url": "http://192.168.31.10:13000/posase/ptools/releases/download/v0.3.16/SHA256SUMS.txt?cache=1"}
+            ]
+        }))
+        .unwrap();
+        let api = "https://git.posase.net/api/v1/repos/posase/ptools/releases/latest";
+        let candidate = select(&body, "0.3.15", api, PRIMARY_SOURCE)
+            .unwrap()
+            .update
+            .unwrap();
+        assert_eq!(
+            candidate.package,
+            "https://git.posase.net/posase/ptools/releases/download/v0.3.16/ptools-0.3.16-windows-x64.zip"
+        );
+        assert_eq!(
+            candidate.checksum,
+            "https://git.posase.net/posase/ptools/releases/download/v0.3.16/SHA256SUMS.txt?cache=1"
+        );
+        assert_eq!(candidate.source, PRIMARY_SOURCE);
+        // GitHub assets keep their own host (github.com != api.github.com) and are never rewritten.
+        let github = select(&release("v0.1.10", &["ptools-0.1.10-windows-x64.zip", "SHA256SUMS.txt"]), "0.1.9", "https://api.github.com/repos/o/r/releases/latest", "GitHub")
+            .unwrap()
+            .update
+            .unwrap();
+        assert_eq!(github.package, "https://example.com/ptools-0.1.10-windows-x64.zip");
+        // Same origin: untouched, including path and query.
+        assert_eq!(
+            pinned_asset("https://git.posase.net/x/y.zip?v=1", "https://git.posase.net/api"),
+            "https://git.posase.net/x/y.zip?v=1"
+        );
+        // A URL that fails to parse is left as-is and rejected later by origin().
+        assert_eq!(pinned_asset("not a url", api), "not a url");
+    }
+
+    #[test]
+    fn proxy_is_bypassed_only_for_private_hosts_and_labels_name_the_host() {
+        for url in [
+            "http://192.168.31.10:13000/x",
+            "http://10.0.0.5/x",
+            "http://172.16.3.4:8080/x",
+            "http://127.0.0.1:9/latest",
+            "http://localhost/x",
+            "http://ptools.local/x",
+            "http://169.254.1.1/x",
+            "http://[::1]/x",
+            "http://[::1]:8080/x",
+            "http://[fc00::1]/x",
+            "http://[fe80::1]:443/x",
+        ] {
+            assert!(is_private_host(url), "{url}");
+        }
+        for url in [
+            "https://git.posase.net/api/v1/x",
+            "https://api.github.com/x",
+            "http://8.8.8.8/x",
+            "http://172.32.0.1/x",
+            "http://[2001:db8::1]/x",
+        ] {
+            assert!(!is_private_host(url), "{url}");
+        }
+        assert_eq!(source_label(PRIMARY_SOURCE, "https://git.posase.net/api/v1/repos/posase/ptools/releases/latest"), "git.posase.net");
+        assert_eq!(source_label(PRIMARY_SOURCE, "http://192.168.31.10:13000/api"), "192.168.31.10:13000");
+        assert_eq!(source_label("GitHub", "https://api.github.com/x"), "GitHub");
+    }
+
+    #[test]
     fn release_requires_newer_stable_version_and_complete_assets() {
         for v in ["v0.1.0", "v0.1.9"] {
             assert!(
-                select(&release(v, &[]), "0.1.9", "https://example.com", "内网")
+                select(&release(v, &[]), "0.1.9", "https://example.com", PRIMARY_SOURCE)
                     .unwrap()
                     .update
                     .is_none()
@@ -946,7 +1096,7 @@ mod tests {
                 ),
                 "0.1.9",
                 "https://example.com",
-                "内网"
+                PRIMARY_SOURCE
             )
             .unwrap()
             .update
@@ -960,7 +1110,7 @@ mod tests {
                 &release("v0.1.10", &["source.zip"]),
                 "0.1.9",
                 "https://example.com",
-                "内网"
+                PRIMARY_SOURCE
             )
             .is_err()
         );
@@ -1150,7 +1300,7 @@ mod tests {
         assert_eq!(bytes, b"proxy bytes");
         assert_eq!(seen, vec![url.to_owned(), format!("{GITHUB_PROXY}{url}")]);
         for (url, source) in [
-            (url, "内网"),
+            (url, PRIMARY_SOURCE),
             ("https://example.com/package", "GitHub"),
             (
                 "https://github.com/jesongit/ptools/releases/download/v0.3.5/file?token=private",
@@ -1264,19 +1414,19 @@ mod tests {
             &["ptools-0.3.6-windows-x64.zip", "SHA256SUMS.txt"],
         );
         assert!(
-            select(&bytes, "0.3.6", "https://example.com", "内网")
+            select(&bytes, "0.3.6", "https://example.com", PRIMARY_SOURCE)
                 .unwrap()
                 .update
                 .is_none()
         );
         assert!(
-            select_mode(&bytes, "0.3.6", "https://example.com", "内网", true)
+            select_mode(&bytes, "0.3.6", "https://example.com", PRIMARY_SOURCE, true)
                 .unwrap()
                 .update
                 .is_some()
         );
         assert!(
-            select_mode(&bytes, "0.3.7", "https://example.com", "内网", true)
+            select_mode(&bytes, "0.3.7", "https://example.com", PRIMARY_SOURCE, true)
                 .unwrap()
                 .update
                 .is_none()
@@ -1343,6 +1493,7 @@ mod tests {
                 &["ptools-0.1.10-windows-x64.zip", "SHA256SUMS.txt"],
             ),
         );
+        let primary_label = source_label(PRIMARY_SOURCE, &lan);
         let settings = Settings {
             update_lan_api: lan,
             update_github_api: github,
@@ -1350,7 +1501,9 @@ mod tests {
         };
         let result = check(&settings, "0.1.9").unwrap();
         assert_eq!(result.update.unwrap().source, "GitHub");
-        assert!(result.message.contains("内网不可用"));
+        assert!(result.message.contains("不可用"));
+        // The message names the configured primary host, not a fixed word.
+        assert!(result.message.contains(&primary_label));
         lan_thread.join().unwrap();
         github_thread.join().unwrap();
         let (lan, lan_thread) = server(
@@ -1367,7 +1520,7 @@ mod tests {
         };
         assert_eq!(
             check(&settings, "0.1.9").unwrap().update.unwrap().source,
-            "内网"
+            PRIMARY_SOURCE
         );
         lan_thread.join().unwrap();
         assert!(

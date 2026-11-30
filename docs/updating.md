@@ -6,7 +6,7 @@
 
 首次部署、数据迁移或更新故障修复可用 `scripts/install-run.ps1`；后续版本固定按“开发 → 验证与打包 → 发布 → run 内更新 → run 实测”交付，不能直接复制构建文件代替更新器。迁移脚本会复制数据并验证 SHA256，保留原目录，改写已开启的开机启动项。
 
-启动时以及运行期间每 24 小时后台检查正式版本。默认先访问内网 Forgejo；网络、授权、Release 格式或附件不完整时回退 GitHub。GitHub 连接/读取失败时，通过 `https://gh.pid.im/https://github.com/jesongit/ptools/` 中转最新版 `SHA256SUMS.txt` 识别版本；对应完整包和校验清单均固定到该正式版本下载。GitHub API 不经过该代理。GitHub 附件直连下载失败也会重试代理。只接受更高版本，忽略草稿和预发布，不降级。内网可用但没有更高版本时，以内网结果为准。
+启动时以及运行期间每 24 小时后台检查正式版本。默认先访问公开 Forgejo `https://git.posase.net`（与内网地址是同一实例，经反向代理对外提供，无需令牌）；网络、授权、Release 格式或附件不完整时回退 GitHub。GitHub 连接/读取失败时，通过 `https://gh.pid.im/https://github.com/jesongit/ptools/` 中转最新版 `SHA256SUMS.txt` 识别版本；对应完整包和校验清单均固定到该正式版本下载。GitHub API 不经过该代理。GitHub 附件直连下载失败也会重试代理。只接受更高版本，忽略草稿和预发布，不降级。首选源可用但没有更高版本时，以首选源结果为准。
 
 搜索“更新”，或打开菜单、设置、托盘菜单，选择“检查更新”。有新版时入口变成“更新到 x.y.z”；确认一次后下载、验证 SHA256 和程序版本，再关闭截图、贴图和主程序，原地替换完整包并重新启动。设置里可以关闭后台自动检查，手动检查仍可使用。失败时保留当前程序；替换失败会恢复已备份的文件。错误写入数据目录 `last-update.txt`。
 
@@ -40,13 +40,15 @@
 - 第三方同 ID 包目前不能直接覆盖安装，这是现有安装器的明确限制，不把“先卸载再装”描述成无缝更新。
 
 
-## 内网认证
+## 首选更新源与认证
 
-默认 API：`http://192.168.31.10:13000/api/v1/repos/posase/ptools/releases/latest`。
+默认 API：`https://git.posase.net/api/v1/repos/posase/ptools/releases/latest`。它是内网 Forgejo `http://192.168.31.10:13000` 的公网入口（反向代理），内网用户与外网用户共用同一套 Release。该实例的 Forgejo `ROOT_URL` 指向内网地址，因此 API 返回的附件链接会写成 `http://192.168.31.10:13000/...`；更新客户端会把首选源的附件地址钉到 API 所在的 origin（只保留路径与查询），外网用户也能从 `https://git.posase.net/posase/ptools/releases/download/...` 下载同一文件并做 SHA256 校验。GitHub 附件地址（`github.com` 与 `api.github.com` 不同源）不做这种改写。
 
-Git 仓库的 SSH 密钥只授权 Git 操作。Release 查询、附件下载和上传走 HTTP API；需要认证时，更新客户端优先读取 `PTOOLS_UPDATE_TOKEN` 环境变量，否则读取当前用户的 `%USERPROFILE%\.ssh\.env`。可用 `PTOOLS_UPDATE_TOKEN_FILE` 指定其他凭据文件。支持单行令牌、`FORGEJO_TOKEN=值` 和 `FORGEJO-TOKEN:值` 等格式；文件只作为数据解析，不执行其中的命令，也不导入其他变量。令牌只发送给所选内网 API 的同源地址，不会发送给 GitHub，也不复制到设置、日志或发布包。发布脚本使用同一凭据文件，也支持单独配置 `FORGEJO_TOKEN` 写入令牌。
+旧版本设置里保存的默认内网地址 `http://192.168.31.10:13000/api/v1/repos/posase/ptools/releases/latest` 会在加载时自动迁移为上述公网地址；手工填写的其他地址保持不变。私网主机（10/8、172.16/12、192.168/16、127/8、169.254/16、`localhost`、`.local`、IPv6 本地/链路本地）直连不走系统代理，公开主机沿用用户代理配置。
 
-高级配置在数据目录 `settings.json`：`update_lan_api`、`update_github_api` 可修改地址；`auto_update_check` 控制自动检查。默认 GitHub API 为 `https://api.github.com/repos/jesongit/ptools/releases/latest`。暂时无法授权内网时，客户端会自动尝试 GitHub，并在更新入口显示回退原因。
+Git 仓库的 SSH 密钥只授权 Git 操作。Release 查询、附件下载和上传走 HTTP API；需要认证时，更新客户端优先读取 `PTOOLS_UPDATE_TOKEN` 环境变量，否则读取当前用户的 `%USERPROFILE%\.ssh\.env`。可用 `PTOOLS_UPDATE_TOKEN_FILE` 指定其他凭据文件。支持单行令牌、`FORGEJO_TOKEN=值` 和 `FORGEJO-TOKEN:值` 等格式；文件只作为数据解析，不执行其中的命令，也不导入其他变量。令牌只发送给所选首选 API 的同源地址，不会发送给 GitHub，也不复制到设置、日志或发布包。发布脚本使用同一凭据文件，也支持单独配置 `FORGEJO_TOKEN` 写入令牌。
+
+高级配置在数据目录 `settings.json`：`update_lan_api`（首选源，字段名沿用旧版以保持兼容）、`update_github_api` 可修改地址；`auto_update_check` 控制自动检查。默认 GitHub API 为 `https://api.github.com/repos/jesongit/ptools/releases/latest`。首选源暂时不可用时，客户端会自动尝试 GitHub，并在更新入口显示回退原因与首选源主机名。
 
 命令行可使用 `ptools.exe --check-update` 查看检查结果；退出 GUI 后使用 `ptools.exe --update` 下载、更新并重新启动。便携标记或 `--data-dir` 同样适用。
 
@@ -64,7 +66,7 @@ Git 推送只同步提交和标签，Release 说明与附件属于平台数据�
 
 两个发布源需要分别上传相同的成品附件。推荐直接复用同一份构建输出，无需为 Forgejo 重新设计软件包格式。
 
-代理只用于公开 GitHub Release 附件，不代理内网或任意自定义地址，不携带内网令牌。内网有效且没有更高版本时停止；GitHub 有效且没有更高版本时也停止，不为寻找较旧版本继续请求代理。代理返回的清单仍需唯一正式版本完整包，下载后继续执行 SHA256、包路径、身份和版本校验。
+代理只用于公开 GitHub Release 附件，不代理首选源或任意自定义地址，不携带首选源令牌。首选源有效且没有更高版本时停止；GitHub 有效且没有更高版本时也停止，不为寻找较旧版本继续请求代理。代理返回的清单仍需唯一正式版本完整包，下载后继续执行 SHA256、包路径、身份和版本校验。
 
 `releases/latest/download/<附件名>` 的地址规则参考 [GitHub 官方说明](https://docs.github.com/en/repositories/releasing-projects-on-github/linking-to-releases)。仅有 ptools.exe 或官方程序文件不完整时会自动修复；用户主动卸载的随包插件不自动装回。
 

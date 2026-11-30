@@ -63,7 +63,7 @@ fn run() -> Result<()> {
         args.iter().any(|s| s == "--portable"),
         value("--data-dir")?.map(PathBuf::from),
     )?;
-    let mut settings: Settings = read_json(&paths.settings())?;
+    let mut settings: Settings = read_json::<Settings>(&paths.settings())?.migrated();
     if args
         .iter()
         .any(|x| x == "--check-update" || x == "--update")
