@@ -12,6 +12,7 @@ use windows_sys::Win32::{
     UI::{
         Controls::{Dialogs::*, *},
         Input::KeyboardAndMouse::*,
+        Shell::DROPFILES,
         WindowsAndMessaging::*,
     },
 };
@@ -313,9 +314,9 @@ impl ClipboardMemory {
         Ok(memory)
     }
 
-    unsafe fn publish(mut self, format: u32) -> Result<(), String> {
+    unsafe fn publish(mut self, format: u32, what: &str) -> Result<(), String> {
         if SetClipboardData(format, self.0).is_null() {
-            return Err("无法复制图片".into());
+            return Err(format!("无法复制{what}"));
         }
         self.0 = null_mut();
         Ok(())
@@ -328,6 +329,63 @@ impl Drop for ClipboardMemory {
             unsafe { GlobalFree(self.0) };
         }
     }
+}
+
+/// CF_HDROP payload for one file: a `DROPFILES` header followed by the absolute
+/// path as UTF-16 with a terminating double NUL. Kept separate from clipboard I/O
+/// so the layout can be unit-tested without touching the user's clipboard.
+fn file_drop_bytes(path: &std::path::Path) -> Vec<u8> {
+    use std::os::windows::ffi::OsStrExt;
+    let header = DROPFILES {
+        pFiles: size_of::<DROPFILES>() as u32,
+        pt: POINT::default(),
+        fNC: 0,
+        fWide: 1,
+    };
+    let mut bytes = unsafe {
+        std::slice::from_raw_parts(
+            (&header as *const DROPFILES).cast::<u8>(),
+            size_of::<DROPFILES>(),
+        )
+    }
+    .to_vec();
+    bytes.extend(path.as_os_str().encode_wide().flat_map(u16::to_le_bytes));
+    // Terminating double NUL: two UTF-16 code units.
+    bytes.extend([0u16, 0].into_iter().flat_map(u16::to_le_bytes));
+    bytes
+}
+
+/// Put a file on the clipboard as CF_HDROP so it pastes into Explorer, chat apps and
+/// mail clients. Shares the screenshot copy's clipboard handling: the same bounded
+/// retry while listeners or IMEs briefly hold the clipboard, RAII memory ownership,
+/// a checked `EmptyClipboard`, and `Preferred DropEffect = COPY` so targets treat the
+/// paste as a copy rather than a move.
+/// # Safety
+/// `hwnd` must be null or a live window owned by the calling UI thread.
+pub unsafe fn copy_file(hwnd: HWND, path: &std::path::Path) -> Result<(), String> {
+    if !path.is_file() {
+        return Err("录屏文件不存在，请重新导出".into());
+    }
+    let drop = ClipboardMemory::new(&file_drop_bytes(path))?;
+    let effect_format = RegisterClipboardFormatW(wide("Preferred DropEffect").as_ptr());
+    if effect_format == 0 {
+        return Err("无法注册剪贴板复制格式".into());
+    }
+    // DROPEFFECT_COPY
+    let effect = ClipboardMemory::new(&1u32.to_le_bytes())?;
+    if !open_clipboard(hwnd) {
+        return Err("剪贴板正被其他程序占用，请重试".into());
+    }
+    let result = (|| {
+        if EmptyClipboard() == 0 {
+            return Err("无法清空剪贴板".into());
+        }
+        drop.publish(15, "录屏文件")?; // CF_HDROP
+        effect.publish(effect_format, "录屏文件")?;
+        Ok(())
+    })();
+    CloseClipboard();
+    result
 }
 
 /// # Safety
@@ -372,10 +430,10 @@ pub unsafe fn copy_image_at(
             return Err("无法清空剪贴板".into());
         }
         // PNG first preserves alpha for applications using format order.
-        png.publish(png_format)?;
-        dib.publish(17)?; // CF_DIBV5; Windows synthesizes CF_DIB / CF_BITMAP.
+        png.publish(png_format, "图片")?;
+        dib.publish(17, "图片")?; // CF_DIBV5; Windows synthesizes CF_DIB / CF_BITMAP.
         if let Some((format, memory)) = position {
-            memory.publish(format)?;
+            memory.publish(format, "截图位置")?;
         }
         Ok(())
     })();
@@ -1026,5 +1084,44 @@ mod tests {
                 > 240
         );
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn file_drop_payload_is_a_wide_double_terminated_path_after_the_header() {
+        use std::os::windows::ffi::OsStrExt;
+        let path = std::path::Path::new(r"D:\data\录屏 clip.gif");
+        let bytes = file_drop_bytes(path);
+        let units: Vec<u16> = path.as_os_str().encode_wide().collect();
+        assert_eq!(
+            bytes.len(),
+            size_of::<DROPFILES>() + (units.len() + 2) * 2
+        );
+        // Mirrors what a paste target reads: header offset, wide flag, then the path.
+        // DROPFILES is packed, so decode the fields from their byte offsets instead of
+        // touching struct fields: pFiles @0, pt @4 (8 bytes), fNC @12, fWide @16.
+        let u32_at = |at: usize| u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap());
+        assert_eq!(u32_at(0) as usize, size_of::<DROPFILES>());
+        assert_eq!(u32_at(12), 0);
+        assert_eq!(u32_at(16), 1);
+        let payload: Vec<u16> = bytes[size_of::<DROPFILES>()..]
+            .chunks_exact(2)
+            .map(|c| u16::from_le_bytes([c[0], c[1]]))
+            .collect();
+        let mut expected = units.clone();
+        expected.extend([0, 0]);
+        assert_eq!(payload, expected);
+    }
+
+    #[test]
+    fn copy_file_rejects_a_missing_export_before_touching_the_clipboard() {
+        // The existence check runs before OpenClipboard, so the user's clipboard is untouched.
+        let error = unsafe {
+            copy_file(
+                null_mut(),
+                std::path::Path::new(r"Z:\definitely\missing\ptools.gif"),
+            )
+        }
+        .unwrap_err();
+        assert!(error.contains("不存在"), "{error}");
     }
 }

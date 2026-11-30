@@ -1,5 +1,5 @@
 use super::*;
-use windows_sys::Win32::{System::Memory::*, UI::Controls::Dialogs::*};
+use windows_sys::Win32::UI::Controls::Dialogs::*;
 
 const TOOLS: [usize; 8] = [0, 3, 1, 6, 4, 24, 21, 22];
 const TOOL_LABELS: [&str; 8] = [
@@ -1987,48 +1987,11 @@ pub(super) fn save_file(source: &Path, destination: &Path) -> Result<()> {
     }
     result
 }
+/// Copy the exported recording as a file (CF_HDROP). The clipboard mechanics live in
+/// `native::copy_file` next to the screenshot copy so both share the bounded retry,
+/// RAII memory ownership and copy-semantics marker.
 pub(super) unsafe fn copy_file(hwnd: HWND, path: &Path) -> Result<()> {
-    unsafe {
-        use std::os::windows::ffi::OsStrExt;
-        let name: Vec<u16> = path.as_os_str().encode_wide().chain([0, 0]).collect();
-        let length = size_of::<DROPFILES>() + name.len() * 2;
-        let memory = GlobalAlloc(GMEM_MOVEABLE, length);
-        if memory.is_null() {
-            return Err("剪贴板内存不足".into());
-        }
-        let pointer = GlobalLock(memory);
-        if pointer.is_null() {
-            GlobalFree(memory);
-            return Err("无法准备剪贴板".into());
-        }
-        std::ptr::write(
-            pointer.cast::<DROPFILES>(),
-            DROPFILES {
-                pFiles: size_of::<DROPFILES>() as u32,
-                pt: POINT::default(),
-                fNC: 0,
-                fWide: 1,
-            },
-        );
-        std::ptr::copy_nonoverlapping(
-            name.as_ptr().cast::<u8>(),
-            pointer.cast::<u8>().add(size_of::<DROPFILES>()),
-            name.len() * 2,
-        );
-        GlobalUnlock(memory);
-        if OpenClipboard(hwnd) == 0 {
-            GlobalFree(memory);
-            return Err("剪贴板正被其他程序占用，请重试".into());
-        }
-        EmptyClipboard();
-        let result = SetClipboardData(15, memory);
-        CloseClipboard();
-        if result.is_null() {
-            GlobalFree(memory);
-            return Err("无法复制录屏文件".into());
-        }
-        Ok(())
-    }
+    crate::native::copy_file(hwnd, path)
 }
 pub(super) unsafe fn diagnostics(hwnd: HWND) {
     unsafe {
