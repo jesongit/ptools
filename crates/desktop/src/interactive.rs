@@ -100,7 +100,18 @@ impl Sessions {
         action: &str,
         region: Option<[i32; 4]>,
     ) -> Result<()> {
-        self.send(paths, settings, id, action, region, "invoke")
+        self.send(paths, settings, id, action, region, None, None, "invoke")
+    }
+
+    pub fn invoke_owner(
+        &mut self,
+        paths: &Paths,
+        settings: &Settings,
+        id: &str,
+        action: &str,
+        owner_hwnd: usize,
+    ) -> Result<()> {
+        self.send(paths, settings, id, action, None, None, Some(owner_hwnd as u64), "invoke")
     }
 
     pub fn prepare_capture(&mut self, paths: &Paths, settings: &Settings) -> Result<()> {
@@ -113,7 +124,7 @@ impl Sessions {
         {
             return Ok(());
         }
-        self.send(paths, settings, "capture", "capture", None, "prepare")
+        self.send(paths, settings, "capture", "capture", None, None, None, "prepare")
     }
 
     fn send(
@@ -123,6 +134,8 @@ impl Sessions {
         id: &str,
         action: &str,
         region: Option<[i32; 4]>,
+        item_id: Option<&str>,
+        owner_hwnd: Option<u64>,
         operation: &str,
     ) -> Result<()> {
         if settings.disabled_plugins.contains(id) {
@@ -133,6 +146,12 @@ impl Sessions {
         let mut request = serde_json::json!({"protocol_version":2,"operation":operation,"action":action,"data_dir":paths.root.join("plugin-data").join(id)});
         if let Some(region) = region {
             request["region"] = serde_json::json!(region);
+        }
+        if let Some(item_id) = item_id {
+            request["item_id"] = serde_json::json!(item_id);
+        }
+        if let Some(owner_hwnd) = owner_hwnd {
+            request["owner_hwnd"] = serde_json::json!(owner_hwnd);
         }
         let mut bytes = serde_json::to_vec(&request).map_err(|e| e.to_string())?;
         bytes.push(b'\n');

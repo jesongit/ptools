@@ -2361,11 +2361,23 @@ unsafe fn act(hwnd: HWND, action: Action) {
         }
         Action::Launch(item) => {
             if let Target::Plugin { action } = &item.entry.target {
-                hide(hwnd, false);
-                if let Err(e) =
+                let embedded_history = item.plugin_id == "capture" && action == "history";
+                if !embedded_history {
+                    hide(hwnd, false);
+                }
+                let result = if embedded_history {
+                    (*s).sessions.invoke_owner(
+                        &(*s).paths,
+                        &(*s).settings,
+                        &item.plugin_id,
+                        action,
+                        hwnd as usize,
+                    )
+                } else {
                     (*s).sessions
                         .invoke(&(*s).paths, &(*s).settings, &item.plugin_id, action)
-                {
+                };
+                if let Err(e) = result {
                     alert(hwnd, &e, false);
                 }
                 return;
@@ -2968,6 +2980,12 @@ unsafe fn tray_menu(hwnd: HWND) {
         return;
     }
     let dpi = GetDpiForWindow(hwnd);
+    theme::menu_item(popup, 5, "打开搜索框", "search", false, true, false, dpi, false);
+    theme::menu_item(popup, 6, "区域截图", "capture", false, true, false, dpi, false);
+    theme::menu_item(popup, 7, "贴出剪贴板", "pin", false, true, false, dpi, false);
+    theme::menu_item(popup, 8, "图片历史", "history", false, true, false, dpi, false);
+    theme::menu_item(popup, 9, "录屏", "record", false, true, false, dpi, false);
+    AppendMenuW(popup, MF_SEPARATOR, 0, null());
     theme::menu_item(
         popup,
         2,
@@ -3012,6 +3030,36 @@ unsafe fn tray_menu(hwnd: HWND) {
     (*s).dialog = false;
     PostMessageW(hwnd, WM_NULL, 0, 0);
     match selected {
+        5 => show(hwnd),
+        6 => {
+            hide(hwnd, false);
+            if let Err(e) = (*s).sessions.invoke(&(*s).paths, &(*s).settings, "capture", "capture") {
+                alert(hwnd, &e, false);
+            }
+        }
+        7 => {
+            hide(hwnd, false);
+            if let Err(e) = (*s).sessions.invoke(&(*s).paths, &(*s).settings, "capture", "pin") {
+                alert(hwnd, &e, false);
+            }
+        }
+        8 => {
+            if let Err(e) = (*s).sessions.invoke_owner(
+                &(*s).paths,
+                &(*s).settings,
+                "capture",
+                "history",
+                hwnd as usize,
+            ) {
+                alert(hwnd, &e, false);
+            }
+        }
+        9 => {
+            hide(hwnd, false);
+            if let Err(e) = (*s).sessions.invoke(&(*s).paths, &(*s).settings, "capture", "record") {
+                alert(hwnd, &e, false);
+            }
+        }
         4 => {
             navigate(hwnd, Page::Plugins);
             show(hwnd);

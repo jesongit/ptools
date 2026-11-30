@@ -34,6 +34,10 @@ impl HasWindowHandle for ParentHwnd {
     }
 }
 
+unsafe fn unit(hwnd: HWND, v: i32) -> i32 {
+    (v * GetDpiForWindow(hwnd).max(96) as i32 + 48) / 96
+}
+
 fn valid_id(id: &str) -> bool {
     !id.is_empty() && id.len() < 80 && id.bytes().all(|b| b.is_ascii_digit() || b == b'-')
 }
@@ -124,6 +128,10 @@ pub(super) unsafe fn open(state: &mut App) -> Result<()> {
     if hwnd.is_null() {
         return Err("无法打开图片历史".into());
     }
+    // Keep the native host hidden while WebView2 initializes so users never see
+    // a black/empty intermediate frame. It is shown only after the first page
+    // and custom protocol are ready.
+    ShowWindow(hwnd, SW_HIDE);
     SetWindowLongPtrW(
         hwnd,
         GWL_EXSTYLE,
@@ -175,7 +183,7 @@ pub(super) unsafe fn open(state: &mut App) -> Result<()> {
         work.rcWork.top + (work.rcWork.bottom - work.rcWork.top - height) / 2,
         width,
         height,
-        SWP_SHOWWINDOW | SWP_FRAMECHANGED,
+        SWP_NOACTIVATE | SWP_FRAMECHANGED,
     );
     let actual_dpi = GetDpiForWindow(hwnd).max(96) as f64;
     let actual_scale = actual_dpi / 96.0;
@@ -185,8 +193,26 @@ pub(super) unsafe fn open(state: &mut App) -> Result<()> {
     let final_h = ((600.0 * actual_scale).round() as i32)
         .min(work.rcWork.bottom - work.rcWork.top - 32)
         .max(240);
-    let final_x = work.rcWork.left + (work.rcWork.right - work.rcWork.left - final_w) / 2;
-    let final_y = work.rcWork.top + (work.rcWork.bottom - work.rcWork.top - final_h) / 2;
+    let (final_x, final_y) = if !state.owner_hwnd.is_null() {
+        let mut owner_rect = RECT::default();
+        if GetWindowRect(state.owner_hwnd, &mut owner_rect) != 0 {
+            let owner_width = owner_rect.right - owner_rect.left;
+            let x = (owner_rect.left + (owner_width - final_w) / 2)
+                .clamp(work.rcWork.left, work.rcWork.right - final_w);
+            let y = owner_rect.bottom + unit(hwnd, 32);
+            (x, y.min(work.rcWork.bottom - final_h).max(work.rcWork.top))
+        } else {
+            (
+                work.rcWork.left + (work.rcWork.right - work.rcWork.left - final_w) / 2,
+                work.rcWork.top + (work.rcWork.bottom - work.rcWork.top - final_h) / 2,
+            )
+        }
+    } else {
+        (
+            work.rcWork.left + (work.rcWork.right - work.rcWork.left - final_w) / 2,
+            work.rcWork.top + (work.rcWork.bottom - work.rcWork.top - final_h) / 2,
+        )
+    };
     let mut actual_rc = RECT::default();
     GetWindowRect(hwnd, &mut actual_rc);
     if actual_rc.left != final_x
@@ -323,6 +349,7 @@ pub(super) unsafe fn open(state: &mut App) -> Result<()> {
     });
     refresh(hwnd, true);
     SetTimer(hwnd, POLL, 120, None);
+    ShowWindow(hwnd, SW_SHOW);
     SetForegroundWindow(hwnd);
     if let Some(lib) = &data.library {
         let _ = lib.webview.focus();

@@ -19,6 +19,10 @@ pub struct Invocation {
     pub data_dir: PathBuf,
     #[serde(default)]
     pub region: Option<[i32; 4]>,
+    #[serde(default)]
+    pub item_id: Option<String>,
+    #[serde(default)]
+    pub owner_hwnd: Option<u64>,
 }
 
 impl Invocation {
@@ -82,6 +86,8 @@ mod tests {
             action: "capture".into(),
             data_dir: std::env::temp_dir(),
             region: None,
+            item_id: None,
+            owner_hwnd: None,
         };
         assert!(request.valid());
         request.action = "pin".into();

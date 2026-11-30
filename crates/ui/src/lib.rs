@@ -257,6 +257,20 @@ pub unsafe fn icon(dc: HDC, r: RECT, kind: &str, color: u32) {
             line(&[(6, 8), (10, 12), (6, 16)]);
             line(&[(13, 16), (18, 16)]);
         }
+        "capture" => {
+            box_at(3, 5, 21, 19);
+            line(&[(7, 3), (7, 7)]);
+            line(&[(17, 3), (17, 7)]);
+            line(&[(7, 21), (7, 17)]);
+            line(&[(17, 21), (17, 17)]);
+        }
+        "record" => {
+            Ellipse(dc, pt(5, 5).x, pt(5, 5).y, pt(19, 19).x, pt(19, 19).y);
+            SelectObject(dc, GetStockObject(DC_BRUSH));
+            SetDCBrushColor(dc, color);
+            let dot = pt(12, 12);
+            Ellipse(dc, dot.x - n / 8, dot.y - n / 8, dot.x + n / 8, dot.y + n / 8);
+        }
         "close" => {
             line(&[(6, 6), (18, 18)]);
             line(&[(18, 6), (6, 18)]);

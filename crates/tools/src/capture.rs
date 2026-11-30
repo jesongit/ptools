@@ -97,6 +97,7 @@ struct App {
     busy: bool,
     delayed: bool,
     keep_warm: bool,
+    owner_hwnd: HWND,
 }
 type Frames = Box<dyn Iterator<Item = image::ImageResult<image::Frame>>>;
 struct Animation {
@@ -623,7 +624,11 @@ unsafe fn create_view(
         r.top,
         r.right - r.left,
         r.bottom - r.top,
-        null_mut(),
+        if !state.owner_hwnd.is_null() && !overlay {
+            state.owner_hwnd
+        } else {
+            null_mut()
+        },
         null_mut(),
         module,
         (&mut *data as *mut View).cast(),
@@ -2575,6 +2580,7 @@ pub fn run(initial: Option<Invocation>, smoke: bool) -> Result<()> {
             busy: false,
             delayed: false,
             keep_warm: false,
+            owner_hwnd: null_mut(),
         });
         let hwnd = CreateWindowExW(
             0,
@@ -2679,6 +2685,9 @@ unsafe extern "system" fn controller_proc(
                 return 0;
             }
             let request = Box::from_raw(l as *mut Invocation);
+            (*state).owner_hwnd = request
+                .owner_hwnd
+                .map_or(null_mut(), |value| value as HWND);
             KillTimer(hwnd, 5);
             (*state).busy = true;
             let result = (|| -> Result<()> {
@@ -2700,13 +2709,27 @@ unsafe extern "system" fn controller_proc(
                     return crate::hdr::prewarm();
                 }
                 match request.action.as_str() {
-                    "capture" => capture(&mut *state, false, false),
+                    "capture" => match request.item_id.as_deref() {
+                        Some(id) => replay::open(&mut *state, id),
+                        None => capture(&mut *state, false, false),
+                    },
                     "custom" => capture(&mut *state, true, false),
                     "quick" => match request.region {
                         Some(region) => quick_region(&mut *state, region),
                         None => capture(&mut *state, false, true),
                     },
                     "pin" => {
+                        if let Some(id) = request.item_id.as_deref() {
+                            let store = History::new(&(*state).root, (*state).settings.history_days)?;
+                            let item = store
+                                .list()?
+                                .into_iter()
+                                .find(|i| i.id == id)
+                                .ok_or("找不到指定的图片历史")?;
+                            let image = store.load_item(&item, false)?;
+                            pin(&mut *state, image, None, false, None)?;
+                            return Ok(());
+                        }
                         let active = (*state).windows.iter().copied().find(|window| {
                             let data = &*view(*window as HWND);
                             data.screen.is_some()
@@ -4543,6 +4566,7 @@ mod tests {
                 busy: false,
                 delayed: false,
                 keep_warm: false,
+            owner_hwnd: null_mut(),
             };
             let first = pin(
                 &mut state,
@@ -4637,6 +4661,7 @@ mod tests {
                 busy: false,
                 delayed: false,
                 keep_warm: false,
+            owner_hwnd: null_mut(),
             };
             let mut data = empty_view(RgbaImage::from_pixel(1000, 700, Rgba([245, 245, 245, 255])));
             data.screen = Some(RECT {
@@ -4726,6 +4751,7 @@ mod tests {
                 busy: false,
                 delayed: false,
                 keep_warm: false,
+            owner_hwnd: null_mut(),
             };
             let hwnd = pin(
                 &mut state,
@@ -4833,6 +4859,7 @@ mod tests {
                 busy: false,
                 delayed: false,
                 keep_warm: false,
+            owner_hwnd: null_mut(),
             };
             let mut data = empty_view(RgbaImage::new(500, 300));
             data.app = &mut state;
@@ -4906,6 +4933,7 @@ mod tests {
                 busy: false,
                 delayed: false,
                 keep_warm: false,
+            owner_hwnd: null_mut(),
             };
             let mut data = empty_view(RgbaImage::from_fn(1000, 700, |x, y| {
                 Rgba([(x % 251) as u8, (y % 251) as u8, 180, 255])
@@ -5045,6 +5073,7 @@ mod tests {
                 busy: false,
                 delayed: false,
                 keep_warm: false,
+            owner_hwnd: null_mut(),
             };
             let desktop = [
                 GetSystemMetrics(SM_CXVIRTUALSCREEN),
@@ -5298,6 +5327,7 @@ mod tests {
                 busy: false,
                 delayed: false,
                 keep_warm: false,
+            owner_hwnd: null_mut(),
             };
             let mut data = empty_view(RgbaImage::from_pixel(1000, 700, Rgba([255, 255, 255, 255])));
             data.app = &mut state;
