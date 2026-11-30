@@ -26,7 +26,7 @@
 - 优先顺序：**最新明确用户要求 → 当前有效产品与视觉规范（`PRODUCT.md` / `DESIGN.md`） → 共享前端与原生实现**。
 - 界面架构约定：
   - 主启动器（搜索、计算、终端、统一偏好中心）使用 Win32 宿主 + `wry`（WebView2），前端源码位于 `ui/launcher/`，桥接位于 `crates/desktop/src/ui.rs`、`ui/webview.rs`、`ui/icons.rs`。
-  - 图片历史内嵌于主启动器（`Page::History`），由 `crates/desktop/src/ui/history.rs` 读取截图插件数据目录并通过插件 `internal` 动作完成 OCR / 贴图 / 回溯 / 复制 / 另存；**不得再为图片历史创建独立窗口**。`ui/history/` 仅保留为 `ptools-capture.exe --action history` 的独立调试入口。
+  - 图片历史内嵌于主启动器（`Page::History`），由 `crates/desktop/src/ui/history.rs` 读取截图插件数据目录并通过插件以 `history_` 为前缀的内部动作（`action_is_internal`）完成 OCR / 贴图 / 回溯 / 复制 / 另存；**不得再为图片历史创建独立窗口**。内部动作必须在 `plugin.json` 中声明，但不得给清单新增字段（旧版宿主的严格反序列化会让更新中止）。`ui/history/` 仅保留为 `ptools-capture.exe --action history` 的独立调试入口。
   - 截图、贴图、长截图、录屏画布与浮动工具栏维持纯原生 Rust / Win32 实现，共享色板与绘制工具位于 `crates/ui/src/`，工具实现位于 `crates/tools/src/capture/`。
 - WebView2 用户数据目录必须固定在程序数据目录（`data/webview2` / `plugin-data/capture/webview2`），保持便携模式隔离，不打包 Node 或 Chromium 运行时。
 
