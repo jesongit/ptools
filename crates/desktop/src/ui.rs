@@ -798,6 +798,7 @@ fn row_path(row: &Row) -> Option<String> {
             Target::System { id } => system_command(id)
                 .filter(|s| matches!(s.location, SystemLocation::File(_)))
                 .and_then(|s| s.resolve().ok()),
+            Target::App { app_id } => Some(format!("shell:AppsFolder\\{app_id}")),
             _ => None,
         },
         _ => None,

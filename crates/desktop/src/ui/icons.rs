@@ -15,6 +15,16 @@ use windows_sys::Win32::{
     },
     UI::{Shell::*, WindowsAndMessaging::*},
 };
+use windows::{
+    Win32::{
+        System::Com::{CoCreateInstance, CoTaskMemFree, IPersistFile, CLSCTX_INPROC_SERVER, STGM},
+        UI::Shell::{
+            IShellItem, IShellLinkW, SHCreateItemFromParsingName, SHGetIDListFromObject,
+            ShellLink, SLGP_RAWPATH,
+        },
+    },
+    core::{Interface, PCWSTR},
+};
 
 const MAX_CACHE: usize = 256;
 
@@ -185,7 +195,67 @@ pub fn brand_png() -> &'static [u8] {
         .as_slice()
 }
 
-/// Resolve and cache a local file/executable's Windows shell icon as a 48x48 PNG.
+fn shell_namespace_icon(path: &str, size: i32) -> Option<Vec<u8>> {
+    if !path.starts_with("shell:AppsFolder\\") {
+        return None;
+    }
+    let wide_path: Vec<u16> = path.encode_utf16().chain(Some(0)).collect();
+    unsafe {
+        let initialized = CoInitializeEx(std::ptr::null(), COINIT_APARTMENTTHREADED as u32) >= 0;
+        let result = (|| {
+            let item: IShellItem = SHCreateItemFromParsingName(PCWSTR(wide_path.as_ptr()), None).ok()?;
+            let pidl = SHGetIDListFromObject(&item).ok()?;
+            let mut info: SHFILEINFOW = zeroed();
+            let ok = SHGetFileInfoW(
+                pidl.cast(),
+                0,
+                &mut info,
+                size_of::<SHFILEINFOW>() as u32,
+                SHGFI_PIDL | SHGFI_ICON | SHGFI_LARGEICON,
+            );
+            CoTaskMemFree(Some(pidl.cast()));
+            if ok == 0 || info.hIcon.is_null() {
+                return None;
+            }
+            let png = hicon_to_png(info.hIcon, size);
+            DestroyIcon(info.hIcon);
+            png
+        })();
+        if initialized {
+            CoUninitialize();
+        }
+        result
+    }
+}
+
+fn shortcut_target(path: &str) -> Option<String> {
+    if !path.to_ascii_lowercase().ends_with(".lnk") {
+        return None;
+    }
+    let wide_path: Vec<u16> = path.encode_utf16().chain(Some(0)).collect();
+    unsafe {
+        let initialized = CoInitializeEx(std::ptr::null(), COINIT_APARTMENTTHREADED as u32) >= 0;
+        let result = (|| {
+            let link: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER).ok()?;
+            let file: IPersistFile = link.cast().ok()?;
+            file.Load(PCWSTR(wide_path.as_ptr()), STGM(0)).ok()?;
+            let mut target = vec![0u16; 32768];
+            link.GetPath(&mut target, std::ptr::null_mut(), SLGP_RAWPATH.0 as u32).ok()?;
+            let end = target.iter().position(|c| *c == 0).unwrap_or(0);
+            let value = String::from_utf16_lossy(&target[..end]);
+            (!value.is_empty()).then_some(value)
+        })();
+        if initialized {
+            CoUninitialize();
+        }
+        result
+    }
+}
+
+/// Resolve and cache a local file/executable's Windows shell icon as a crisp 64x64 PNG.
+/// Shortcut files are resolved to their target first so the WebView never receives
+/// the Explorer shortcut-arrow overlay. `shell:AppsFolder\\...` paths are also
+/// accepted for packaged/system applications such as Windows Terminal.
 pub fn file_icon_png(raw_path: &str) -> Option<Vec<u8>> {
     let path = raw_path
         .strip_prefix("\\\\?\\")
@@ -199,24 +269,26 @@ pub fn file_icon_png(raw_path: &str) -> Option<Vec<u8>> {
     if path.is_empty() || path.starts_with("\\\\") {
         return None;
     }
+    let icon_source = shortcut_target(&path).unwrap_or_else(|| path.clone());
+    let cache_key = format!("{path}\n{icon_source}");
     {
         let guard = cache().lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(hit) = guard.get(&path) {
+        if let Some(hit) = guard.get(&cache_key) {
             return hit.clone();
         }
     }
-    let bytes = unsafe {
+    let bytes = shell_namespace_icon(&icon_source, 64).or_else(|| unsafe {
         let init = CoInitializeEx(null(), COINIT_APARTMENTTHREADED as u32) >= 0;
         let mut info: SHFILEINFOW = zeroed();
         let ok = SHGetFileInfoW(
-            wide(&path).as_ptr(),
+            wide(&icon_source).as_ptr(),
             0,
             &mut info,
             size_of::<SHFILEINFOW>() as u32,
             SHGFI_ICON | SHGFI_LARGEICON,
         );
         let result = if ok != 0 && !info.hIcon.is_null() {
-            let png = hicon_to_png(info.hIcon, 48);
+            let png = hicon_to_png(info.hIcon, 64);
             DestroyIcon(info.hIcon);
             png
         } else {
@@ -226,11 +298,11 @@ pub fn file_icon_png(raw_path: &str) -> Option<Vec<u8>> {
             CoUninitialize();
         }
         result
-    };
+    });
     let mut guard = cache().lock().unwrap_or_else(|e| e.into_inner());
     if guard.len() >= MAX_CACHE {
         guard.clear();
     }
-    guard.insert(path, bytes.clone());
+    guard.insert(cache_key, bytes.clone());
     bytes
 }
