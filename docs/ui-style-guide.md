@@ -11,10 +11,10 @@
 
 | 范围 | 入口 | 说明 |
 | --- | --- | --- |
-| 主启动器前端界面 | `ui/launcher/`（`index.html`、`styles.css`、`app.js`、`icons.js`） | uTools 风格伸缩搜索框、8 列图标网格、计算、终端与统一偏好中心 |
-| 主启动器 Win32 + WebView2 宿主 | `crates/desktop/src/ui.rs`、`ui/webview.rs`、`ui/icons.rs` | 窗口生命周期、DWM 圆角阴影、热键钩子、便携 `webview2/` 缓存、自定义协议与图标提取 |
-| 图片历史前端界面 | `ui/history/`（`index.html`、`styles.css`、`app.js`） | 缩略图卡片、Ctrl 多选、原图预览、OCR 检索与回溯 |
-| 图片历史宿主桥接 | `crates/tools/src/capture/library.rs` | 后台 OCR、缩略图/原图协议服务、贴图/保存/回溯桥接 |
+| 主启动器前端界面 | `ui/launcher/`（`index.html`、`styles.css`、`app.js`、`icons.js`） | uTools 风格伸缩搜索框、8 列图标网格、计算、终端、统一偏好中心与内嵌图片历史 |
+| 主启动器 Win32 + WebView2 宿主 | `crates/desktop/src/ui.rs`、`ui/webview.rs`、`ui/icons.rs`、`ui/history.rs` | 窗口生命周期、DWM 圆角阴影、热键钩子、便携 `webview2/` 缓存、自定义协议与图标提取；图片历史直接读取截图插件的数据目录并通过其内部动作完成 OCR / 贴图 / 回溯 / 复制 / 另存 |
+| 图片历史前端界面 | `ui/launcher/app.js` 的 `renderHistory()` 与 `ui/launcher/styles.css` 的 `.history-*` 规则 | 缩略图卡片、Ctrl 多选、原图预览、OCR 检索与回溯；不再有独立窗口 |
+| 原生截图插件内部动作 | `plugins/capture/plugin.json` 中 `internal: true` 的动作、`crates/tools/src/capture.rs` | 供内嵌历史面板调用：`history_ocr`、`history_remove`、`history_copy`、`history_save`，不进入搜索入口与快捷键设置 |
 | 原生工具共享主题 | `crates/ui/src/lib.rs`、`fonts.rs`、`glass.rs` | 供截图/贴图/长截图/录屏工具栏与托盘菜单复用的统一色板与材质 |
 | 原生截图与录屏工具 | `crates/tools/src/capture/` | 纯原生画布、单行主工具栏、长截图竖列与录屏预览 |
 
@@ -27,7 +27,7 @@
 | 实时计算 | `[计算]` 胶囊、全宽大号结果与 DEC/HEX/BIN/KiB、内联动作、历史列表 | 有效/无效、千分位切换、复制纯数值/完整算式、历史双选与清空 |
 | 终端命令 | `[终端]` 胶囊、状态徽标与内联动作、全宽可选择/滚动等宽输出区 | 等待/运行中/退出码 0/错误、原生选区复制、清空、管理员与外部终端 |
 | 统一偏好中心 | 左侧导航切换插件管理/快捷键/通用设置、无老旧系统滚动条 | 插件启停开关、安装/卸载确认、快捷键按键帽不溢出、录制/取消/冲突/本地回溯键、更新与开机启动开关 |
-| 图片历史 | `[图片历史]` 胶囊、左栏缩略图卡片、右栏预览与 OCR、删除选中在清空左侧 | Ctrl 多选、OCR 搜索、复制文字/原图、贴图、回溯状态 |
+| 图片历史（内嵌） | `[图片历史]` 胶囊、搜索框作筛选、左栏缩略图卡片、右栏预览与 OCR、四个操作按钮与底部状态条；**不得出现独立历史窗口** | Ctrl 多选、OCR 搜索、复制文字/原图、贴图、回溯状态、空历史、插件停用 |
 | 截图 / 贴图 / 长截图 / 录屏 | 单行主栏、按需属性条、透明长截图预览、录屏紧凑预览，色板与新体系一致 | 组菜单、溢出更多、捕获排除、暂停标注、导出进度 |
 
 ## 视觉与交互验收步骤

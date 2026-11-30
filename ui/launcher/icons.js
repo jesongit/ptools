@@ -24,6 +24,8 @@ const PATHS = {
   app: `<rect x="3.5" y="3.5" width="17" height="17" rx="3.5"/><path d="M3.5 9h17"/><path d="M9 9v11.5"/>`,
   spark: `<path d="M12 3 14.3 9.7 21 12l-6.7 2.3L12 21l-2.3-6.7L3 12l6.7-2.3Z"/>`,
   rotateCcw: `<path d="M3.5 12a8.5 8.5 0 1 0 3-6.5L3.5 8"/><path d="M3.5 3.5V8H8"/>`,
+  pin: `<path d="M9 3.5h6"/><path d="M10 3.5v5.2L6.5 12.5a1 1 0 0 0 .8 1.6h9.4a1 1 0 0 0 .8-1.6L14 8.7V3.5"/><path d="M12 14v6.5"/>`,
+  clear: `<path d="M4 7h16"/><path d="M7 7l1 13a1 1 0 0 0 1 1h6a1 1 0 0 0 1-1l1-13"/><path d="M9.5 4h5"/>`,
 };
 
 export function svg(name, size = 16, strokeWidth = 1.85) {

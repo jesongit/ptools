@@ -65,7 +65,7 @@ fn run() -> Result<(), String> {
             data_dir: root,
             region: None,
             item_id: None,
-            owner_hwnd: None,
+            item_ids: None,
         }),
         args.iter().any(|s| s == "--smoke-ui"),
     )

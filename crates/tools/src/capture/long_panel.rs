@@ -1087,7 +1087,6 @@ mod tests {
                 busy: false,
                 delayed: false,
                 keep_warm: false,
-                owner_hwnd: null_mut(),
             };
             let owner = pin(
                 &mut state,

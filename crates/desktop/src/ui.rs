@@ -7,7 +7,7 @@ use ptools_core::*;
 use ptools_ui as theme;
 use serde_json::json;
 use std::{
-    collections::{HashMap, HashSet, hash_map::DefaultHasher},
+    collections::{BTreeMap, HashMap, HashSet, hash_map::DefaultHasher},
     hash::{Hash, Hasher},
     mem::{size_of, zeroed},
     path::PathBuf,
@@ -40,6 +40,7 @@ use windows_sys::Win32::{
     },
 };
 
+mod history;
 mod icons;
 mod webview;
 
@@ -54,6 +55,7 @@ const COMMAND_HOTKEY: i32 = 102;
 const TIMER_SMOKE: usize = 301;
 const TIMER_UPDATE: usize = 302;
 const TIMER_REPAIR: usize = 303;
+const TIMER_HISTORY: usize = 304;
 const APPLICATION_ICON_ID: usize = 1;
 
 const WINDOW_WIDTH: i32 = 800;
@@ -139,6 +141,8 @@ enum Page {
     Plugins,
     Plugin(String),
     Settings,
+    /// Embedded image history, rendered inside the launcher WebView below the search bar.
+    History,
 }
 impl Page {
     fn hotkey_settings(&self) -> bool {
@@ -196,6 +200,19 @@ struct ResultPanel {
     error: bool,
 }
 
+/// State for the image history page embedded in the launcher WebView.
+#[derive(Default)]
+struct HistoryPanel {
+    items: Vec<history::HistoryItem>,
+    selected_ids: Vec<String>,
+    active_id: Option<String>,
+    query: String,
+    texts: BTreeMap<String, String>,
+    status: String,
+    /// Set while waiting for the capture plugin's OCR result for `active_id`.
+    ocr_pending: Option<String>,
+}
+
 struct State {
     webview: Option<webview::LauncherWebView>,
     web_ready: bool,
@@ -227,6 +244,8 @@ struct State {
     panel: Option<ResultPanel>,
     copied: bool,
     history_selection: Option<usize>,
+    /// Embedded image history panel state (see `history` module).
+    history: HistoryPanel,
     command_directory: PathBuf,
     submitted_command: String,
     command_running: bool,
@@ -370,6 +389,7 @@ pub fn run(
             panel: None,
             copied: false,
             history_selection: None,
+            history: HistoryPanel::default(),
             command_directory: crate::command::working_directory(),
             submitted_command: String::new(),
             command_running: false,
@@ -439,6 +459,7 @@ pub fn run(
         match webview::LauncherWebView::new(
             hwnd,
             app.paths.root.join("webview2"),
+            app.paths.root.join("plugin-data").join("capture"),
             client.right,
             client.bottom,
             app.ipc_tx.clone(),
@@ -572,6 +593,9 @@ unsafe fn sync_plugin_hotkeys(hwnd: HWND) {
             continue;
         }
         for action in &plugin.manifest.actions {
+            if action.internal {
+                continue;
+            }
             let key = format!("{}:{}", plugin.manifest.id, action.id);
             let value = (*s)
                 .settings
@@ -611,6 +635,9 @@ unsafe fn setup_tray(hwnd: HWND) {
 }
 
 unsafe fn desired_dimensions(s: *mut State) -> (i32, i32) {
+    if matches!((*s).page, Page::History) {
+        return (WINDOW_WIDTH, 600);
+    }
     if !matches!((*s).page, Page::Home) {
         return (WINDOW_WIDTH, 540);
     }
@@ -756,8 +783,22 @@ unsafe fn hide(hwnd: HWND, restore: bool) {
     }
 }
 
-fn grouped(value: &str) -> String {
-    if value.contains(['e', 'E']) {
+/// Image history retention days, read from the capture plugin's own settings.json so the
+/// embedded panel honours the same retention rule as the native history window.
+fn capture_history_days(root: &std::path::Path) -> u32 {
+    #[derive(serde::Deserialize, Default)]
+    struct CaptureSettings {
+        #[serde(default)]
+        history_days: Option<u32>,
+    }
+    read_json::<CaptureSettings>(&root.join("settings.json"))
+        .ok()
+        .and_then(|s| s.history_days)
+        .unwrap_or(7)
+        .clamp(1, 3650)
+}
+
+fn grouped(value: &str) -> String {    if value.contains(['e', 'E']) {
         return value.into();
     }
     let (integer, fraction) = value
@@ -1055,6 +1096,7 @@ unsafe fn push_state(hwnd: HWND) {
         Page::Plugins => "plugins",
         Page::Plugin(_) => "plugin",
         Page::Settings => "settings",
+        Page::History => "history",
     };
     let mode_name = match (*s).input.mode {
         InputMode::Search => "search",
@@ -1071,6 +1113,7 @@ unsafe fn push_state(hwnd: HWND) {
         Page::Plugins => "搜索已安装插件…",
         Page::Plugin(_) => "搜索此插件的动作或快捷键…",
         Page::Settings => "搜索全局或插件快捷键…",
+        Page::History => "搜索历史时间、来源或 OCR 文字…",
     };
     let pill = match &(*s).page {
         Page::Home => match (*s).input.mode {
@@ -1087,6 +1130,7 @@ unsafe fn push_state(hwnd: HWND) {
                 .unwrap_or_else(|_| id.clone());
             json!({ "icon": "keyboard", "label": name })
         }
+        Page::History => json!({ "icon": "history", "label": "图片历史" }),
     };
     let page_title = match &(*s).page {
         Page::Plugin(id) => {
@@ -1099,6 +1143,7 @@ unsafe fn push_state(hwnd: HWND) {
         Page::Plugins => "已安装插件".into(),
         Page::Menu => "通用设置与系统".into(),
         Page::Home => String::new(),
+        Page::History => "图片历史".into(),
     };
 
     let rows_json: Vec<serde_json::Value> = (&(*s).rows)
@@ -1250,6 +1295,76 @@ unsafe fn push_state(hwnd: HWND) {
         json!(null)
     };
 
+    let history_json = if matches!((*s).page, Page::History) {
+        let h = &(*s).history;
+        let root = (*s).paths.root.join("plugin-data").join("capture");
+        let store = history::History::new(&root, capture_history_days(&root)).ok();
+        let query = h.query.to_lowercase();
+        let items: Vec<serde_json::Value> = h
+            .items
+            .iter()
+            .filter(|item| {
+                query.is_empty()
+                    || format!(
+                        "{} {} {} {} {}",
+                        history::local_time(item.created),
+                        item.source,
+                        item.created,
+                        history::relative_age(item.created),
+                        h.texts.get(&item.id).map_or("", String::as_str)
+                    )
+                    .to_lowercase()
+                    .contains(&query)
+            })
+            .map(|item| {
+                json!({
+                    "id": item.id,
+                    "source": item.source,
+                    "width": item.width,
+                    "height": item.height,
+                    "time": history::local_time(item.created).split_whitespace().last().unwrap_or("").to_string(),
+                    "age": history::relative_age(item.created),
+                })
+            })
+            .collect();
+        let active = h.active_id.as_deref().and_then(|id| {
+            h.items.iter().find(|i| i.id == id).cloned()
+        });
+        let ocr_text = match h.active_id.as_deref() {
+            None => "没有选中图片".into(),
+            Some(id) => match h.texts.get(id) {
+                Some(text) if text.trim().is_empty() => {
+                    "未识别到文字，仍可复制或保存图片。".into()
+                }
+                Some(text) => text.clone(),
+                None if h.ocr_pending.as_deref() == Some(id) => "正在离线识别文字…".into(),
+                None => "正在离线识别文字…".into(),
+            },
+        };
+        let can_replay = h.selected_ids.len() == 1
+            && active
+                .as_ref()
+                .is_some_and(|i| store.as_ref().is_some_and(|s| s.has_replay(&i.id)));
+        let can_copy_ocr = h
+            .active_id
+            .as_deref()
+            .and_then(|id| h.texts.get(id))
+            .is_some_and(|t| !t.trim().is_empty());
+        json!({
+            "items": items,
+            "totalCount": h.items.len(),
+            "query": h.query,
+            "selectedIds": h.selected_ids,
+            "activeId": h.active_id,
+            "ocrText": ocr_text,
+            "canCopyOcr": can_copy_ocr,
+            "canReplay": can_replay,
+            "status": h.status,
+        })
+    } else {
+        json!(null)
+    };
+
     wv.send(&json!({
         "kind": "state",
         "version": env!("CARGO_PKG_VERSION"),
@@ -1266,6 +1381,7 @@ unsafe fn push_state(hwnd: HWND) {
         "recording": (*s).recording.is_some(),
         "calc": calc_json,
         "terminal": term_json,
+        "history": history_json,
     }));
 }
 
@@ -1300,6 +1416,30 @@ unsafe fn rebuild(hwnd: HWND) {
     let query = (*s).input.text.trim().to_lowercase();
     let mut rows = Vec::new();
     match (*s).page.clone() {
+        Page::History => {
+            // The gallery reads the capture plugin's manifest directly; OCR text is
+            // filled asynchronously by the capture plugin and polled on TIMER_HISTORY.
+            let root = (*s).paths.root.join("plugin-data").join("capture");
+            let days = capture_history_days(&root);
+            match history::History::new(&root, days).and_then(|h| h.list()) {
+                Ok(items) => (*s).history.items = items,
+                Err(e) => {
+                    (*s).history.items.clear();
+                    (*s).status = format!("读取图片历史失败：{e}");
+                }
+            }
+            (*s).history.query = query.clone();
+            if let Some(texts) =
+                read_json::<BTreeMap<String, String>>(&root.join("history-ocr.json")).ok()
+            {
+                (*s).history.texts = texts;
+            }
+            (*s).rows = rows;
+            (*s).selected = 0;
+            layout(hwnd);
+            push_state(hwnd);
+            return;
+        }
         Page::Home => {
             if !query.is_empty() {
                 for i in search(&(*s).index, &query, &(*s).settings, 50) {
@@ -1478,7 +1618,7 @@ unsafe fn rebuild(hwnd: HWND) {
         }
         Page::Plugin(id) => {
             if let Ok(plugin) = load_plugin(&(*s).paths.plugins.join(&id)) {
-                for action in plugin.manifest.actions {
+                for action in plugin.manifest.actions.into_iter().filter(|a| !a.internal) {
                     let key = format!("{id}:{}", action.id);
                     let current = (*s)
                         .settings
@@ -1622,7 +1762,182 @@ unsafe fn navigate(hwnd: HWND, page: Page) {
     (*s).page = page;
     (*s).input.reset();
     (*s).selected = 0;
+    if matches!((*s).page, Page::History) {
+        // Poll OCR results and manifest changes while the embedded panel is visible.
+        SetTimer(hwnd, TIMER_HISTORY, 400, None);
+        (*s).history.status = "双击或 Enter 贴图 · Ctrl+C 复制图片 · Esc 返回".into();
+    } else {
+        KillTimer(hwnd, TIMER_HISTORY);
+        (*s).history.ocr_pending = None;
+    }
     rebuild(hwnd);
+    if matches!((*s).page, Page::History) && (*s).history.active_id.is_none() {
+        // Auto-select the newest capture so the preview and OCR start immediately.
+        if let Some(first) = (*s).history.items.first().map(|i| i.id.clone()) {
+            (*s).history.selected_ids = vec![first.clone()];
+            (*s).history.active_id = Some(first);
+            history_request_ocr(hwnd);
+            push_state(hwnd);
+        }
+    }
+}
+
+/// Ids that survive the current history query filter, in gallery order.
+unsafe fn history_visible_ids(s: *mut State) -> Vec<String> {
+    let h = &(*s).history;
+    let query = h.query.to_lowercase();
+    h.items
+        .iter()
+        .filter(|item| {
+            query.is_empty()
+                || format!(
+                    "{} {} {} {} {}",
+                    history::local_time(item.created),
+                    item.source,
+                    item.created,
+                    history::relative_age(item.created),
+                    h.texts.get(&item.id).map_or("", String::as_str)
+                )
+                .to_lowercase()
+                .contains(&query)
+        })
+        .map(|item| item.id.clone())
+        .collect()
+}
+
+/// Ask the capture plugin to OCR the active image if it has no cached text yet.
+unsafe fn history_request_ocr(hwnd: HWND) {
+    let s = state(hwnd);
+    let Some(id) = (*s).history.active_id.clone() else {
+        return;
+    };
+    if (*s).history.texts.contains_key(&id) || (*s).history.ocr_pending.as_deref() == Some(&id) {
+        return;
+    }
+    (*s).history.ocr_pending = Some(id.clone());
+    (*s).history.status = "正在离线识别文字，可继续操作".into();
+    if let Err(e) =
+        (*s)
+            .sessions
+            .invoke_item(&(*s).paths, &(*s).settings, "capture", "history_ocr", &id)
+    {
+        (*s).history.ocr_pending = None;
+        (*s).history.status = format!("文字识别不可用：{e}");
+    }
+}
+
+/// Poll the OCR cache written by the capture plugin and refresh the panel when it lands.
+unsafe fn history_poll(hwnd: HWND) {
+    let s = state(hwnd);
+    if !matches!((*s).page, Page::History) || IsWindowVisible(hwnd) == 0 {
+        return;
+    }
+    let root = (*s).paths.root.join("plugin-data").join("capture");
+    if let Ok(texts) = read_json::<BTreeMap<String, String>>(&root.join("history-ocr.json"))
+        && texts != (*s).history.texts
+    {
+        (*s).history.texts = texts;
+        let pending = (*s).history.ocr_pending.take();
+        if pending.is_some() {
+            (*s).history.status = "双击或 Enter 贴图 · Ctrl+C 复制图片 · Esc 返回".into();
+        }
+        // A query may now match more items once OCR text exists.
+        rebuild(hwnd);
+        return;
+    }
+    // The manifest may have gained new captures while the panel was open.
+    let days = capture_history_days(&root);
+    if let Ok(items) = history::History::new(&root, days).and_then(|h| h.list())
+        && items.len() != (*s).history.items.len()
+    {
+        rebuild(hwnd);
+    }
+}
+
+unsafe fn history_action(hwnd: HWND, op: &str) -> Result<()> {
+    let s = state(hwnd);
+    let root = (*s).paths.root.join("plugin-data").join("capture");
+    let days = capture_history_days(&root);
+    let store = history::History::new(&root, days)?;
+    let active = (*s)
+        .history
+        .active_id
+        .clone()
+        .and_then(|id| (*s).history.items.iter().find(|i| i.id == id).cloned());
+    match op {
+        "pin" => {
+            let item = active.clone().ok_or("请先选择一张图片")?;
+            (*s).sessions.invoke_item(&(*s).paths, &(*s).settings, "capture", "pin", &item.id)?;
+            (*s).history.status = "已贴到桌面".into();
+        }
+        "replay" => {
+            let item = active.clone().ok_or("请先选择一张图片")?;
+            if !store.has_replay(&item.id) {
+                return Err("此记录没有整屏快照，无法回溯".into());
+            }
+            (*s).sessions.invoke_item(&(*s).paths, &(*s).settings, "capture", "capture", &item.id)?;
+            (*s).history.status = "已打开整屏快照".into();
+        }
+        "copyImage" => {
+            let item = active.clone().ok_or("请先选择一张图片")?;
+            (*s).sessions.invoke_item(&(*s).paths, &(*s).settings, "capture", "history_copy", &item.id)?;
+            (*s).history.status = "已复制原图".into();
+        }
+        "copyOcr" => {
+            let id = active.as_ref().map(|i| i.id.clone()).ok_or("请先选择一张图片")?;
+            let text = (*s)
+                .history
+                .texts
+                .get(&id)
+                .filter(|t| !t.trim().is_empty())
+                .ok_or("这张图片还没有可复制的识别文字")?;
+            if copy_text_to_clipboard(hwnd, text) {
+                (*s).history.status = "已复制识别文字".into();
+            }
+        }
+        "saveImage" => {
+            let item = active.clone().ok_or("请先选择一张图片")?;
+            (*s).sessions.invoke_item(&(*s).paths, &(*s).settings, "capture", "history_save", &item.id)?;
+            (*s).history.status = "已另存为图片".into();
+        }
+        "removeSelected" => {
+            let ids = (*s).history.selected_ids.clone();
+            if ids.is_empty() {
+                return Ok(());
+            }
+            if !alert(
+                hwnd,
+                &format!(
+                    "从历史中删除选中的 {} 张图片？当前桌面贴图不受影响。",
+                    ids.len()
+                ),
+                true,
+            ) {
+                return Ok(());
+            }
+            (*s).sessions.invoke_items(&(*s).paths, &(*s).settings, "capture", "history_remove", &ids)?;
+            (*s).history.selected_ids.clear();
+            (*s).history.active_id = None;
+            (*s).history.status = format!("已删除 {} 张图片", ids.len());
+            rebuild(hwnd);
+        }
+        "clearAll" => {
+            if (*s).history.items.is_empty() {
+                return Ok(());
+            }
+            if !alert(hwnd, "删除全部图片历史？当前桌面贴图不受影响。", true) {
+                return Ok(());
+            }
+            let ids: Vec<String> = (*s).history.items.iter().map(|i| i.id.clone()).collect();
+            (*s).sessions.invoke_items(&(*s).paths, &(*s).settings, "capture", "history_remove", &ids)?;
+            (*s).history.selected_ids.clear();
+            (*s).history.active_id = None;
+            (*s).history.status = "已清空图片历史".into();
+            rebuild(hwnd);
+        }
+        _ => {}
+    }
+    Ok(())
 }
 
 unsafe fn leave_input_mode(hwnd: HWND) -> bool {
@@ -1639,17 +1954,15 @@ unsafe fn leave_input_mode(hwnd: HWND) -> bool {
 unsafe fn toggle_menu(hwnd: HWND) {
     let s = state(hwnd);
     cancel_recording(hwnd);
-    if !matches!((*s).page, Page::Home) {
-        if let Some((page, input)) = (*s).saved.take() {
-            (*s).page = page;
-            (*s).input = input;
-            rebuild(hwnd);
-        } else {
-            navigate(hwnd, Page::Home);
-        }
-    } else {
+    if matches!((*s).page, Page::Home) {
         (*s).saved = Some(((*s).page.clone(), (*s).input.clone()));
         navigate(hwnd, Page::Menu);
+    } else if let Some((page, input)) = (*s).saved.take() {
+        (*s).page = page;
+        (*s).input = input;
+        rebuild(hwnd);
+    } else {
+        navigate(hwnd, Page::Home);
     }
 }
 
@@ -2361,22 +2674,16 @@ unsafe fn act(hwnd: HWND, action: Action) {
         }
         Action::Launch(item) => {
             if let Target::Plugin { action } = &item.entry.target {
-                let embedded_history = item.plugin_id == "capture" && action == "history";
-                if !embedded_history {
-                    hide(hwnd, false);
+                // Image history is embedded in the launcher WebView; every other plugin
+                // action hides the launcher and runs in the plugin's own windows.
+                if item.plugin_id == "capture" && action == "history" {
+                    navigate(hwnd, Page::History);
+                    show(hwnd);
+                    return;
                 }
-                let result = if embedded_history {
-                    (*s).sessions.invoke_owner(
-                        &(*s).paths,
-                        &(*s).settings,
-                        &item.plugin_id,
-                        action,
-                        hwnd as usize,
-                    )
-                } else {
-                    (*s).sessions
-                        .invoke(&(*s).paths, &(*s).settings, &item.plugin_id, action)
-                };
+                hide(hwnd, false);
+                let result = (*s).sessions
+                    .invoke(&(*s).paths, &(*s).settings, &item.plugin_id, action);
                 if let Err(e) = result {
                     alert(hwnd, &e, false);
                 }
@@ -2642,6 +2949,8 @@ unsafe fn handle_ipc(hwnd: HWND) {
                     leave_input_mode(hwnd);
                 } else if matches!((*s).page, Page::Plugin(_)) {
                     navigate(hwnd, Page::Plugins);
+                } else if matches!((*s).page, Page::History) {
+                    navigate(hwnd, Page::Home);
                 } else {
                     toggle_menu(hwnd);
                 }
@@ -2659,8 +2968,44 @@ unsafe fn handle_ipc(hwnd: HWND) {
                             }
                         }
                         Page::Plugin(_) => navigate(hwnd, Page::Plugins),
+                        // Leaving the embedded history returns to the search box; a
+                        // second Escape hides the launcher like every other page.
+                        Page::History => navigate(hwnd, Page::Home),
                         _ => toggle_menu(hwnd),
                     }
+                }
+            }
+            "imageHistorySelect" => {
+                if matches!((*s).page, Page::History) {
+                    let ids: Vec<String> = msg
+                        .get("ids")
+                        .and_then(|v| v.as_array())
+                        .map(|arr| {
+                            arr.iter()
+                                .filter_map(|v| v.as_str().map(String::from))
+                                .collect()
+                        })
+                        .unwrap_or_default();
+                    let visible: HashSet<String> =
+                        history_visible_ids(s).into_iter().collect();
+                    (*s).history.selected_ids = ids.into_iter().filter(|id| visible.contains(id)).collect();
+                    (*s).history.active_id = msg
+                        .get("activeId")
+                        .and_then(|v| v.as_str())
+                        .filter(|id| visible.contains(*id))
+                        .map(String::from)
+                        .or_else(|| (*s).history.selected_ids.first().cloned());
+                    history_request_ocr(hwnd);
+                    push_state(hwnd);
+                }
+            }
+            "imageHistoryAction" => {
+                if matches!((*s).page, Page::History) {
+                    let op = msg.get("op").and_then(|v| v.as_str()).unwrap_or("");
+                    if let Err(e) = history_action(hwnd, op) {
+                        alert(hwnd, &e, false);
+                    }
+                    push_state(hwnd);
                 }
             }
             "navigate" => match msg.get("page").and_then(|v| v.as_str()).unwrap_or("") {
@@ -3044,15 +3389,8 @@ unsafe fn tray_menu(hwnd: HWND) {
             }
         }
         8 => {
-            if let Err(e) = (*s).sessions.invoke_owner(
-                &(*s).paths,
-                &(*s).settings,
-                "capture",
-                "history",
-                hwnd as usize,
-            ) {
-                alert(hwnd, &e, false);
-            }
+            navigate(hwnd, Page::History);
+            show(hwnd);
         }
         9 => {
             hide(hwnd, false);
@@ -3156,6 +3494,13 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM
                 return 0;
             }
             if let Some((id, action)) = (*s).plugin_hotkeys.get(&(w as i32)).cloned() {
+                // The image history hotkey opens the embedded panel instead of the
+                // plugin's standalone window, keeping the launcher visible above it.
+                if id == "capture" && action == "history" {
+                    navigate(hwnd, Page::History);
+                    show(hwnd);
+                    return 0;
+                }
                 hide(hwnd, false);
                 if let Err(e) = (*s).sessions.invoke(&(*s).paths, &(*s).settings, &id, &action) {
                     alert(hwnd, &e, false);
@@ -3275,6 +3620,10 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM
                     start_update_check(hwnd, false);
                 }
             }
+            return 0;
+        }
+        WM_TIMER if w == TIMER_HISTORY => {
+            history_poll(hwnd);
             return 0;
         }
         WM_TIMER if w == TIMER_UPDATE => {

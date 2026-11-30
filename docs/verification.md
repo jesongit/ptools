@@ -1,5 +1,7 @@
 # 当前验证基准与证据索引
 
+0.3.14 图片历史内嵌：图片历史改为主启动器 `Page::History`，不再创建独立窗口。隔离实机截图（175% DPI，1400×1050）确认启动器展开为内嵌页面、缩略图 / 预览 / OCR 文本正常渲染、截图插件运行中且无可见历史窗口；同时验证了 OCR 经插件 `history_ocr` 后台识别并回填。完整 workspace 测试、完整包检查与 `run/` 更新链路随发布完成。
+
 0.3.13 当前隔离验证：完整 workspace 测试通过（宿主 44、核心 17、截图插件 65、共享 UI 5；原有忽略项保留），`scripts/build.ps1` 完整构建通过，`scripts/check-package.ps1` 完整包与插件升级/数据保留检查通过；`verify-window-frames.ps1` 的 history、pin、settings 双 DPI 窗口帧检查通过。图片历史宿主启动阶段保持隐藏，WebView2 就绪后显示，并通过 owner 关系贴在启动器下方；仍需用户在 run 日常实例中确认实际使用感受。
 
 0.3.12 图标修复：`.lnk` 快捷方式目标图标不再显示角标，应用图标改为 64px 提取并清晰缩放，`shell:AppsFolder` 中的 PowerShell / Windows Terminal 等系统应用显示真实图标。隔离实机截图确认终端图标已从通用占位符变为真实终端图标；完整工作区测试与包检查随发布完成。

@@ -97,7 +97,6 @@ struct App {
     busy: bool,
     delayed: bool,
     keep_warm: bool,
-    owner_hwnd: HWND,
 }
 type Frames = Box<dyn Iterator<Item = image::ImageResult<image::Frame>>>;
 struct Animation {
@@ -624,11 +623,7 @@ unsafe fn create_view(
         r.top,
         r.right - r.left,
         r.bottom - r.top,
-        if !state.owner_hwnd.is_null() && !overlay {
-            state.owner_hwnd
-        } else {
-            null_mut()
-        },
+        null_mut(),
         null_mut(),
         module,
         (&mut *data as *mut View).cast(),
@@ -2580,7 +2575,6 @@ pub fn run(initial: Option<Invocation>, smoke: bool) -> Result<()> {
             busy: false,
             delayed: false,
             keep_warm: false,
-            owner_hwnd: null_mut(),
         });
         let hwnd = CreateWindowExW(
             0,
@@ -2685,9 +2679,6 @@ unsafe extern "system" fn controller_proc(
                 return 0;
             }
             let request = Box::from_raw(l as *mut Invocation);
-            (*state).owner_hwnd = request
-                .owner_hwnd
-                .map_or(null_mut(), |value| value as HWND);
             KillTimer(hwnd, 5);
             (*state).busy = true;
             let result = (|| -> Result<()> {
@@ -2746,6 +2737,77 @@ unsafe extern "system" fn controller_proc(
                         Ok(())
                     }
                     "history" => history(&mut *state),
+                    "history_ocr" => {
+                        // Embedded launcher panel: recognise one history image in the
+                        // background and persist it to history-ocr.json, which the host polls.
+                        let id = request
+                            .item_id
+                            .clone()
+                            .filter(|id| !id.is_empty())
+                            .ok_or("缺少历史图片编号")?;
+                        let root = (*state).root.clone();
+                        let days = (*state).settings.history_days;
+                        std::thread::spawn(move || {
+                            let _ = (|| -> Result<()> {
+                                let store = History::new(&root, days)?;
+                                let item = store
+                                    .list()?
+                                    .into_iter()
+                                    .find(|i| i.id == id)
+                                    .ok_or("找不到指定的图片历史")?;
+                                let image = store.load_item(&item, false)?;
+                                let text = crate::ocr::recognize(&image).map(|r| r.text)?;
+                                let mut texts: serde_json::Value =
+                                    read_json(&root.join("history-ocr.json"))?;
+                                if !texts.is_object() {
+                                    texts = serde_json::json!({});
+                                }
+                                texts[id] = serde_json::json!(text);
+                                write_json(&root.join("history-ocr.json"), &texts)
+                            })();
+                        });
+                        Ok(())
+                    }
+                    "history_remove" => {
+                        let ids: Vec<String> = request
+                            .item_ids
+                            .clone()
+                            .filter(|ids| !ids.is_empty())
+                            .ok_or("缺少要删除的历史图片编号")?;
+                        let store = History::new(&(*state).root, (*state).settings.history_days)?;
+                        store.remove(&ids)?;
+                        let path = (*state).root.join("history-ocr.json");
+                        let mut texts: serde_json::Value = read_json(&path)?;
+                        if let Some(map) = texts.as_object_mut() {
+                            for id in &ids {
+                                map.remove(id);
+                            }
+                            write_json(&path, &texts)?;
+                        }
+                        Ok(())
+                    }
+                    "history_copy" | "history_save" => {
+                        // Copy / Save for a history image on behalf of the embedded launcher
+                        // panel, reusing the native clipboard and Save-dialog code paths.
+                        let id = request
+                            .item_id
+                            .clone()
+                            .filter(|id| !id.is_empty())
+                            .ok_or("缺少历史图片编号")?;
+                        let store = History::new(&(*state).root, (*state).settings.history_days)?;
+                        let item = store
+                            .list()?
+                            .into_iter()
+                            .find(|i| i.id == id)
+                            .ok_or("找不到指定的图片历史")?;
+                        let image = store.load_item(&item, false)?;
+                        if request.action == "history_copy" {
+                            copy_image(hwnd, &image)?;
+                        } else if let Some(path) = save_dialog(hwnd) {
+                            save_image(&path, &image)?;
+                        }
+                        Ok(())
+                    }
                     "record" => recording::open(&mut *state),
                     "settings" => settings(&mut *state, hwnd),
                     _ => Err("未知截图动作".into()),
@@ -4566,7 +4628,6 @@ mod tests {
                 busy: false,
                 delayed: false,
                 keep_warm: false,
-            owner_hwnd: null_mut(),
             };
             let first = pin(
                 &mut state,
@@ -4661,7 +4722,6 @@ mod tests {
                 busy: false,
                 delayed: false,
                 keep_warm: false,
-            owner_hwnd: null_mut(),
             };
             let mut data = empty_view(RgbaImage::from_pixel(1000, 700, Rgba([245, 245, 245, 255])));
             data.screen = Some(RECT {
@@ -4751,7 +4811,6 @@ mod tests {
                 busy: false,
                 delayed: false,
                 keep_warm: false,
-            owner_hwnd: null_mut(),
             };
             let hwnd = pin(
                 &mut state,
@@ -4859,7 +4918,6 @@ mod tests {
                 busy: false,
                 delayed: false,
                 keep_warm: false,
-            owner_hwnd: null_mut(),
             };
             let mut data = empty_view(RgbaImage::new(500, 300));
             data.app = &mut state;
@@ -4933,7 +4991,6 @@ mod tests {
                 busy: false,
                 delayed: false,
                 keep_warm: false,
-            owner_hwnd: null_mut(),
             };
             let mut data = empty_view(RgbaImage::from_fn(1000, 700, |x, y| {
                 Rgba([(x % 251) as u8, (y % 251) as u8, 180, 255])
@@ -5073,7 +5130,6 @@ mod tests {
                 busy: false,
                 delayed: false,
                 keep_warm: false,
-            owner_hwnd: null_mut(),
             };
             let desktop = [
                 GetSystemMetrics(SM_CXVIRTUALSCREEN),
@@ -5327,7 +5383,6 @@ mod tests {
                 busy: false,
                 delayed: false,
                 keep_warm: false,
-            owner_hwnd: null_mut(),
             };
             let mut data = empty_view(RgbaImage::from_pixel(1000, 700, Rgba([255, 255, 255, 255])));
             data.app = &mut state;

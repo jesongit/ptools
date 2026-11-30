@@ -1,7 +1,7 @@
 //! Lightweight wry (WebView2) child surface embedded inside the native Win32 launcher window.
 #![allow(unsafe_op_in_unsafe_fn)]
 
-use super::icons;
+use super::{history, icons};
 use raw_window_handle::{HandleError, HasWindowHandle, RawWindowHandle, Win32WindowHandle};
 use std::{num::NonZeroIsize, path::PathBuf, sync::mpsc::Sender};
 use windows_sys::Win32::{Foundation::HWND, UI::WindowsAndMessaging::PostMessageW};
@@ -35,6 +35,7 @@ impl LauncherWebView {
     pub unsafe fn new(
         hwnd: HWND,
         data_dir: PathBuf,
+        history_root: PathBuf,
         width: i32,
         height: i32,
         ipc_tx: Sender<String>,
@@ -52,7 +53,7 @@ impl LauncherWebView {
             .with_default_context_menus(false)
             .with_browser_accelerator_keys(false)
             .with_theme(Theme::Light)
-            .with_custom_protocol("ptools".into(), |_webview_id, request| {
+            .with_custom_protocol("ptools".into(), move |_webview_id, request| {
                 let uri = request.uri();
                 let path = uri.path();
                 match path {
@@ -71,6 +72,12 @@ impl LauncherWebView {
                             response(StatusCode::OK, "image/png", &png)
                         } else {
                             response(StatusCode::NOT_FOUND, "text/plain", b"not found")
+                        }
+                    }
+                    _ if path.starts_with("/history-image/") => {
+                        match history::serve_image(&history_root, &path["/history-image/".len()..]) {
+                            Some(bytes) => response(StatusCode::OK, "image/png", &bytes),
+                            None => response(StatusCode::NOT_FOUND, "text/plain", b"not found"),
                         }
                     }
                     _ => response(StatusCode::NOT_FOUND, "text/plain", b"not found"),

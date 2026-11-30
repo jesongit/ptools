@@ -22,7 +22,7 @@ pub struct Invocation {
     #[serde(default)]
     pub item_id: Option<String>,
     #[serde(default)]
-    pub owner_hwnd: Option<u64>,
+    pub item_ids: Option<Vec<String>>,
 }
 
 impl Invocation {
@@ -87,7 +87,7 @@ mod tests {
             data_dir: std::env::temp_dir(),
             region: None,
             item_id: None,
-            owner_hwnd: None,
+            item_ids: None,
         };
         assert!(request.valid());
         request.action = "pin".into();

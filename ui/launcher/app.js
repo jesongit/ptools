@@ -332,6 +332,34 @@ document.addEventListener('keydown', (e) => {
     return;
   }
 
+  // Embedded image history: the search input filters by time / source / OCR text.
+  if (state.page === 'history') {
+    const h = state.history || { items: [] };
+    const histItems = h.items || [];
+    if (ctrl && !e.shiftKey && e.key.toLowerCase() === 'c') {
+      const activeTag = document.activeElement?.tagName;
+      const selText = window.getSelection()?.toString() || '';
+      if (activeTag === 'TEXTAREA' || activeTag === 'INPUT' || selText.length > 0) return;
+      e.preventDefault();
+      post({ type: 'imageHistoryAction', op: 'copyImage' });
+      return;
+    }
+    if (e.key === 'Enter' && document.activeElement?.tagName !== 'TEXTAREA') {
+      e.preventDefault();
+      post({ type: 'imageHistoryAction', op: 'pin' });
+      return;
+    }
+    if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && histItems.length > 0 && document.activeElement !== $input) {
+      e.preventDefault();
+      const cur = histItems.findIndex((i) => i.id === h.activeId);
+      const delta = e.key === 'ArrowDown' ? 1 : -1;
+      const next = cur < 0 ? 0 : (cur + delta + histItems.length) % histItems.length;
+      post({ type: 'imageHistorySelect', ids: [histItems[next].id], activeId: histItems[next].id });
+      return;
+    }
+    return;
+  }
+
   // Preferences Center list navigation
   const count = state.rows ? state.rows.length : 0;
   if (count > 0) {
@@ -882,6 +910,100 @@ function renderPreferences() {
   });
 }
 
+/* ================= EMBEDDED IMAGE HISTORY (below the search bar) ================= */
+function renderHistory() {
+  const h = state.history || { items: [], selectedIds: [], activeId: null, ocrText: '', status: '' };
+  const items = h.items || [];
+  const selected = new Set(h.selectedIds || []);
+  const active = h.activeId || null;
+  $body.classList.remove('hidden');
+
+  const cardsHtml = items.length === 0
+    ? `<div class="preview-empty" style="padding:36px 0;text-align:center;">${h.query ? '没有匹配的截图记录' : '暂无图片历史'}</div>`
+    : items.map((item) => `
+        <div class="history-card ${selected.has(item.id) ? 'selected' : ''}" data-hid="${escHtml(item.id)}">
+          <div class="card-thumb">
+            <img src="/history-image/thumb/${encodeURIComponent(item.id)}" alt="" loading="lazy" draggable="false" />
+          </div>
+          <div class="card-info">
+            <div class="card-top-row">
+              <span class="card-time">${escHtml(item.time)}</span>
+              <span class="card-badge">${escHtml(item.source)}</span>
+            </div>
+            <div class="card-meta">${item.width} × ${item.height} · ${escHtml(item.age)}</div>
+          </div>
+        </div>
+      `).join('');
+
+  const previewHtml = active
+    ? `<img src="/history-image/preview/${encodeURIComponent(active)}" data-id="${escHtml(active)}" alt="预览" draggable="false" />`
+    : `<div class="preview-empty">暂无图片记录</div>`;
+
+  $body.innerHTML = `
+    <div class="history-view">
+      <div class="history-pane">
+        <div class="pane-head">
+          <span class="pane-title">最近捕获 <span class="count-chip">${h.totalCount ?? items.length} 项</span></span>
+          <div class="pane-actions">
+            <button type="button" class="btn btn-sm btn-danger" id="hist-remove" ${selected.size === 0 ? 'disabled' : ''}>${svg('trash', 12, 2)} 删除选中</button>
+            <button type="button" class="btn btn-sm btn-danger" id="hist-clear" ${!(h.totalCount > 0) ? 'disabled' : ''}>${svg('clear', 12, 2)} 清空历史</button>
+          </div>
+        </div>
+        <div class="gallery-list" id="hist-list">${cardsHtml}</div>
+      </div>
+      <div class="history-detail">
+        <div class="preview-stage" id="hist-stage">${previewHtml}</div>
+        <div class="ocr-card">
+          <div class="ocr-head">
+            <span class="ocr-title">${svg('copy', 13, 1.9)} 离线识别文本</span>
+            <button type="button" class="btn btn-sm" id="hist-copy-ocr" ${h.canCopyOcr ? '' : 'disabled'}>复制文字</button>
+          </div>
+          <textarea class="ocr-text" readonly placeholder="选择图片后自动离线识别文字…">${escHtml(h.ocrText || '')}</textarea>
+        </div>
+        <div class="history-actions">
+          <button type="button" class="btn btn-primary" id="hist-pin" ${active ? '' : 'disabled'}>${svg('pin', 13, 1.9)} 贴到桌面</button>
+          <button type="button" class="btn" id="hist-replay" ${h.canReplay ? '' : 'disabled'}>${svg('history', 13, 1.9)} 回溯</button>
+          <button type="button" class="btn" id="hist-copy" ${active ? '' : 'disabled'}>${svg('copy', 13, 1.9)} 复制原图</button>
+          <button type="button" class="btn" id="hist-save" ${active ? '' : 'disabled'}>${svg('download', 13, 1.9)} 另存为…</button>
+        </div>
+      </div>
+      <div class="footer-bar">
+        <div class="footer-left">${items.length} / ${h.totalCount ?? items.length} 项 · Ctrl 多选 · 方向键切换</div>
+        <div class="footer-right">${escHtml(h.status || '双击或 Enter 贴图 · Ctrl+C 复制图片 · Esc 返回')}</div>
+      </div>
+    </div>
+  `;
+
+  $body.querySelectorAll('.history-card').forEach((el) => {
+    const id = el.dataset.hid;
+    el.addEventListener('click', (e) => {
+      if (e.ctrlKey) {
+        const next = new Set(selected);
+        if (next.has(id)) next.delete(id);
+        else next.add(id);
+        const arr = Array.from(next);
+        post({ type: 'imageHistorySelect', ids: arr, activeId: next.has(id) ? id : (arr[0] || null) });
+      } else {
+        post({ type: 'imageHistorySelect', ids: [id], activeId: id });
+      }
+    });
+    el.addEventListener('dblclick', () => {
+      post({ type: 'imageHistorySelect', ids: [id], activeId: id });
+      post({ type: 'imageHistoryAction', op: 'pin' });
+    });
+  });
+  document.getElementById('hist-pin')?.addEventListener('click', () => post({ type: 'imageHistoryAction', op: 'pin' }));
+  document.getElementById('hist-replay')?.addEventListener('click', () => post({ type: 'imageHistoryAction', op: 'replay' }));
+  document.getElementById('hist-copy')?.addEventListener('click', () => post({ type: 'imageHistoryAction', op: 'copyImage' }));
+  document.getElementById('hist-save')?.addEventListener('click', () => post({ type: 'imageHistoryAction', op: 'saveImage' }));
+  document.getElementById('hist-copy-ocr')?.addEventListener('click', () => post({ type: 'imageHistoryAction', op: 'copyOcr' }));
+  document.getElementById('hist-remove')?.addEventListener('click', () => post({ type: 'imageHistoryAction', op: 'removeSelected' }));
+  document.getElementById('hist-clear')?.addEventListener('click', () => post({ type: 'imageHistoryAction', op: 'clearAll' }));
+
+  const activeEl = $body.querySelector('.history-card.selected');
+  if (activeEl) activeEl.scrollIntoView({ block: 'nearest' });
+}
+
 function renderContextMenu(menu) {
   if (!menu || !menu.items || menu.items.length === 0) {
     closeContextMenu();
@@ -914,11 +1036,13 @@ function renderContextMenu(menu) {
 
 function render() {
   if (!state) return;
-  const isPrefs = state.page !== 'home';
-  const isExpanded = isPrefs || state.mode !== 'search' || (state.rows && state.rows.length > 0) || Boolean(state.query.trim());
+  const isHistory = state.page === 'history';
+  const isPrefs = !isHistory && state.page !== 'home';
+  const isExpanded = isPrefs || isHistory || state.mode !== 'search' || (state.rows && state.rows.length > 0) || Boolean(state.query.trim());
 
   $app.classList.toggle('expanded', isExpanded);
   $app.classList.toggle('prefs-mode', isPrefs);
+  $app.classList.toggle('history-mode', isHistory);
   $brandBtn.classList.toggle('active', isPrefs);
 
   if ($input.placeholder !== state.placeholder) {
@@ -930,7 +1054,9 @@ function render() {
 
   renderLeading();
 
-  if (isPrefs) {
+  if (state.page === 'history') {
+    renderHistory();
+  } else if (isPrefs) {
     renderPreferences();
   } else if (state.mode === 'calculator') {
     renderCalculator();

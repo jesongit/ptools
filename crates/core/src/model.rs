@@ -33,6 +33,11 @@ pub struct PluginAction {
     pub keywords: Vec<String>,
     #[serde(default)]
     pub hotkey: Option<String>,
+    /// Host-internal helper actions (e.g. the embedded image history panel delegating
+    /// copy / OCR to the capture plugin). They are dispatchable but never shown as
+    /// launcher entries or offered for hotkey binding.
+    #[serde(default)]
+    pub internal: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]

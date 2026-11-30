@@ -340,6 +340,7 @@ fn action_entries(manifest: &Manifest) -> Vec<Entry> {
     manifest
         .actions
         .iter()
+        .filter(|action| !action.internal)
         .map(|action| Entry {
             id: action.id.clone(),
             title: action.title.clone(),
