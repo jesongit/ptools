@@ -1168,7 +1168,7 @@ unsafe fn push_state(hwnd: HWND) {
             let p = row_path(row);
             let icon_url = p
                 .as_ref()
-                .map(|path| format!("/icon?p={}", icons::percent_encode(path)));
+                .map(|path| icons::icon_url(path));
             let is_recordable = matches!(row.action, Action::RecordHotkey(_));
             let is_local = matches!(row.action, Action::RecordHotkey(HotkeyTarget::CaptureLocal(_)));
             let is_plugin_link = matches!(row.action, Action::Detail(_));
@@ -3285,6 +3285,7 @@ unsafe fn handle_events(hwnd: HWND) {
                 }
             }
             Event::Refreshed(cache, errors) => {
+                icons::refresh();
                 (*s).cache = cache;
                 (*s).index = build_index(&(*s).cache, &(*s).settings);
                 (*s).status = if !(*s).hotkey_ok {

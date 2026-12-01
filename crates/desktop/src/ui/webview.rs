@@ -65,11 +65,12 @@ impl LauncherWebView {
                     "/icon" => {
                         let raw_path = uri
                             .query()
-                            .and_then(|q| q.strip_prefix("p="))
-                            .map(icons::percent_decode)
+                            .and_then(icons::icon_request_path)
                             .unwrap_or_default();
                         if let Some(png) = icons::file_icon_png(&raw_path) {
-                            response(StatusCode::OK, "image/png", &png)
+                            let mut result = response(StatusCode::OK, "image/png", &png);
+                            result.headers_mut().insert("Cache-Control", "no-store".parse().unwrap());
+                            result
                         } else {
                             response(StatusCode::NOT_FOUND, "text/plain", b"not found")
                         }

@@ -5,7 +5,20 @@ use std::{
     collections::HashMap,
     mem::{size_of, zeroed},
     ptr::{null, null_mut},
-    sync::{Mutex, OnceLock},
+    sync::{
+        Mutex, OnceLock,
+        atomic::{AtomicU64, Ordering},
+    },
+};
+use windows::{
+    Win32::{
+        System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance, CoTaskMemFree, IPersistFile, STGM},
+        UI::Shell::{
+            IShellItem, IShellLinkW, SHCreateItemFromParsingName, SHGetIDListFromObject,
+            SLGP_RAWPATH, ShellLink,
+        },
+    },
+    core::{Interface, PCWSTR},
 };
 use windows_sys::Win32::{
     Graphics::Gdi::*,
@@ -15,22 +28,35 @@ use windows_sys::Win32::{
     },
     UI::{Shell::*, WindowsAndMessaging::*},
 };
-use windows::{
-    Win32::{
-        System::Com::{CoCreateInstance, CoTaskMemFree, IPersistFile, CLSCTX_INPROC_SERVER, STGM},
-        UI::Shell::{
-            IShellItem, IShellLinkW, SHCreateItemFromParsingName, SHGetIDListFromObject,
-            ShellLink, SLGP_RAWPATH,
-        },
-    },
-    core::{Interface, PCWSTR},
-};
 
 const MAX_CACHE: usize = 256;
 
 fn cache() -> &'static Mutex<HashMap<String, Option<Vec<u8>>>> {
     static CACHE: OnceLock<Mutex<HashMap<String, Option<Vec<u8>>>>> = OnceLock::new();
     CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+static GENERATION: AtomicU64 = AtomicU64::new(0);
+
+/// Invalidate both native PNGs and WebView image URLs after an application rescan.
+pub fn refresh() {
+    let mut guard = cache().lock().unwrap_or_else(|e| e.into_inner());
+    guard.clear();
+    GENERATION.fetch_add(1, Ordering::Relaxed);
+}
+
+pub fn icon_url(path: &str) -> String {
+    format!(
+        "/icon?v={}&p={}",
+        GENERATION.load(Ordering::Relaxed),
+        percent_encode(path)
+    )
+}
+
+pub fn icon_request_path(query: &str) -> Option<String> {
+    query
+        .split('&')
+        .find_map(|part| part.strip_prefix("p=").map(percent_decode))
 }
 
 fn brand_cache() -> &'static OnceLock<Vec<u8>> {
@@ -203,7 +229,8 @@ fn shell_namespace_icon(path: &str, size: i32) -> Option<Vec<u8>> {
     unsafe {
         let initialized = CoInitializeEx(std::ptr::null(), COINIT_APARTMENTTHREADED as u32) >= 0;
         let result = (|| {
-            let item: IShellItem = SHCreateItemFromParsingName(PCWSTR(wide_path.as_ptr()), None).ok()?;
+            let item: IShellItem =
+                SHCreateItemFromParsingName(PCWSTR(wide_path.as_ptr()), None).ok()?;
             let pidl = SHGetIDListFromObject(&item).ok()?;
             let mut info: SHFILEINFOW = zeroed();
             let ok = SHGetFileInfoW(
@@ -236,11 +263,13 @@ fn shortcut_target(path: &str) -> Option<String> {
     unsafe {
         let initialized = CoInitializeEx(std::ptr::null(), COINIT_APARTMENTTHREADED as u32) >= 0;
         let result = (|| {
-            let link: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER).ok()?;
+            let link: IShellLinkW =
+                CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER).ok()?;
             let file: IPersistFile = link.cast().ok()?;
             file.Load(PCWSTR(wide_path.as_ptr()), STGM(0)).ok()?;
             let mut target = vec![0u16; 32768];
-            link.GetPath(&mut target, std::ptr::null_mut(), SLGP_RAWPATH.0 as u32).ok()?;
+            link.GetPath(&mut target, std::ptr::null_mut(), SLGP_RAWPATH.0 as u32)
+                .ok()?;
             let end = target.iter().position(|c| *c == 0).unwrap_or(0);
             let value = String::from_utf16_lossy(&target[..end]);
             (!value.is_empty()).then_some(value)
@@ -270,6 +299,7 @@ pub fn file_icon_png(raw_path: &str) -> Option<Vec<u8>> {
         return None;
     }
     let icon_source = shortcut_target(&path).unwrap_or_else(|| path.clone());
+    let generation = GENERATION.load(Ordering::Relaxed);
     let cache_key = format!("{path}\n{icon_source}");
     {
         let guard = cache().lock().unwrap_or_else(|e| e.into_inner());
@@ -277,32 +307,133 @@ pub fn file_icon_png(raw_path: &str) -> Option<Vec<u8>> {
             return hit.clone();
         }
     }
-    let bytes = shell_namespace_icon(&icon_source, 64).or_else(|| unsafe {
-        let init = CoInitializeEx(null(), COINIT_APARTMENTTHREADED as u32) >= 0;
-        let mut info: SHFILEINFOW = zeroed();
-        let ok = SHGetFileInfoW(
-            wide(&icon_source).as_ptr(),
-            0,
-            &mut info,
-            size_of::<SHFILEINFOW>() as u32,
-            SHGFI_ICON | SHGFI_LARGEICON,
-        );
-        let result = if ok != 0 && !info.hIcon.is_null() {
-            let png = hicon_to_png(info.hIcon, 64);
-            DestroyIcon(info.hIcon);
-            png
-        } else {
-            None
-        };
-        if init {
-            CoUninitialize();
-        }
-        result
-    });
+    // Read executable/ICO resources directly: SHGetFileInfo may retain a stale
+    // Windows shell image even after our own caches have been invalidated.
+    let bytes = resource_icon(&icon_source, 0, 64)
+        .or_else(|| shell_namespace_icon(&icon_source, 64))
+        .or_else(|| unsafe {
+            let init = CoInitializeEx(null(), COINIT_APARTMENTTHREADED as u32) >= 0;
+            let mut info: SHFILEINFOW = zeroed();
+            let ok = SHGetFileInfoW(
+                wide(&icon_source).as_ptr(),
+                0,
+                &mut info,
+                size_of::<SHFILEINFOW>() as u32,
+                SHGFI_ICON | SHGFI_LARGEICON,
+            );
+            let result = if ok != 0 && !info.hIcon.is_null() {
+                let png = hicon_to_png(info.hIcon, 64);
+                DestroyIcon(info.hIcon);
+                png
+            } else {
+                None
+            };
+            if init {
+                CoUninitialize();
+            }
+            result
+        });
     let mut guard = cache().lock().unwrap_or_else(|e| e.into_inner());
     if guard.len() >= MAX_CACHE {
         guard.clear();
     }
-    guard.insert(cache_key, bytes.clone());
+    // A request started before refresh must not repopulate the new cache.
+    if generation == GENERATION.load(Ordering::Relaxed) {
+        guard.insert(cache_key, bytes.clone());
+    }
     bytes
+}
+
+fn resource_icon(path: &str, index: i32, size: i32) -> Option<Vec<u8>> {
+    let extension = std::path::Path::new(path).extension()?.to_str()?;
+    if !["exe", "dll", "ico"]
+        .iter()
+        .any(|ext| extension.eq_ignore_ascii_case(ext))
+    {
+        return None;
+    }
+    unsafe {
+        let mut icon = null_mut();
+        if PrivateExtractIconsW(
+            wide(path).as_ptr(),
+            index,
+            size,
+            size,
+            &mut icon,
+            null_mut(),
+            1,
+            0,
+        ) != 1
+            || icon.is_null()
+        {
+            return None;
+        }
+        let png = hicon_to_png(icon, size);
+        DestroyIcon(icon);
+        png
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn icon_query_keeps_encoded_path_separate_from_revision() {
+        let path = r"C:\应用 & tools\EasyLink.exe";
+        let url = icon_url(path);
+        assert_eq!(
+            icon_request_path(url.split_once('?').unwrap().1).as_deref(),
+            Some(path)
+        );
+        assert_eq!(
+            icon_request_path(&format!("p={}&v=2", percent_encode(path))).as_deref(),
+            Some(path)
+        );
+        assert_eq!(icon_request_path("v=2"), None);
+    }
+
+    #[test]
+    fn refresh_changes_urls_and_clears_cached_failures() {
+        let old_url = icon_url("missing.exe");
+        cache().lock().unwrap().insert("test-missing".into(), None);
+        refresh();
+        assert_ne!(old_url, icon_url("missing.exe"));
+        assert!(!cache().lock().unwrap().contains_key("test-missing"));
+
+        // Replace an ICO at the same path, as application updaters do. This
+        // exercises real Windows extraction, native invalidation and URL changes.
+        let path =
+            std::env::temp_dir().join(format!("ptools-icon-refresh-{}.ico", std::process::id()));
+        let path_text = path.to_str().unwrap();
+        write_test_icon(&path, [0, 0, 255, 255]);
+        let first = file_icon_png(path_text).expect("red icon");
+        write_test_icon(&path, [255, 0, 0, 255]);
+        assert_eq!(file_icon_png(path_text).unwrap(), first);
+        refresh();
+        let second = file_icon_png(path_text).expect("blue icon");
+        std::fs::remove_file(path).unwrap();
+        assert_ne!(
+            first, second,
+            "same-path icon replacement must become visible after refresh"
+        );
+    }
+
+    fn write_test_icon(path: &std::path::Path, bgra: [u8; 4]) {
+        let image_size = 40 + 32 * 32 * 4 + 32 * 4;
+        let mut ico = vec![0, 0, 1, 0, 1, 0, 32, 32, 0, 0, 1, 0, 32, 0];
+        ico.extend_from_slice(&(image_size as u32).to_le_bytes());
+        ico.extend_from_slice(&22u32.to_le_bytes());
+        ico.extend_from_slice(&40u32.to_le_bytes());
+        ico.extend_from_slice(&32i32.to_le_bytes());
+        ico.extend_from_slice(&64i32.to_le_bytes());
+        ico.extend_from_slice(&1u16.to_le_bytes());
+        ico.extend_from_slice(&32u16.to_le_bytes());
+        ico.resize(22 + 40, 0);
+        for _ in 0..32 * 32 {
+            ico.extend_from_slice(&bgra);
+        }
+        ico.resize(22 + image_size, 0);
+        std::fs::write(path, ico).unwrap();
+    }
 }
