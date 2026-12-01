@@ -58,21 +58,47 @@ $originalPid=[uint32]$running[0].ProcessId
 $hosts=@([DailyUpdateWin]::Windows($originalPid,'ptools.window.'))
 if($hosts.Count -ne 1) {throw 'Cannot uniquely identify the running launcher window'}
 $hostWindow=$hosts[0]
-$edit=[DailyUpdateWin]::GetDlgItem($hostWindow,201)
-$list=[DailyUpdateWin]::GetDlgItem($hostWindow,202)
-if($edit -eq [IntPtr]::Zero -or $list -eq [IntPtr]::Zero) {throw 'Daily launcher controls unavailable'}
-[void][DailyUpdateWin]::Send($hostWindow,0x8001)
-if(-not [DailyUpdateWin]::SetWindowText($edit,'更新')) {throw 'Cannot search the running launcher'}
-Wait-For { $script:rows=@([DailyUpdateWin]::Rows($list)); @($rows | Where-Object {$_ -eq '检查更新' -or $_ -eq "更新到 $ExpectedVersion"}).Count -gt 0 } 'update search result'
-if($rows -notcontains "更新到 $ExpectedVersion") {
-    $index=[Array]::LastIndexOf($rows,'检查更新')
-    [void][DailyUpdateWin]::Send($list,0x186,$index)
-    [void][DailyUpdateWin]::PostMessage($hostWindow,0x8004,[IntPtr](13),[IntPtr]::Zero)
-    Wait-For { $script:rows=@([DailyUpdateWin]::Rows($list)); $rows -contains "更新到 $ExpectedVersion" } 'published version discovered by running GUI' 60000
+Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
+function Find-LauncherElement([System.Windows.Automation.AutomationProperty]$Property,[object]$Value,[System.Windows.Automation.ControlType]$ControlType) {
+    # Refresh the root and descendants each time: WebView2 replaces result nodes.
+    $root=[System.Windows.Automation.AutomationElement]::FromHandle($hostWindow)
+    $condition=[System.Windows.Automation.AndCondition]::new(
+        [System.Windows.Automation.PropertyCondition]::new($Property,$Value),
+        [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ControlTypeProperty,$ControlType))
+    return $root.FindFirst([System.Windows.Automation.TreeScope]::Descendants,$condition)
 }
-$index=[Array]::LastIndexOf($rows,"更新到 $ExpectedVersion")
-[void][DailyUpdateWin]::Send($list,0x186,$index)
-[void][DailyUpdateWin]::PostMessage($hostWindow,0x8004,[IntPtr](13),[IntPtr]::Zero)
+function Find-UpdateButton([string]$Name) {
+    return Find-LauncherElement ([System.Windows.Automation.AutomationElement]::NameProperty) $Name ([System.Windows.Automation.ControlType]::Button)
+}
+function Invoke-LauncherButton([System.Windows.Automation.AutomationElement]$Element) {
+    if($null -eq $Element -or -not $Element.Current.IsEnabled -or $Element.Current.IsOffscreen) { throw 'Expected visible, enabled launcher button' }
+    $pattern=$null
+    if(-not $Element.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern,[ref]$pattern)) {
+        throw 'WebView2 button does not expose InvokePattern; stop without sending blind input'
+    }
+    ([System.Windows.Automation.InvokePattern]$pattern).Invoke()
+}
+[void][DailyUpdateWin]::Send($hostWindow,0x8001)
+Wait-For {
+    $script:search=Find-LauncherElement ([System.Windows.Automation.AutomationElement]::AutomationIdProperty) 'search-input' ([System.Windows.Automation.ControlType]::Edit)
+    $null -ne $search -and $search.Current.IsEnabled -and -not $search.Current.IsOffscreen
+} 'WebView2 launcher search input'
+$valuePattern=$null
+if(-not $search.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern,[ref]$valuePattern)) {
+    throw 'WebView2 search input does not expose ValuePattern'
+}
+([System.Windows.Automation.ValuePattern]$valuePattern).SetValue('更新')
+Wait-For {
+    $script:updateButton=Find-UpdateButton "更新到 $ExpectedVersion"
+    $script:checkButton=Find-UpdateButton '检查更新'
+    $null -ne $updateButton -or $null -ne $checkButton
+} 'update search result'
+if($null -eq $updateButton) {
+    Invoke-LauncherButton $checkButton
+    Wait-For { $script:updateButton=Find-UpdateButton "更新到 $ExpectedVersion"; $null -ne $updateButton } 'published version discovered by running GUI' 60000
+}
+# Re-query before invocation so a replaced search result cannot be reused.
+Invoke-LauncherButton (Find-UpdateButton "更新到 $ExpectedVersion")
 Wait-For { $script:dialogs=@([DailyUpdateWin]::Windows($originalPid,'#32770')); $dialogs.Count -eq 1 } 'update confirmation'
 $dialog=$dialogs[0]
 $text=[DailyUpdateWin]::Text([DailyUpdateWin]::GetDlgItem($dialog,65535))
@@ -80,8 +106,13 @@ if($text -notlike "*更新到 $ExpectedVersion*" -or $text -notlike '*下载并�
 [void][DailyUpdateWin]::PostMessage($dialog,0x111,[IntPtr](6),[IntPtr]::Zero)
 Wait-For {
     $script:after=@(Get-CimInstance Win32_Process -Filter "Name='ptools.exe'" | Where-Object { $_.ExecutablePath -eq $dailyExe -and $_.ProcessId -ne $originalPid })
-    [Diagnostics.FileVersionInfo]::GetVersionInfo($dailyExe).ProductVersion -eq $ExpectedVersion -and $after.Count -eq 1
+    $after.Count -eq 1 -and -not (Get-Process -Id $originalPid -ErrorAction SilentlyContinue)
 } 'complete download, verification, replacement and restart' 90000
-$result=@{status='passed';expectedVersion=$ExpectedVersion;originalPid=$originalPid;newPid=$after[0].ProcessId;path=$dailyExe;method='running GUI searches update, checks published release, confirms download and checksum, then restarts itself';log=(Get-Content -LiteralPath (Join-Path $projectRoot 'run/data/last-update.txt') -Raw).Trim()}
+# Windows PE version resources may be absent; --help exits before resolving data or starting a GUI.
+$helpText=(& $dailyExe --help | Out-String)
+if($LASTEXITCODE -ne 0 -or $helpText -notmatch '(?m)^ptools\s+(\d+\.\d+\.\d+)(?:\s|$)') { throw 'Cannot read restarted executable version from --help' }
+$actualVersion=$Matches[1]
+if($actualVersion -ne $ExpectedVersion) { throw "Restarted executable version is $actualVersion, expected $ExpectedVersion" }
+$result=@{status='passed';expectedVersion=$ExpectedVersion;actualVersion=$actualVersion;originalPid=$originalPid;newPid=$after[0].ProcessId;path=$dailyExe;method='running WebView2 GUI uses UIAutomation ValuePattern and InvokePattern to search and check the published release, confirms the native download/checksum dialog, then restarts itself; version checked through --help';log=(Get-Content -LiteralPath (Join-Path $projectRoot 'run/data/last-update.txt') -Raw).Trim()}
 $result | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $reportRoot 'gui-update.json')
 $result | ConvertTo-Json

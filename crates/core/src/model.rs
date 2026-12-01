@@ -105,6 +105,12 @@ pub const PRIMARY_UPDATE_API: &str =
 pub const LEGACY_LAN_UPDATE_API: &str =
     "http://192.168.31.10:13000/api/v1/repos/posase/ptools/releases/latest";
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LauncherPosition {
+    pub x: i32,
+    pub y: i32,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -112,6 +118,8 @@ pub struct Settings {
     pub command_hotkey: String,
     pub calculator_history: Vec<String>,
     pub calculator_grouping: bool,
+    /// Last user-dragged launcher origin in physical desktop coordinates.
+    pub launcher_position: Option<LauncherPosition>,
     pub disabled_plugins: BTreeSet<String>,
     pub usage: BTreeMap<String, Usage>,
     #[serde(default)]
@@ -140,6 +148,7 @@ impl Default for Settings {
             command_hotkey: String::new(),
             calculator_history: vec![],
             calculator_grouping: false,
+            launcher_position: None,
             disabled_plugins: BTreeSet::new(),
             usage: BTreeMap::new(),
             plugin_hotkeys: BTreeMap::new(),
@@ -154,6 +163,22 @@ impl Default for Settings {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn launcher_position_defaults_for_existing_settings_and_round_trips_negative_coordinates() {
+        let old: Settings = serde_json::from_str(r#"{"hotkey":"Ctrl+Space","calculator_history":["1+2"]}"#).unwrap();
+        assert_eq!(old.launcher_position, None);
+        assert_eq!(old.hotkey, "Ctrl+Space");
+        assert_eq!(old.calculator_history, ["1+2"]);
+        let saved = Settings {
+            launcher_position: Some(LauncherPosition { x: -1600, y: 240 }),
+            ..old
+        };
+        let loaded: Settings = serde_json::from_str(&serde_json::to_string(&saved).unwrap()).unwrap();
+        assert_eq!(loaded.launcher_position, saved.launcher_position);
+        assert_eq!(loaded.hotkey, "Ctrl+Space");
+        assert_eq!(loaded.calculator_history, ["1+2"]);
+    }
+
     #[test]
     fn only_the_legacy_lan_default_migrates_to_the_public_primary_source() {
         let settings = Settings {

@@ -258,6 +258,7 @@ struct State {
     pending_ctx_menu: Option<(String, i32, i32, String)>,
     scale: f64,
     positioning: bool,
+    drag_origin: Option<LauncherPosition>,
     tx: Sender<Event>,
     rx: Receiver<Event>,
     tray: NOTIFYICONDATAW,
@@ -404,6 +405,7 @@ pub fn run(
             pending_ctx_menu: None,
             scale: GetDpiForSystem().max(96) as f64 / 96.0,
             positioning: false,
+            drag_origin: None,
             tx,
             rx,
             tray: zeroed(),
@@ -677,12 +679,15 @@ unsafe fn layout(hwnd: HWND) {
     let mut current = RECT::default();
     GetWindowRect(hwnd, &mut current);
     if current.right - current.left != width || current.bottom - current.top != height {
-        let mut x = current.left;
-        let mut y = current.top;
-        if current.right - current.left <= 0 || x < work.left || x + width > work.right {
+        let remembered = (*s).settings.launcher_position;
+        let mut x = remembered.map_or(current.left, |p| p.x);
+        let mut y = remembered.map_or(current.top, |p| p.y);
+        if let Some(position) = remembered {
+            x = position.x.clamp(work.left, work.right - width);
+        } else if current.right - current.left <= 0 || x < work.left || x + width > work.right {
             x = work.left + (work.right - work.left - width) / 2;
         }
-        if current.bottom - current.top <= 0 || y < work.top {
+        if remembered.is_none() && (current.bottom - current.top <= 0 || y < work.top) {
             y = work.top + (work.bottom - work.top) * 20 / 100;
         }
         y = y
@@ -711,8 +716,14 @@ unsafe fn show(hwnd: HWND) {
     if foreground != hwnd && GetAncestor(foreground, GA_ROOT) != hwnd {
         (*s).previous_window = foreground;
     }
+    let remembered = (*s).settings.launcher_position;
     let mut point: POINT = zeroed();
-    GetCursorPos(&mut point);
+    if let Some(position) = remembered {
+        point.x = position.x;
+        point.y = position.y;
+    } else {
+        GetCursorPos(&mut point);
+    }
     let monitor = MonitorFromPoint(point, MONITOR_DEFAULTTONEAREST);
     (*s).monitor = monitor;
     (*s).scale = monitor_scale(monitor);
@@ -730,8 +741,11 @@ unsafe fn show(hwnd: HWND) {
             .max(1);
         let pad_bottom = (16.0 * scale).round() as i32;
         let pad_top = (8.0 * scale).round() as i32;
-        let x = work.left + (work.right - work.left - width) / 2;
-        let top = (work.top + (work.bottom - work.top) * 20 / 100)
+        let x = remembered
+            .map_or(work.left + (work.right - work.left - width) / 2, |p| p.x)
+            .clamp(work.left, work.right - width);
+        let top = remembered
+            .map_or(work.top + (work.bottom - work.top) * 20 / 100, |p| p.y)
             .min(work.bottom - height - pad_bottom)
             .max(work.top + pad_top);
         (x, top, width, height)
@@ -3598,11 +3612,47 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM
             layout(hwnd);
             return 0;
         }
+        WM_ENTERSIZEMOVE => {
+            let mut rect = RECT::default();
+            if GetWindowRect(hwnd, &mut rect) != 0 {
+                (*s).drag_origin = Some(LauncherPosition { x: rect.left, y: rect.top });
+            }
+            return 0;
+        }
         WM_EXITSIZEMOVE => {
             (*s).monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
             let dpi = GetDpiForWindow(hwnd);
             if dpi > 0 {
                 (*s).scale = dpi as f64 / 96.0;
+            }
+            // Save only deliberate moves. Layout expansion and DPI/work-area
+            // corrections must not overwrite the user's preferred search origin.
+            let mut rect = RECT::default();
+            if !(*s).positioning && GetWindowRect(hwnd, &mut rect) != 0 {
+                let origin = LauncherPosition { x: rect.left, y: rect.top };
+                if (*s).drag_origin.take() == Some(origin) {
+                    return 0;
+                }
+                // Normalize on the monitor owning most of the dragged window,
+                // so the saved origin selects that same monitor on the next show.
+                let mut info: MONITORINFO = zeroed();
+                info.cbSize = size_of::<MONITORINFO>() as u32;
+                if GetMonitorInfoW((*s).monitor, &mut info) != 0 {
+                    let work = info.rcWork;
+                    let width = (rect.right - rect.left).min(work.right - work.left - 20).max(1);
+                    let height = (rect.bottom - rect.top).min(work.bottom - work.top - 20).max(1);
+                    let x = rect.left.clamp(work.left, work.right - width);
+                    let y = rect.top.min(work.bottom - height - px(s, 16)).max(work.top + px(s, 8));
+                    (*s).positioning = true;
+                    SetWindowPos(hwnd, null_mut(), x, y, width, height, SWP_NOZORDER | SWP_NOACTIVATE);
+                    (*s).positioning = false;
+                    GetWindowRect(hwnd, &mut rect);
+                }
+                let position = LauncherPosition { x: rect.left, y: rect.top };
+                if (*s).settings.launcher_position != Some(position) {
+                    (*s).settings.launcher_position = Some(position);
+                    save_settings(hwnd);
+                }
             }
             return 0;
         }
