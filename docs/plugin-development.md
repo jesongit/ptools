@@ -131,7 +131,7 @@
 
 输出：`dist/ptools/ptools.exe`、便携分发 ZIP，以及 `applications`、`capture` 两个可单独安装的 `.ptplugin` 插件包。
 
-程序、窗口和托盘图标使用 `assets/ptools.ico`。更换 `assets/ptools.png` 后运行 `./scripts/generate-icon.ps1` 重新生成多尺寸 ICO，再构建即可。
+程序、窗口和托盘图标使用 `assets/ptools.ico`。修改 `assets/ptools.svg` 后运行 `./scripts/generate-icon.ps1`，从矢量源重新生成 `assets/ptools.png` 与多尺寸 ICO，再构建即可。当前脚本支持 SVG 的 circle、path 和 title 元素。
 
 ```powershell
 .\dist\ptools\ptools.exe --help
