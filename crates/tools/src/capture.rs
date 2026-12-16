@@ -35,6 +35,7 @@ const WM_OCR: u32 = WM_APP + 22;
 const WM_COMMIT_TEXT: u32 = WM_APP + 23;
 mod library;
 mod long_panel;
+mod scroll;
 mod text_editor;
 mod toolbar;
 mod tooltip;
@@ -552,6 +553,17 @@ fn selection_hit(r: RECT, p: [i32; 2], margin: i32) -> u8 {
     }
     if edges == 0 { 16 } else { edges }
 }
+unsafe fn capture_edges(hwnd: HWND, data: &View, p: [i32; 2]) -> u8 {
+    if data.screen.is_none() || data.long.is_some() || data.polyline_active {
+        return 0;
+    }
+    selection_hit(
+        data.selection,
+        p,
+        (6 * GetDpiForWindow(hwnd).max(96) / 96) as i32,
+    ) & 15
+}
+
 fn adjust_selection(data: &mut View, p: [i32; 2]) {
     let origin = data.selection_origin;
     let dx = p[0] - data.start[0];
@@ -1735,31 +1747,40 @@ unsafe fn copy_picked_color(hwnd: HWND, data: &View) -> Result<()> {
     Ok(())
 }
 
-fn append_long_frame(long: &mut LongCapture, next: RgbaImage) {
+fn append_long_frame(long: &mut LongCapture, next: RgbaImage) -> bool {
     if long.paused {
-        return;
+        return false;
     }
-    let Some(shift) = vertical_shift(&long.previous, &next) else {
+    let Some(scroll::Alignment { shift, seam }) = scroll::align(&long.previous, &next) else {
         long.status = "画面未能拼接，请慢速滚动".into();
-        return;
+        return false;
     };
-    if shift > 0 {
+    if shift == 0 {
+        return true;
+    }
+    {
         let height = long.image.height().saturating_add(shift);
         if height as u64 * long.image.width() as u64 > 100_000_000 {
             long.paused = true;
             long.status = "已达到图片长度上限".into();
-            return;
+            return false;
         }
-        let extra = image::imageops::crop_imm(&next, 0, next.height() - shift, next.width(), shift);
-        let mut combined = RgbaImage::new(long.image.width(), height);
-        image::imageops::overlay(&mut combined, &long.image, 0, 0);
-        image::imageops::overlay(
-            &mut combined,
-            &extra.to_image(),
-            0,
-            long.image.height() as i64,
-        );
-        long.image = combined;
+        let stride = next.width() as usize * 4;
+        let cut = (long.image.height() - next.height() + seam) as usize * stride;
+        let mut pixels = std::mem::take(&mut long.image).into_raw();
+        // Replace the old footer instead of appending it on every scroll.
+        // Preserve annotations already rendered on the initial viewport.
+        for ((pixel, old), new) in pixels[cut..]
+            .chunks_exact_mut(4)
+            .zip(long.previous.as_raw()[seam as usize * stride..].chunks_exact(4))
+            .zip(next.as_raw()[(seam - shift) as usize * stride..].chunks_exact(4))
+        {
+            if pixel == old {
+                pixel.copy_from_slice(new);
+            }
+        }
+        pixels.extend_from_slice(&next.as_raw()[(next.height() - shift) as usize * stride..]);
+        long.image = RgbaImage::from_raw(next.width(), height, pixels).unwrap();
     }
     long.previous = next;
     long.status = if long.hotkeys.len() == LONG_HOTKEYS.len() {
@@ -1768,6 +1789,32 @@ fn append_long_frame(long: &mut LongCapture, next: RgbaImage) {
         "快捷键冲突，请用图标"
     }
     .into();
+    true
+}
+
+unsafe fn scroll_target(hwnd: HWND, long: &mut LongCapture) {
+    let center = POINT {
+        x: (long.region.left + long.region.right) / 2,
+        y: (long.region.top + long.region.bottom) / 2,
+    };
+    let target = WindowFromPoint(center);
+    let error = if target.is_null() || target == hwnd || long_panel::owns_window(hwnd, target) {
+        "未找到滚动窗口，请手动滚动"
+    } else if PostMessageW(
+        target,
+        WM_MOUSEWHEEL,
+        ((-120i16 * long.auto_speed as i16) as u16 as usize) << 16,
+        ((center.x as u16 as u32) | ((center.y as u16 as u32) << 16)) as LPARAM,
+    ) != 0
+    {
+        return;
+    } else if GetLastError() == ERROR_ACCESS_DENIED {
+        "自动滚动被拒绝，请手动滚动或检查窗口权限"
+    } else {
+        "无法发送滚轮消息，请手动滚动"
+    };
+    long.auto_speed = 0;
+    long.status = error.into();
 }
 
 unsafe fn sample_long(hwnd: HWND) {
@@ -1780,21 +1827,6 @@ unsafe fn sample_long(hwnd: HWND) {
     };
     if long.paused {
         return;
-    }
-    if long.auto_speed > 0 {
-        let center = POINT {
-            x: (long.region.left + long.region.right) / 2,
-            y: (long.region.top + long.region.bottom) / 2,
-        };
-        let target = WindowFromPoint(center);
-        if !target.is_null() && target != hwnd && !long_panel::owns_window(hwnd, target) {
-            PostMessageW(
-                target,
-                WM_MOUSEWHEEL,
-                (((-120i16 * long.auto_speed as i16) as u16 as usize) << 16) as WPARAM,
-                ((center.x as u16 as u32) | ((center.y as u16 as u32) << 16)) as LPARAM,
-            );
-        }
     }
     let region = long.region;
     let panel = data.toolbar_window;
@@ -1813,7 +1845,11 @@ unsafe fn sample_long(hwnd: HWND) {
     let data = &mut *view(hwnd);
     if let Some(long) = &mut data.long {
         match result {
-            Ok(next) => append_long_frame(long, next),
+            Ok(next) => {
+                if append_long_frame(long, next) && long.auto_speed > 0 {
+                    scroll_target(hwnd, long);
+                }
+            }
             Err(_) => long.status = "暂时无法采样，请重试".into(),
         }
     }
@@ -3464,10 +3500,20 @@ unsafe extern "system" fn view_proc(hwnd: HWND, message: u32, w: WPARAM, l: LPAR
                 }
                 return 0;
             }
-            if data.screen.is_some() && data.tool != Tool::Select && !contains(data.selection, p) {
+            if data.working {
                 return 0;
             }
-            if data.working {
+            data.selection_drag = capture_edges(hwnd, data, p);
+            if data.selection_drag != 0 {
+                clear_recognition(data);
+                data.selection_origin = data.selection;
+                data.start = p;
+                data.dragging = true;
+                SetCapture(hwnd);
+                InvalidateRect(hwnd, null(), 0);
+                return 0;
+            }
+            if data.screen.is_some() && data.tool != Tool::Select && !contains(data.selection, p) {
                 return 0;
             }
             if data.screen.is_none() && data.editing && !data.locked && data.list.is_null() {
@@ -3649,12 +3695,11 @@ unsafe extern "system" fn view_proc(hwnd: HWND, message: u32, w: WPARAM, l: LPAR
             if data.dragging {
                 if data.selecting_text {
                     select_text(hwnd, data, p);
+                } else if data.selection_drag != 0 {
+                    adjust_selection(data, p);
+                    invalidate_capture_change(hwnd, before, data);
+                    return 0;
                 } else if data.tool == Tool::Select && data.screen.is_some() {
-                    if data.selection_drag != 0 {
-                        adjust_selection(data, p);
-                        invalidate_capture_change(hwnd, before, data);
-                        return 0;
-                    }
                     data.selection = rect(
                         data.start,
                         [
@@ -3726,6 +3771,13 @@ unsafe extern "system" fn view_proc(hwnd: HWND, message: u32, w: WPARAM, l: LPAR
                     IDC_ARROW
                 } else if data.working {
                     IDC_WAIT
+                } else if let edge @ 1..=15 = capture_edges(hwnd, data, p) {
+                    match edge {
+                        1 | 2 => IDC_SIZEWE,
+                        4 | 8 => IDC_SIZENS,
+                        5 | 10 => IDC_SIZENWSE,
+                        _ => IDC_SIZENESW,
+                    }
                 } else if text_hit(hwnd, data, p) || data.selecting_text || data.tool == Tool::Text
                 {
                     IDC_IBEAM
@@ -3750,7 +3802,9 @@ unsafe extern "system" fn view_proc(hwnd: HWND, message: u32, w: WPARAM, l: LPAR
                 return 0;
             }
             let p = point(l);
-            if data.dragging && data.tool != Tool::Select && !data.selecting_text {
+            if data.dragging && data.selection_drag != 0 {
+                adjust_selection(data, p);
+            } else if data.dragging && data.tool != Tool::Select && !data.selecting_text {
                 let mut end = image_point(hwnd, data, p);
                 if data.screen.is_some() {
                     end = [
@@ -3770,14 +3824,6 @@ unsafe extern "system" fn view_proc(hwnd: HWND, message: u32, w: WPARAM, l: LPAR
             }
             let finish_quick =
                 data.quick && data.dragging && data.tool == Tool::Select && !data.selecting_text;
-            if data.dragging
-                && data.tool == Tool::Select
-                && !data.selecting_text
-                && data.screen.is_some()
-                && data.selection_drag != 0
-            {
-                adjust_selection(data, p);
-            }
             if data.dragging
                 && data.tool == Tool::Select
                 && !data.selecting_text
@@ -4568,38 +4614,7 @@ fn color_value(pixel: Rgba<u8>, format: &str) -> String {
 }
 
 pub fn vertical_shift(previous: &RgbaImage, next: &RgbaImage) -> Option<u32> {
-    if previous.dimensions() != next.dimensions() || previous.height() < 40 {
-        return None;
-    }
-    let w = previous.width();
-    let h = previous.height();
-    let error = |shift: u32| {
-        let mut sum = 0u64;
-        let mut count = 0u64;
-        for y in (8..h - shift - 8).step_by(8) {
-            for x in (w / 10..w - w / 10).step_by(16) {
-                let a = previous.get_pixel(x, y + shift);
-                let b = next.get_pixel(x, y);
-                for c in 0..3 {
-                    sum += a[c].abs_diff(b[c]) as u64;
-                    count += 1;
-                }
-            }
-        }
-        if count < 30 {
-            255.0
-        } else {
-            sum as f64 / count as f64
-        }
-    };
-    if error(0) < 0.5 {
-        return Some(0);
-    }
-    (1..h - 32)
-        .map(|shift| (shift, error(shift)))
-        .filter(|(_, error)| *error < 2.0)
-        .min_by(|a, b| a.1.total_cmp(&b.1))
-        .map(|(shift, _)| shift)
+    scroll::align(previous, next).map(|alignment| alignment.shift)
 }
 
 #[cfg(test)]
@@ -5443,6 +5458,18 @@ mod tests {
                         [350, 300]
                     );
                 }
+                let tool = data.tool;
+                let points = data.marks.last().unwrap().points.clone();
+                SendMessageW(hwnd, WM_LBUTTONDOWN, 1, at(802, 100));
+                SendMessageW(hwnd, WM_MOUSEMOVE, 1, at(842, 80));
+                assert_eq!((data.selection.right, data.selection.top), (840, 80));
+                SendMessageW(hwnd, WM_LBUTTONUP, 0, at(852, 70));
+                assert_eq!((data.selection.right, data.selection.top), (850, 70));
+                SendMessageW(hwnd, WM_LBUTTONDOWN, 1, at(850, 70));
+                SendMessageW(hwnd, WM_LBUTTONUP, 0, at(800, 100));
+                assert_eq!(data.tool, tool);
+                assert_eq!(data.marks.len(), count + 1);
+                assert_eq!(data.marks.last().unwrap().points, points);
                 assert!(!data.dragging);
             }
             let previous = data.marks.last().unwrap().points.clone();
@@ -5849,6 +5876,32 @@ mod tests {
             hotkeys: vec![],
             auto_speed: 0,
         };
+        let viewport = |offset| {
+            RgbaImage::from_fn(180, 240, |x, y| {
+                if !(36..200).contains(&y) {
+                    Rgba([32, 45, y as u8, 255])
+                } else {
+                    *full.get_pixel(x, y + offset)
+                }
+            })
+        };
+        long.previous = viewport(0);
+        long.image = long.previous.clone();
+        for offset in [53, 105, 180] {
+            assert!(append_long_frame(&mut long, viewport(offset)));
+        }
+        let expected = RgbaImage::from_fn(180, 420, |x, y| {
+            if y < 36 {
+                Rgba([32, 45, y as u8, 255])
+            } else if y >= 380 {
+                Rgba([32, 45, (y - 180) as u8, 255])
+            } else {
+                *full.get_pixel(x, y)
+            }
+        });
+        assert!(long.image == expected, "fixed bars must appear only once");
+        long.image = first.clone();
+        long.previous = first.clone();
         append_long_frame(
             &mut long,
             image::imageops::crop_imm(&full, 0, 80, 180, 240).to_image(),

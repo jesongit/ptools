@@ -1,4 +1,4 @@
-﻿param([string]$Executable='', [switch]$AutoOnly,[switch]$CompareOnly,[switch]$KeyboardMenu,[switch]$NarrowToolbar,[switch]$StabilityOnly,[switch]$ExpectStable,[ValidateRange(700,10000)][int]$SampleHoldMilliseconds=700,[int]$Monitor=0,[int]$FixtureOffsetY=80)
+param([string]$Executable='', [switch]$AutoOnly,[switch]$CompareOnly,[switch]$KeyboardMenu,[switch]$NarrowToolbar,[switch]$StabilityOnly,[switch]$ExpectStable,[ValidateRange(700,10000)][int]$SampleHoldMilliseconds=700,[int]$Monitor=0,[int]$FixtureOffsetY=80)
 $ErrorActionPreference='Stop'
 $projectRoot=Split-Path -Parent $PSScriptRoot
 if(-not $Executable) { $Executable=Join-Path $projectRoot 'dist/ptools/plugins/capture/ptools-capture.exe' }
@@ -294,7 +294,24 @@ function Start-Long([string]$Name,[int]$X,[int]$Width,[string]$ExpectedPlacement
     $f=Window-Rect $script:fixture.Hwnd
     $script:region=[CaptureLongWin+RECT]::new();$script:region.Left=$f.Left+8;$script:region.Top=$f.Top+8;$script:region.Right=$f.Right-8;$script:region.Bottom=$f.Bottom-8
     $x1=$script:region.Left-$screen.Left;$y1=$script:region.Top-$screen.Top;$x2=$script:region.Right-$screen.Left;$y2=$script:region.Bottom-$screen.Top
-    Mouse-Point $script:overlay 0x0201 $x1 $y1 1;Mouse-Point $script:overlay 0x0200 $x2 $y2 1;Mouse-Point $script:overlay 0x0202 $x2 $y2
+    $right=if($StabilityOnly){$x2-80}else{$x2}
+    Mouse-Point $script:overlay 0x0201 $x1 $y1 1;Mouse-Point $script:overlay 0x0200 $right $y2 1;Mouse-Point $script:overlay 0x0202 $right $y2
+    if($StabilityOnly) {
+        # Resize from outside the right edge with the rectangle tool active. The
+        # export check below verifies the new bounds and catches accidental marks.
+        [void][CaptureLongWin]::Send($script:overlay,0x111,1)
+        $mid=[int](($y1+$y2)/2)
+        Mouse-Point $script:overlay 0x0201 ($right+2) $mid 1
+        Mouse-Point $script:overlay 0x0200 ($x2+2) $mid 1
+        Mouse-Point $script:overlay 0x0202 ($x2+2) $mid
+        [void][CaptureLongWin]::UpdateWindow($script:overlay);[void][CaptureLongWin]::DwmFlush()
+        Start-Sleep -Milliseconds 250
+        $bitmap=[Drawing.Bitmap]::new($Width,$script:fixtureHeight+260);$graphics=[Drawing.Graphics]::FromImage($bitmap)
+        try {
+            $graphics.CopyFromScreen($f.Left,($f.Top-40),0,0,$bitmap.Size)
+            $bitmap.Save((Join-Path $runRoot 'resize-with-rectangle.png'),[Drawing.Imaging.ImageFormat]::Png)
+        } finally {$graphics.Dispose();$bitmap.Dispose()}
+    }
     if($Name-eq'right-outside') {
         [void][CaptureLongWin]::UpdateWindow($script:overlay);[void][CaptureLongWin]::DwmFlush();Start-Sleep -Milliseconds 120
         # Same private fixture and DPI for a real ordinary-vs-long toolbar comparison.
@@ -367,10 +384,16 @@ function Copy-And-Check([string]$Name,[int]$ExpectedExtraHeight,[scriptblock]$Ac
         $bitmap=[Drawing.Bitmap]::new($script:copiedImage);$script:copiedImage.Dispose();$script:copiedImage=$null
     } else {
         Panel-Click 202
-        Wait-For { $script:exportPath=@(Get-ChildItem -LiteralPath (Join-Path $script:currentDataRoot 'images') -Filter '*.png' -ErrorAction SilentlyContinue | Where-Object { $_.Name -notlike '*-thumb.png' })[0];$null -ne $script:exportPath } 'our long capture stored in private history' 5000
+        Wait-For { $script:exportPath=@(Get-ChildItem -LiteralPath (Join-Path $script:currentDataRoot 'images') -Filter '*.png' -ErrorAction SilentlyContinue | Where-Object { $_.Name -notmatch '-(thumb|screen(?:\.pending)?)\.png$' })[0];$null -ne $script:exportPath } 'our long capture stored in private history' 5000
         Wait-For { $script:finishedPin=@([CaptureLongWin]::Windows($script:gui.Id,'ptools.capture.view') | Where-Object { $_ -ne $script:overlay })[0];$null -ne $script:finishedPin } 'our completed long capture pin' 5000
         Check (-not [CaptureLongWin]::IsWindow($script:overlay) -and -not [CaptureLongWin]::IsWindow($script:panel)) ($Name+': finish-and-pin replaces the frame and its panel with the completed image')
-        $bitmap=[Drawing.Bitmap]::new($script:exportPath.FullName)
+        # The pin can be visible while its PNG is still being encoded.
+        $script:exportBitmap=$null
+        Wait-For {
+            try { $script:exportBitmap=[Drawing.Bitmap]::new($script:exportPath.FullName); $true }
+            catch { $false }
+        } 'completed long capture PNG can be decoded' 15000
+        $bitmap=$script:exportBitmap
     }
     try {
         $width=$script:region.Right-$script:region.Left;$height=$script:region.Bottom-$script:region.Top+$ExpectedExtraHeight
