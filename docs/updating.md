@@ -30,7 +30,7 @@ $packages = (Get-ChildItem dist/release-0.4.0/*.ptplugin).FullName
 ./scripts/publish-release.ps1 -PluginRepoPath ../ptools-plugins -DistributionRoot dist/plugins-1.0.0 -WhatIf
 ```
 
-在单独的插件发布仓库提交目录和源码提交记录，创建对应标签并同步 lan、origin。核对上传预演后按下文草稿、双端校验、转正步骤执行。确认 Distributor 已绑定该项目和两个就绪节点，检查插件可用后再发布单文件入口。
+在独立的 [插件发布仓库](https://github.com/jesongit/ptools-plugins) 提交目录和源码提交记录，创建对应标签并推送到 origin。按下文步骤在 GitHub 上传草稿、校验和发布。确认 Distributor 已绑定该项目和两个就绪节点，检查插件可用后再发布单文件入口。
 
 ## 发布前隔离验证
 
@@ -58,12 +58,12 @@ Git 推送只同步提交和标签，Release 说明与附件属于平台数据�
 1. 更新工作区版本和说明，运行 `pwsh -File scripts/build.ps1 -OutputRoot dist/release-x.y.z`。
 2. 运行 `pwsh -File scripts/check-package.ps1 -DistributionRoot dist/release-x.y.z`，验证完整包。
 3. 提交改动，在该提交创建 `vx.y.z`，运行 `git push lan main refs/tags/vx.y.z` 和 `git push origin main refs/tags/vx.y.z`。
-4. 用 `pwsh -File scripts/publish-release.ps1 -DistributionRoot dist/release-x.y.z -NotesFile docs/releases/vx.y.z.md -WhatIf` 查看两端上传计划。
-5. 去掉 `-WhatIf` 上传草稿。检查无误后，再增加 `-Publish` 发布。也可以首次执行时直接加 `-Publish`。确认 Forgejo 和 GitHub 的最新正式版均为 `vx.y.z`。
+4. 用 `pwsh -File scripts/publish-release.ps1 -DistributionRoot dist/release-x.y.z -NotesFile docs/releases/vx.y.z.md -WhatIf` 查看 GitHub 上传计划。
+5. 去掉 `-WhatIf` 上传草稿。核对回下载校验结果，再增加 `-Publish` 发布。用 `gh release view -R jesongit/ptools` 确认最新正式版为 `vx.y.z`。
 
-默认 `-Source both` 同时面向 Forgejo 和 GitHub。单端补发可用 `-Source lan` 或 `-Source github`。GitHub 使用 `GH_TOKEN`、`GITHUB_TOKEN` 或已登录的 `gh`，Forgejo 使用 `FORGEJO_TOKEN`、`PTOOLS_UPDATE_TOKEN` 或用户提供的凭据文件。不要将令牌写入脚本或命令行参数。
+主程序和插件默认使用 GitHub Releases 分发，Forgejo 保留主仓库的源码镜像。GitHub 使用已登录的 `gh` 或环境变量 `GH_TOKEN`、`GITHUB_TOKEN`。不要将令牌写入脚本或命令行参数。
 
-脚本先检查所选远端的标签和 API 凭据，再向各端上传同一份单 EXE、完整包、两个插件包和校验清单。所有目标的附件都下载并通过 SHA256 校验后，脚本才依次将草稿转为正式版。两端发布请求相互独立，若中途失败，修复问题后使用原始成品重试。脚本复用已有附件，遇到哈希不符时停止，不覆盖文件。
+脚本先检查远端标签和 API 凭据，再上传单 EXE、完整包、两个插件包和校验清单。所有附件都下载并通过 SHA256 校验后才能将草稿转为正式版。中途失败可使用原始成品重试，遇到哈希不符时停止，不覆盖文件。
 
 GitHub 正式版发布后，由 `jesongit/distributor` 的定时任务检查标签变化，生成 v2 快照。确认两端节点的 `/v2/ready/ptools.json` 与签名目录一致后，运行 `cargo test -p ptools --locked live_signed_download -- --ignored --nocapture` 验证实际下载。首次升级到支持分发的版本仍通过旧版 Release 检查流程完成。
 

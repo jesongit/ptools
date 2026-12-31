@@ -11,10 +11,10 @@
 
 1. 开发功能或修复问题，更新版本与相关说明，运行与改动相适应的测试。
 2. 使用 `scripts/build.ps1` 生成完整包，使用 `scripts/check-package.ps1` 验证成品。
-3. 提交代码、创建版本标签，将同一提交和标签推送到 Forgejo（`lan`）和 GitHub（`origin`）。通过 `scripts/publish-release.ps1` 默认向两端上传同一份完整 Windows ZIP、随包插件包和 `SHA256SUMS.txt`。两端附件下载哈希验证通过后，用 `-Publish` 发布，确认两端最新正式版一致。单端补发时显式指定 `-Source lan` 或 `-Source github`。
-4. 使用正在 `run/` 中运行的 ptools 检查更新，从已发布的 Release 下载、校验、原地替换并重启。正常交付时不能以直接复制构建文件到 `run/` 代替更新链路验收。
+3. 主仓库提交和版本标签同步到 GitHub（`origin`）和 Forgejo（`lan`）。使用已登录的 `gh` 和 `scripts/publish-release.ps1` 将单 EXE、完整 Windows ZIP、随包插件和 `SHA256SUMS.txt` 发布到 GitHub Releases，附件回下载哈希验证通过后用 `-Publish` 发布。独立插件目录通过 GitHub 的 `jesongit/ptools-plugins` 发布。确认 Distributor 已同步且两个节点均就绪。Forgejo 仅保留主仓库源码镜像。
+4. 使用本机日常实例检查更新，下载已发布的更新、校验、原地替换并重启。0.3.x 通过完整包升级，0.4.x 使用单 EXE 更新。正常交付时不能以直接复制构建文件代替更新链路验收。
 5. 在 `run/` 的日常实例上实测新增或修复的功能，并核对运行版本、进程路径、`run/data`、配置与历史保留情况、已启用的开机启动路径。最终只保留该日常实例。
-6. 汇报版本、提交、Forgejo 和 GitHub 两端的 Release 地址及验证结果，区分自动化检查、实际运行验收和仍未验证的项目。
+6. 汇报版本、提交、GitHub Release 地址和分发节点验证结果，区分自动化检查、实际运行验收和仍未验证的项目。
 
 内网 Forgejo 入口为 `http://192.168.31.10:13000/`。发布及更新所需令牌从用户提供的凭据文件或环境变量读取；不得将令牌值写入仓库、发布包或日志。
 

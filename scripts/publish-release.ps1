@@ -1,7 +1,7 @@
 #Requires -Version 7.0
 [CmdletBinding(SupportsShouldProcess)]
 param(
-    [ValidateSet('lan','github','both')][string]$Source='both',
+    [ValidateSet('lan','github','both')][string]$Source='github',
     [string]$DistributionRoot='',
     [string]$LanBase='http://192.168.31.10:13000',
     [string]$LanRepository='posase/ptools',
