@@ -854,7 +854,7 @@ fn frames(path: &Path) -> Result<Frames> {
     }
 }
 type ClipboardImage = (RgbaImage, Option<PathBuf>, Option<[i32; 2]>);
-unsafe fn clipboard_image(hwnd: HWND) -> Result<ClipboardImage> {
+unsafe fn clipboard_image(hwnd: HWND, root: &Path) -> Result<ClipboardImage> {
     if OpenClipboard(hwnd) == 0 {
         return Err("剪贴板正被其他程序占用".into());
     }
@@ -864,15 +864,24 @@ unsafe fn clipboard_image(hwnd: HWND) -> Result<ClipboardImage> {
             let mut path = vec![0u16; 32768];
             let len = DragQueryFileW(drop, 0, path.as_mut_ptr(), path.len() as u32);
             let path = PathBuf::from(String::from_utf16_lossy(&path[..len as usize]));
-            if let Ok(image) = image::open(&path) {
+            if path.starts_with(root.join("clipboard")) && is_clipboard_png(&path) {
+                // A screenshot's file fallback is not an external file pin.
+                // Keep its placement and fall through to the bitmap if removed.
+                if let Ok(image) = image::open(&path) {
+                    let image = image.to_rgba8();
+                    let origin = clipboard_image_origin(&image);
+                    return Ok((image, None, origin));
+                }
+            } else if let Ok(image) = image::open(&path) {
                 return Ok((image.to_rgba8(), Some(path), None));
+            } else {
+                return text_image(&format!(
+                    "{}\n{}",
+                    path.file_name().unwrap_or_default().to_string_lossy(),
+                    path.display()
+                ))
+                .map(|i| (i, Some(path), None));
             }
-            return text_image(&format!(
-                "{}\n{}",
-                path.file_name().unwrap_or_default().to_string_lossy(),
-                path.display()
-            ))
-            .map(|i| (i, Some(path), None));
         }
         let bitmap = GetClipboardData(2);
         if !bitmap.is_null() {
@@ -936,7 +945,7 @@ unsafe fn quick_pin(state: &mut App, image: RgbaImage, region: RECT, remember: b
     }
     let inset = if state.settings.shadow { 8 } else { 0 };
     let origin = [region.left - inset, region.top - inset];
-    let copied = copy_image_at(state.hwnd, &image, Some(origin));
+    let copied = copy_image_at(state.hwnd, &image, Some(origin), &state.root);
     pin(state, image, None, false, Some(origin))?;
     copied
 }
@@ -2058,7 +2067,7 @@ unsafe fn finish_long(hwnd: HWND, id: usize) -> Result<()> {
             }
             _ => {
                 replay::save(data, &image, "长截图")?;
-                copy_image(hwnd, &image)?;
+                copy_image(hwnd, &image, &(*data.app).root)?;
             }
         }
         Ok(true)
@@ -2332,7 +2341,7 @@ unsafe fn command(hwnd: HWND, id: usize) -> Result<()> {
         }
         9 | 26 => {
             let image = rendered(data)?;
-            copy_image_at(hwnd, &image, capture_origin(data))?;
+            copy_image_at(hwnd, &image, capture_origin(data), &state.root)?;
             if data.screen.is_some() {
                 replay::save(data, &image, "截图")?;
                 DestroyWindow(hwnd);
@@ -2670,7 +2679,7 @@ pub fn run(initial: Option<Invocation>, smoke: bool) -> Result<()> {
                                 History::new(&(*data.app).root, (*data.app).settings.history_days)
                             && let Ok(image) = store.load(&item.id, false)
                         {
-                            let _ = copy_image(parent, &image);
+                            let _ = copy_image(parent, &image, &(*data.app).root);
                         }
                         continue;
                     }
@@ -2767,7 +2776,7 @@ unsafe extern "system" fn controller_proc(
                         if let Some(window) = active {
                             command(window as HWND, 10)?;
                         } else {
-                            let (image, path, origin) = clipboard_image(hwnd)?;
+                            let (image, path, origin) = clipboard_image(hwnd, &(*state).root)?;
                             pin(&mut *state, image, path, true, origin)?;
                         }
                         Ok(())
@@ -2838,7 +2847,7 @@ unsafe extern "system" fn controller_proc(
                             .ok_or("找不到指定的图片历史")?;
                         let image = store.load_item(&item, false)?;
                         if request.action == "history_copy" {
-                            copy_image(hwnd, &image)?;
+                            copy_image(hwnd, &image, &(*state).root)?;
                         } else if let Some(path) = save_dialog(hwnd) {
                             save_image(&path, &image)?;
                         }
@@ -2927,7 +2936,7 @@ unsafe extern "system" fn controller_proc(
                     };
                     let image = rendered(&data)?;
                     replay::save(&data, &image, "截图")?;
-                    copy_image_at(hwnd, &image, capture_origin(&data))
+                    copy_image_at(hwnd, &image, capture_origin(&data), &(*state).root)
                 })
             } else {
                 capture(&mut *state, false, false)

@@ -15,9 +15,7 @@ public static class ClipboardDiagnosis {
  [DllImport("user32.dll")] static extern bool EnumWindows(EnumProc callback,IntPtr l);
  [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h,out uint pid);
  [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern int GetClassName(IntPtr h,StringBuilder name,int max);
- [DllImport("user32.dll")] public static extern IntPtr GetDlgItem(IntPtr h,int id);
- [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
- [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
+ [DllImport("shell32.dll",CharSet=CharSet.Unicode)] static extern uint DragQueryFile(IntPtr h,uint index,StringBuilder name,uint max);
  [DllImport("user32.dll",EntryPoint="SendMessageTimeoutW")] static extern IntPtr SendRaw(IntPtr h,uint msg,IntPtr w,IntPtr l,uint flags,uint timeout,out UIntPtr result);
  [DllImport("user32.dll")] static extern bool OpenClipboard(IntPtr h);
  [DllImport("user32.dll")] static extern bool CloseClipboard();
@@ -49,6 +47,17 @@ public static class ClipboardDiagnosis {
    var formats=new List<string>();uint format=0;
    while((format=EnumClipboardFormats(format))!=0) {var name=new StringBuilder(256);GetClipboardFormatName(format,name,256);formats.Add(format+":"+name);}
    result["formats"]=formats;
+   var drop=GetClipboardData(15);
+   if(drop!=IntPtr.Zero && DragQueryFile(drop,uint.MaxValue,null,0)==1) {
+    var path=new StringBuilder(32768);
+    DragQueryFile(drop,0,path,(uint)path.Capacity);
+    result["drop_path"]=path.ToString();
+   }
+   var effect=GetClipboardData(RegisterClipboardFormat("Preferred DropEffect"));
+   if(effect!=IntPtr.Zero && GlobalSize(effect).ToUInt64()>=4) {
+    var ptr=GlobalLock(effect);
+    if(ptr!=IntPtr.Zero) {try{result["drop_effect"]=Marshal.ReadInt32(ptr);}finally{GlobalUnlock(effect);}}
+   }
    uint pngFormat=RegisterClipboardFormat("PNG");
    result["png_format"]=pngFormat;
    IntPtr pngMemory=GetClipboardData(pngFormat);
@@ -115,9 +124,8 @@ if($taskOriginal) {
  }
 }
 if([ClipboardDiagnosis]::GetClipboardSequenceNumber() -ne $taskSequence){throw 'Clipboard changed before test'}
-$taskForeground=[ClipboardDiagnosis]::GetForegroundWindow()
 $taskGui=$null;$taskTouched=$false
-$taskResult=[ordered]@{status='running';executable=$Executable;sha256=(Get-FileHash -LiteralPath $Executable -Algorithm SHA256).Hash;checks=@();observations=@();clipboard_restored=$false;limits=@('Native clipboard and independent PNG/BMP readers are exercised; QQ chat input is not automated')}
+$taskResult=[ordered]@{status='running';executable=$Executable;sha256=(Get-FileHash -LiteralPath $Executable -Algorithm SHA256).Hash;checks=@();observations=@();clipboard_restored=$false;limits=@('Native clipboard and independent PNG/BMP readers are exercised; chat inputs are not automated')}
 function Check([bool]$Ok,[string]$Name) {
  $script:taskResult.checks+=@{name=$Name;passed=$Ok}
  if(-not $Ok){throw ('FAILED: '+$Name)}
@@ -128,9 +136,16 @@ function Verify-Image-Probe($Probe,[string]$Phase) {
  [byte[]]$taskPng=$Probe['png_payload'];[void]$Probe.Remove('png_payload')
  [byte[]]$taskDib=$Probe['format_8_payload'];[void]$Probe.Remove('format_8_payload')
  [byte[]]$taskDibV5=$Probe['format_17_payload'];[void]$Probe.Remove('format_17_payload')
+ if($Probe['owner_pid'] -and $Probe['owner_pid'] -ne $taskGui.Id){
+  throw "Clipboard replaced by process $($Probe['owner_pid']) during $Phase"
+ }
  $script:taskResult.observations+=,$Probe
  Check ($Probe['png_available'] -and $taskPng.Length -ge 8) "$Phase exposes registered PNG"
  Check ($Probe['formats'][0] -eq ($Probe['png_format'].ToString()+':PNG')) "$Phase offers PNG first"
+ $path=$Probe['drop_path']
+ Check ($path -and [IO.Path]::GetDirectoryName($path) -eq (Join-Path $taskData 'clipboard') -and $path.EndsWith('.png') -and $Probe['drop_effect'] -eq 1) "$Phase offers one isolated PNG attachment with copy effect"
+ $attachment=[IO.File]::ReadAllBytes($path)
+ Check ([Linq.Enumerable]::SequenceEqual[byte]($attachment,$taskPng)) "$Phase file and registered PNG have identical bytes"
  Check ($Probe['format_17_height'] -eq 64 -and $Probe['format_17_image_size'] -eq 32768) "$Phase exposes a positive-height DIBV5 with explicit image size"
  Check ($Probe['format_8_available'] -and $Probe['format_8_height'] -eq 64 -and $Probe['format_2_available']) "$Phase exposes Windows CF_DIB and CF_BITMAP fallbacks"
  $taskPngStream=[IO.MemoryStream]::new($taskPng)
@@ -170,14 +185,25 @@ try {
  $taskExpectedImage=[Drawing.Bitmap]::new((Join-Path $taskImages '1-1.png'))
  @(@{id='1-1';created=[DateTimeOffset]::UtcNow.ToUnixTimeSeconds();source='Private clipboard fixture';width=128;height=64}) | ConvertTo-Json -AsArray | Set-Content -LiteralPath (Join-Path $taskImages 'index.json') -Encoding utf8NoBOM
  $taskData=Join-Path $taskRun 'data'
- $taskGui=Start-Process -FilePath $Executable -ArgumentList @('--action','history','--data-dir',('"'+$taskData+'"')) -WindowStyle Hidden -PassThru
- Wait-For {$script:taskHistory=@([ClipboardDiagnosis]::Windows($taskGui.Id) | Where-Object {[ClipboardDiagnosis]::GetDlgItem($_,1) -ne [IntPtr]::Zero})[0];$null -ne $script:taskHistory}
- [ClipboardDiagnosis]::Send($taskHistory,0x111,(1 -bor (2 -shl 16)))
- Wait-For {$script:taskPin=@([ClipboardDiagnosis]::Windows($taskGui.Id) | Where-Object {$_ -ne $taskHistory})[0];$null -ne $script:taskPin}
+ $info=[Diagnostics.ProcessStartInfo]::new($Executable,'--interactive')
+ $info.UseShellExecute=$false;$info.CreateNoWindow=$true;$info.RedirectStandardInput=$true
+ $info.StandardInputEncoding=[Text.UTF8Encoding]::new($false)
+ $taskGui=[Diagnostics.Process]::Start($info)
+ $request=@{protocol_version=2;operation='invoke';action='pin';item_id='1-1';data_dir=$taskData}
+ $taskGui.StandardInput.WriteLine(($request | ConvertTo-Json -Compress))
+ Wait-For {$script:taskPin=@([ClipboardDiagnosis]::Windows($taskGui.Id))[0];$null -ne $script:taskPin}
+ if([ClipboardDiagnosis]::GetClipboardSequenceNumber() -ne $taskSequence){throw 'Clipboard changed before copy'}
  $taskTouched=$true
  $taskProbe=[ClipboardDiagnosis]::Probe($true,$taskPin);$taskProbe['delay_ms']=0
  Verify-Image-Probe $taskProbe 'Immediate copy'
  $taskCopySequence=$taskProbe['sequence']
+ $request.action='history_copy'
+ $taskGui.StandardInput.WriteLine(($request | ConvertTo-Json -Compress))
+ Wait-For {[ClipboardDiagnosis]::GetClipboardSequenceNumber() -ne $taskCopySequence}
+ $historyProbe=[ClipboardDiagnosis]::Probe($false,[IntPtr]::Zero)
+ Verify-Image-Probe $historyProbe 'Embedded history copy'
+ Check ($historyProbe['drop_path'] -ne $taskProbe['drop_path'] -and [IO.File]::Exists($taskProbe['drop_path'])) 'Repeated copy leaves the previous attachment intact'
+ $taskCopySequence=$historyProbe['sequence']
  foreach($taskDelay in @(200,1000,3000)) {
   Start-Sleep -Milliseconds $taskDelay
   $taskProbe=[ClipboardDiagnosis]::Probe($false,[IntPtr]::Zero);$taskProbe['delay_ms']=$taskDelay
@@ -189,6 +215,7 @@ try {
  Check $taskResult.dotnet_image_read 'Windows Forms reads the clipboard as an image'
  if($taskClipboardImage){$taskResult.dotnet_image_size=@($taskClipboardImage.Width,$taskClipboardImage.Height);$taskClipboardImage.Dispose()}
  foreach($taskWindow in [ClipboardDiagnosis]::Windows($taskGui.Id)){[ClipboardDiagnosis]::Send($taskWindow,0x10)}
+ $taskGui.StandardInput.Close()
  [void]$taskGui.WaitForExit(3000)
  $taskResult.process_exited=$taskGui.HasExited
  Check $taskResult.process_exited 'The private capture process exits cleanly'
@@ -207,7 +234,6 @@ try {
  }
  foreach($taskCopy in $taskCopies){$taskCopy.Dispose()}
  if($taskExpectedImage){$taskExpectedImage.Dispose()}
- [void][ClipboardDiagnosis]::SetForegroundWindow($taskForeground)
  $taskResult | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $taskRun 'results.json')
  Write-Output ($taskResult.status+': '+$taskResult.checks.Count+' checks')
  Write-Output ('RESULT: '+(Join-Path $taskRun 'results.json'))

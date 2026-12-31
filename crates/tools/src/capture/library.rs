@@ -604,7 +604,7 @@ unsafe fn perform_action(hwnd: HWND, kind: &str) -> Result<()> {
         "pin" => {
             pin(state, image, None, false, None)?;
         }
-        "copyImage" => copy_image(hwnd, &image)?,
+        "copyImage" => copy_image(hwnd, &image, &state.root)?,
         "saveImage" => {
             if let Some(path) = save_dialog(hwnd) {
                 save_image(&path, &image)?;

@@ -1,9 +1,12 @@
 use image::{ImageEncoder, RgbaImage};
 use ptools_ui as theme;
 use std::{
+    fs,
+    io::Write,
     mem::{size_of, zeroed},
+    path::{Path, PathBuf},
     ptr::{null, null_mut},
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 use windows_sys::Win32::{
     Foundation::*,
@@ -355,6 +358,26 @@ fn file_drop_bytes(path: &std::path::Path) -> Vec<u8> {
     bytes
 }
 
+struct FileDrop {
+    paths: ClipboardMemory,
+    effect_format: u32,
+    effect: ClipboardMemory,
+}
+
+impl FileDrop {
+    unsafe fn new(path: &Path) -> Result<Self, String> {
+        let effect_format = RegisterClipboardFormatW(wide("Preferred DropEffect").as_ptr());
+        if effect_format == 0 {
+            return Err("无法注册剪贴板复制格式".into());
+        }
+        Ok(Self {
+            paths: ClipboardMemory::new(&file_drop_bytes(path))?,
+            effect_format,
+            effect: ClipboardMemory::new(&1u32.to_le_bytes())?, // DROPEFFECT_COPY
+        })
+    }
+}
+
 /// Put a file on the clipboard as CF_HDROP so it pastes into Explorer, chat apps and
 /// mail clients. Shares the screenshot copy's clipboard handling: the same bounded
 /// retry while listeners or IMEs briefly hold the clipboard, RAII memory ownership,
@@ -366,13 +389,7 @@ pub unsafe fn copy_file(hwnd: HWND, path: &std::path::Path) -> Result<(), String
     if !path.is_file() {
         return Err("录屏文件不存在，请重新导出".into());
     }
-    let drop = ClipboardMemory::new(&file_drop_bytes(path))?;
-    let effect_format = RegisterClipboardFormatW(wide("Preferred DropEffect").as_ptr());
-    if effect_format == 0 {
-        return Err("无法注册剪贴板复制格式".into());
-    }
-    // DROPEFFECT_COPY
-    let effect = ClipboardMemory::new(&1u32.to_le_bytes())?;
+    let file = FileDrop::new(path)?;
     if !open_clipboard(hwnd) {
         return Err("剪贴板正被其他程序占用，请重试".into());
     }
@@ -380,9 +397,8 @@ pub unsafe fn copy_file(hwnd: HWND, path: &std::path::Path) -> Result<(), String
         if EmptyClipboard() == 0 {
             return Err("无法清空剪贴板".into());
         }
-        drop.publish(15, "录屏文件")?; // CF_HDROP
-        effect.publish(effect_format, "录屏文件")?;
-        Ok(())
+        file.paths.publish(15, "录屏文件")?; // CF_HDROP
+        file.effect.publish(file.effect_format, "录屏文件")
     })();
     CloseClipboard();
     result
@@ -390,8 +406,76 @@ pub unsafe fn copy_file(hwnd: HWND, path: &std::path::Path) -> Result<(), String
 
 /// # Safety
 /// `hwnd` must identify a live window on the calling thread.
-pub unsafe fn copy_image(hwnd: HWND, image: &RgbaImage) -> Result<(), String> {
-    copy_image_at(hwnd, image, None)
+pub unsafe fn copy_image(hwnd: HWND, image: &RgbaImage, root: &Path) -> Result<(), String> {
+    copy_image_at(hwnd, image, None, root)
+}
+
+// File-only paste targets may open the path long after the plugin exits. Never
+// expose a history original or overwrite an attachment that is still in use.
+struct ClipboardPng(PathBuf);
+
+impl ClipboardPng {
+    fn create(root: &Path, png: &[u8]) -> std::io::Result<Self> {
+        let dir = root.join("clipboard");
+        fs::create_dir_all(&dir)?;
+        use std::os::windows::fs::MetadataExt;
+        use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
+        if fs::symlink_metadata(&dir)?.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+            return Err(std::io::Error::other("剪贴板缓存目录不可用"));
+        }
+        let stamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos();
+        let path = dir.join(format!("ptools-{stamp}-{}.png", std::process::id()));
+        let mut file = fs::File::create_new(&path)?;
+        let pending = Self(path);
+        file.write_all(png)?;
+        Ok(pending)
+    }
+
+    fn keep(mut self) {
+        let current = std::mem::take(&mut self.0);
+        // Give asynchronous paste handlers a grace period. Prune only after
+        // replacing the clipboard, so an old active copy never expires in place.
+        if let Some(dir) = current.parent()
+            && let Ok(entries) = fs::read_dir(dir)
+        {
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if path != current
+                    && is_clipboard_png(&path)
+                    && let Ok(meta) = entry.metadata()
+                    && meta.is_file()
+                    && let Ok(modified) = meta.modified()
+                    && modified
+                        .elapsed()
+                        .is_ok_and(|age| age >= Duration::from_secs(3600))
+                {
+                    let _ = fs::remove_file(path);
+                }
+            }
+        }
+    }
+}
+
+impl Drop for ClipboardPng {
+    fn drop(&mut self) {
+        if !self.0.as_os_str().is_empty() {
+            let _ = fs::remove_file(&self.0);
+        }
+    }
+}
+
+pub(crate) fn is_clipboard_png(path: &Path) -> bool {
+    path.file_name()
+        .and_then(|s| s.to_str())
+        .and_then(|s| {
+            s.strip_prefix("ptools-")?
+                .strip_suffix(".png")?
+                .split_once('-')
+        })
+        .is_some_and(|(stamp, pid)| stamp.parse::<u128>().is_ok() && pid.parse::<u32>().is_ok())
 }
 
 /// # Safety
@@ -400,6 +484,7 @@ pub unsafe fn copy_image_at(
     hwnd: HWND,
     image: &RgbaImage,
     origin: Option<[i32; 2]>,
+    root: &Path,
 ) -> Result<(), String> {
     let (png_bytes, dib_bytes) = clipboard_image_data(image)?;
     let png_format = RegisterClipboardFormatW(wide("PNG").as_ptr());
@@ -422,9 +507,15 @@ pub unsafe fn copy_image_at(
     } else {
         None
     };
+    // A read-only or full data directory must not break ordinary image copy.
+    let attachment = ClipboardPng::create(root, &png_bytes).ok();
+    let file = attachment
+        .as_ref()
+        .and_then(|png| FileDrop::new(&png.0).ok());
     if !open_clipboard(hwnd) {
         return Err("剪贴板正被其他程序占用，请重试".into());
     }
+    let mut attached = false;
     let result = (|| {
         if EmptyClipboard() == 0 {
             return Err("无法清空剪贴板".into());
@@ -435,9 +526,18 @@ pub unsafe fn copy_image_at(
         if let Some((format, memory)) = position {
             memory.publish(format, "截图位置")?;
         }
+        if let Some(file) = file
+            && file.paths.publish(15, "截图文件").is_ok()
+        {
+            attached = true; // Keep the file even if the optional effect fails.
+            let _ = file.effect.publish(file.effect_format, "截图文件");
+        }
         Ok(())
     })();
     CloseClipboard();
+    if attached && let Some(png) = attachment {
+        png.keep();
+    }
     result
 }
 
@@ -999,6 +1099,47 @@ mod tests {
     }
 
     #[test]
+    fn clipboard_attachment_retains_recent_copies_and_only_prunes_our_old_files() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../artifacts")
+            .join(format!(
+                "clipboard-cache-{}-{}",
+                std::process::id(),
+                ptools_core::now()
+            ));
+        let dir = root.join("clipboard");
+        fs::create_dir_all(&root).unwrap();
+        fs::write(&dir, b"blocked").unwrap();
+        assert!(ClipboardPng::create(&root, b"png").is_err());
+        fs::remove_file(&dir).unwrap();
+        let pending = ClipboardPng::create(&root, b"unpublished").unwrap();
+        let failed = pending.0.clone();
+        drop(pending);
+        assert!(!failed.exists());
+
+        let old = dir.join("ptools-123-45.png");
+        let other = dir.join("ptools-user.png");
+        for path in [&old, &other] {
+            fs::File::create(path)
+                .unwrap()
+                .set_modified(UNIX_EPOCH)
+                .unwrap();
+        }
+        let first = ClipboardPng::create(&root, b"first").unwrap();
+        let first_path = first.0.clone();
+        first.keep();
+        let second = ClipboardPng::create(&root, b"second").unwrap();
+        let second_path = second.0.clone();
+        second.keep();
+        assert_ne!(first_path, second_path);
+        assert_eq!(fs::read(first_path).unwrap(), b"first");
+        assert_eq!(fs::read(second_path).unwrap(), b"second");
+        assert!(!old.exists());
+        assert!(other.exists());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn empty_clipboard_images_are_rejected_before_publication() {
         assert!(clipboard_image_data(&RgbaImage::new(0, 2)).is_err());
         assert!(clipboard_image_data(&RgbaImage::new(2, 0)).is_err());
@@ -1092,10 +1233,7 @@ mod tests {
         let path = std::path::Path::new(r"D:\data\录屏 clip.gif");
         let bytes = file_drop_bytes(path);
         let units: Vec<u16> = path.as_os_str().encode_wide().collect();
-        assert_eq!(
-            bytes.len(),
-            size_of::<DROPFILES>() + (units.len() + 2) * 2
-        );
+        assert_eq!(bytes.len(), size_of::<DROPFILES>() + (units.len() + 2) * 2);
         // Mirrors what a paste target reads: header offset, wide flag, then the path.
         // DROPFILES is packed, so decode the fields from their byte offsets instead of
         // touching struct fields: pFiles @0, pt @4 (8 bytes), fNC @12, fWide @16.
