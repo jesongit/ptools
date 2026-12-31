@@ -68,7 +68,7 @@ fn run() -> Result<()> {
         .iter()
         .any(|x| x == "--check-update" || x == "--update")
     {
-        let result = updater::check(&settings, env!("CARGO_PKG_VERSION"))?;
+        let result = updater::check(&settings, &paths, false)?;
         if args.iter().any(|x| x == "--update") {
             if ui::is_running(&paths) {
                 return Err("ptools 正在运行，请从菜单更新，或退出后使用 --update".into());

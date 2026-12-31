@@ -10,6 +10,7 @@ use std::{
     process::{Command, Stdio},
     time::Duration,
 };
+mod distributor;
 mod storage;
 
 pub fn cleanup(target: &Path) {
@@ -26,7 +27,7 @@ pub(super) const REQUIRED: &[&str] = &[
     "plugins/capture/ptools-capture.exe",
 ];
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize)]
 pub struct Candidate {
     pub version: String,
     pub source: String,
@@ -34,6 +35,8 @@ pub struct Candidate {
     pub package: String,
     pub checksum: String,
     pub filename: String,
+    #[serde(skip)]
+    mirrors: Option<distributor::Download>,
 }
 
 #[derive(Debug, Serialize)]
@@ -224,6 +227,11 @@ fn fetch_direct(url: &str, api: &str, source: &str, limit: u64, timeout: u64) ->
     } else {
         config
     };
+    let config = if source == distributor::SOURCE {
+        config.max_redirects(0)
+    } else {
+        config
+    };
     let agent = config.build().new_agent();
     let mut request = agent
         .get(url)
@@ -247,6 +255,9 @@ fn fetch_direct(url: &str, api: &str, source: &str, limit: u64, timeout: u64) ->
         ureq::Error::StatusCode(code) => format!("更新源返回 HTTP {code}"),
         _ => "无法连接更新源，请检查网络后重试".into(),
     })?;
+    if source == distributor::SOURCE && response.status().as_u16() != 200 {
+        return Err("分发节点未返回完整内容".into());
+    }
     let mut bytes = Vec::new();
     response
         .body_mut()
@@ -383,6 +394,7 @@ fn select_proxy_mode(
             package: format!("{base}/{filename}"),
             checksum: format!("{base}/SHA256SUMS.txt"),
             filename,
+            mirrors: None,
         }),
         message: format!("发现 {v} · {PROXY_SOURCE}"),
     })
@@ -501,6 +513,7 @@ fn select_mode(
             package: asset(&filename)?,
             checksum: asset("SHA256SUMS.txt")?,
             filename,
+            mirrors: None,
         }),
         message: format!("发现 {v} · {label}"),
     })
@@ -515,11 +528,28 @@ fn check_source(api: &str, source: &str, current: &str, repair: bool) -> Result<
     }
 }
 
-pub fn check(settings: &Settings, current: &str) -> Result<Check> {
-    check_mode(settings, current, false)
+pub fn source_summary(settings: &Settings) -> String {
+    if distributor::enabled(settings) {
+        "分发节点优先，Forgejo 和 GitHub 备用".into()
+    } else {
+        format!("{} 优先，GitHub 备用", source_label(PRIMARY_SOURCE, &settings.update_lan_api))
+    }
 }
-pub fn check_repair(settings: &Settings, current: &str) -> Result<Check> {
-    check_mode(settings, current, true)
+
+pub fn check(settings: &Settings, paths: &Paths, repair: bool) -> Result<Check> {
+    let current = env!("CARGO_PKG_VERSION");
+    if distributor::enabled(settings) {
+        match distributor::check(&paths.root, current, repair) {
+            Ok(check) => return Ok(check),
+            Err(reason) => {
+                let mut check = check_mode(settings, current, repair)
+                    .map_err(|err| format!("分发：{reason}；{err}"))?;
+                check.message.push_str(&format!("；分发不可用：{reason}"));
+                return Ok(check);
+            }
+        }
+    }
+    check_mode(settings, current, repair)
 }
 fn check_mode(settings: &Settings, current: &str, repair: bool) -> Result<Check> {
     let primary = source_label(PRIMARY_SOURCE, &settings.update_lan_api);
@@ -733,24 +763,27 @@ fn prepare_mode(
         return Err("不能降级或重复更新；同版本仅用于修复".into());
     }
     let mut chosen = candidate.clone();
-    let primary = source_label(PRIMARY_SOURCE, &candidate.api);
-    let bytes = match download_candidate(&chosen) {
-        Ok(bytes) => bytes,
-        Err(error) if chosen.source == PRIMARY_SOURCE => {
-            let fallback = check_github_mode(
-                &settings.update_github_api,
-                env!("CARGO_PKG_VERSION"),
-                repair,
-            )?
-            .update
-            .ok_or_else(|| format!("{primary} 下载失败：{error}；GitHub 没有可用新版"))?;
-            if version(&fallback.version)? < version(&chosen.version)? {
-                return Err(format!("{primary} 下载失败：{error}；GitHub 版本低于待更新版本"));
+    let primary = source_label(PRIMARY_SOURCE, &settings.update_lan_api);
+    let bytes = match &candidate.mirrors {
+        Some(mirrors) => mirrors.download(candidate, settings)?,
+        None => match download_candidate(&chosen) {
+            Ok(bytes) => bytes,
+            Err(error) if chosen.source == PRIMARY_SOURCE => {
+                let fallback = check_github_mode(
+                    &settings.update_github_api,
+                    env!("CARGO_PKG_VERSION"),
+                    repair,
+                )?
+                .update
+                .ok_or_else(|| format!("{primary} 下载失败：{error}；GitHub 没有可用新版"))?;
+                if version(&fallback.version)? < version(&chosen.version)? {
+                    return Err(format!("{primary} 下载失败：{error}；GitHub 版本低于待更新版本"));
+                }
+                chosen = fallback;
+                download_candidate(&chosen)?
             }
-            chosen = fallback;
-            download_candidate(&chosen)?
-        }
-        Err(error) => return Err(error),
+            Err(error) => return Err(error),
+        },
     };
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let target = exe
@@ -1499,7 +1532,7 @@ mod tests {
             update_github_api: github,
             ..Default::default()
         };
-        let result = check(&settings, "0.1.9").unwrap();
+        let result = check_mode(&settings, "0.1.9", false).unwrap();
         assert_eq!(result.update.unwrap().source, "GitHub");
         assert!(result.message.contains("不可用"));
         // The message names the configured primary host, not a fixed word.
@@ -1519,18 +1552,18 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(
-            check(&settings, "0.1.9").unwrap().update.unwrap().source,
+            check_mode(&settings, "0.1.9", false).unwrap().update.unwrap().source,
             PRIMARY_SOURCE
         );
         lan_thread.join().unwrap();
         assert!(
-            check(
+            check_mode(
                 &Settings {
                     update_lan_api: "http://127.0.0.1:1/".into(),
                     update_github_api: "http://127.0.0.1:1/".into(),
                     ..Default::default()
                 },
-                "0.1.9"
+                "0.1.9", false
             )
             .is_err()
         );

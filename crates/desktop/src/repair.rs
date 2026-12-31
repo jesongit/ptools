@@ -44,7 +44,7 @@ pub fn mark_attempt(paths: &Paths, issues: Vec<String>) -> Result<()> {
     )
 }
 pub fn prepare(paths: &Paths, settings: &Settings) -> Result<crate::updater::Prepared> {
-    let check = crate::updater::check_repair(settings, env!("CARGO_PKG_VERSION"))?;
+    let check = crate::updater::check(settings, paths, true)?;
     let candidate = check
         .update
         .ok_or("更新源没有同版本或更高版本的完整包，稍后自动重试")?;

@@ -355,8 +355,7 @@ pub fn run(
         let (tx, rx) = mpsc::channel();
         let (ipc_tx, ipc_rx) = mpsc::channel();
         let background = CreateSolidBrush(theme::BACKGROUND);
-        let primary_update_label =
-            crate::updater::source_label(crate::updater::PRIMARY_SOURCE, &settings.update_lan_api);
+        let update_message = crate::updater::source_summary(&settings);
         let mut app = Box::new(State {
             webview: None,
             web_ready: false,
@@ -386,7 +385,7 @@ pub fn run(
             repair_last_try: 0,
             repair_last_probe: now(),
             repair_required: false,
-            update_message: format!("{primary_update_label} 优先，连接失败时使用 GitHub"),
+            update_message,
             dialog: false,
             hotkey_ok: false,
             panel: None,
@@ -2583,17 +2582,14 @@ unsafe fn start_update_check(hwnd: HWND, manual: bool) {
         return;
     }
     (*s).update_message = format!(
-        "正在检查：{} 优先，GitHub 备用…",
-        crate::updater::source_label(
-            crate::updater::PRIMARY_SOURCE,
-            &(*s).settings.update_lan_api,
-        )
+        "正在检查：{}…", crate::updater::source_summary(&(*s).settings)
     );
     let settings = (*s).settings.clone();
+    let paths = (*s).paths.clone();
     let tx = (*s).tx.clone();
     let window = hwnd as usize;
     std::thread::spawn(move || {
-        let result = crate::updater::check(&settings, env!("CARGO_PKG_VERSION"));
+        let result = crate::updater::check(&settings, &paths, false);
         let _ = tx.send(Event::UpdateChecked(result));
         PostMessageW(window as HWND, WM_WORK, 0, 0);
     });

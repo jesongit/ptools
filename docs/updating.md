@@ -6,7 +6,7 @@
 
 首次部署、数据迁移或更新故障修复可用 `scripts/install-run.ps1`；后续版本固定按“开发 → 验证与打包 → 发布 → run 内更新 → run 实测”交付，不能直接复制构建文件代替更新器。迁移脚本会复制数据并验证 SHA256，保留原目录，改写已开启的开机启动项。
 
-启动时以及运行期间每 24 小时后台检查正式版本。默认先访问公开 Forgejo `https://git.posase.net`（与内网地址是同一实例，经反向代理对外提供，无需令牌）；网络、授权、Release 格式或附件不完整时回退 GitHub。GitHub 连接/读取失败时，通过 `https://gh.pid.im/https://github.com/jesongit/ptools/` 中转最新版 `SHA256SUMS.txt` 识别版本；对应完整包和校验清单均固定到该正式版本下载。GitHub API 不经过该代理。GitHub 附件直连下载失败也会重试代理。只接受更高版本，忽略草稿和预发布，不降级。首选源可用但没有更高版本时，以首选源结果为准。
+启动时以及运行期间每 24 小时后台检查正式版本。自 0.3.23 起，默认先检查 [Distributor 的 ptools 目录](https://cdn.pid.im/#projects/ptools)，优先从腾讯云和 Cloudflare R2 下载完整包。分发不可用时依次尝试 Forgejo、GitHub 和原 GitHub 附件代理。手动指定任一 Release API 后沿用自定义源配置。普通更新只接受更高版本，忽略草稿和预发布。
 
 搜索“更新”，或打开菜单、设置、托盘菜单，选择“检查更新”。有新版时入口变成“更新到 x.y.z”；确认一次后下载、验证 SHA256 和程序版本，再关闭截图、贴图和主程序，原地替换完整包并重新启动。设置里可以关闭后台自动检查，手动检查仍可使用。失败时保留当前程序；替换失败会恢复已备份的文件。错误写入数据目录 `last-update.txt`。
 
@@ -40,7 +40,13 @@
 - 第三方同 ID 包目前不能直接覆盖安装，这是现有安装器的明确限制，不把“先卸载再装”描述成无缝更新。
 
 
-## 首选更新源与认证
+## 分发节点和备用更新源
+
+客户端从 `cdn.pid.im`、`cdn.posase.net`、`r2.pid.im` 读取 v2 目录，用内置 Ed25519 公钥验证签名，并选择修订号最高的有效目录。数据目录中的 `distributor-v2.json` 记录已接受的目录和项目修订号及摘要，拒绝回退及同一修订的内容冲突。签名公钥更换前需要先通过原有渠道发布带新公钥的客户端。
+
+更新和自动修复共用下载逻辑。客户端按签名目录验证 ptools 发布清单和文件索引，核对节点绑定及就绪版本，从腾讯云、R2 依次尝试下载。完整包和 `SHA256SUMS.txt` 都必须匹配索引中的大小和 SHA256，并且校验清单必须匹配 ZIP。已选定分发包后，备用源也必须提供相同版本和摘要。分发请求不携带 Forgejo 令牌。安装前继续校验解压路径及程序版本。
+
+## Forgejo 与 GitHub 认证
 
 默认 API：`https://git.posase.net/api/v1/repos/posase/ptools/releases/latest`。它是内网 Forgejo `http://192.168.31.10:13000` 的公网入口（反向代理），内网用户与外网用户共用同一套 Release。该实例的 Forgejo `ROOT_URL` 指向内网地址，因此 API 返回的附件链接会写成 `http://192.168.31.10:13000/...`；更新客户端会把首选源的附件地址钉到 API 所在的 origin（只保留路径与查询），外网用户也能从 `https://git.posase.net/posase/ptools/releases/download/...` 下载同一文件并做 SHA256 校验。GitHub 附件地址（`github.com` 与 `api.github.com` 不同源）不做这种改写。
 
@@ -66,7 +72,9 @@ Git 推送只同步提交和标签，Release 说明与附件属于平台数据�
 
 脚本先检查所选远端的标签和 API 凭据，再向各端上传同一份完整包、两个插件包和校验清单。所有目标的附件都下载并通过 SHA256 校验后，脚本才依次将草稿转为正式版。两端发布请求相互独立，若中途失败，修复问题后使用原始成品重试。脚本复用已有附件，遇到哈希不符时停止，不覆盖文件。
 
-代理只用于公开 GitHub Release 附件，不代理首选源或任意自定义地址，不携带首选源令牌。首选源有效且没有更高版本时停止；GitHub 有效且没有更高版本时也停止，不为寻找较旧版本继续请求代理。代理返回的清单仍需唯一正式版本完整包，下载后继续执行 SHA256、包路径、身份和版本校验。
+GitHub 正式版发布后，由 `jesongit/distributor` 的定时任务检查标签变化，生成 v2 快照。确认两端节点的 `/v2/ready/ptools.json` 与签名目录一致后，运行 `cargo test -p ptools --locked live_signed_download -- --ignored --nocapture` 验证实际下载。首次升级到支持分发的版本仍通过旧版 Release 检查流程完成。
+
+代理只用于公开 GitHub Release 附件，不代理首选源或任意自定义地址，不携带首选源令牌。GitHub API 访问失败时通过 `gh.pid.im` 获取最新校验清单，按正式版本固定完整包地址。附件直连下载失败时也会重试代理。
 
 `releases/latest/download/<附件名>` 的地址规则参考 [GitHub 官方说明](https://docs.github.com/en/repositories/releasing-projects-on-github/linking-to-releases)。仅有 ptools.exe 或官方程序文件不完整时会自动修复；用户主动卸载的随包插件不自动装回。
 

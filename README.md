@@ -2,7 +2,7 @@
 
 适用于 Windows 10/11 x64 的轻量工具箱：快速打开软件，截图标注、贴图对照、录制操作演示，还能随手计算和运行命令。
 
-[下载完整包](http://192.168.31.10:13000/posase/ptools/releases/latest) · [GitHub 下载](https://github.com/jesongit/ptools/releases/latest)
+[分发节点下载](https://cdn.pid.im/#projects/ptools) · [Forgejo 下载](https://git.posase.net/posase/ptools/releases/latest) · [GitHub 下载](https://github.com/jesongit/ptools/releases/latest)
 
 ## 快速开始
 
