@@ -58,13 +58,13 @@ Git 推送只同步提交和标签，Release 说明与附件属于平台数据�
 
 1. 更新工作区版本和说明，运行 `pwsh -File scripts/build.ps1 -OutputRoot dist/release-x.y.z`。
 2. 运行 `pwsh -File scripts/check-package.ps1 -DistributionRoot dist/release-x.y.z`，验证完整包。
-3. 提交改动，在该提交创建 `vx.y.z`，把提交和标签推送到需要发布的远端。
-4. 查看上传计划：`pwsh -File scripts/publish-release.ps1 -Source both -DistributionRoot dist/release-x.y.z -WhatIf`。
-5. 上传草稿：去掉 `-WhatIf`。检查无误后，再增加 `-Publish` 发布。也可以首次执行时直接加 `-Publish`。
+3. 提交改动，在该提交创建 `vx.y.z`，运行 `git push lan main refs/tags/vx.y.z` 和 `git push origin main refs/tags/vx.y.z`。
+4. 用 `pwsh -File scripts/publish-release.ps1 -DistributionRoot dist/release-x.y.z -NotesFile docs/releases/vx.y.z.md -WhatIf` 查看两端上传计划。
+5. 去掉 `-WhatIf` 上传草稿。检查无误后，再增加 `-Publish` 发布。也可以首次执行时直接加 `-Publish`。确认 Forgejo 和 GitHub 的最新正式版均为 `vx.y.z`。
 
-`-Source lan` 只发布内网，`github` 只发布 GitHub，`both` 发布两边。脚本上传校验文件里列出的完整包和插件包，以及校验文件本身；所有附件到齐后才把新草稿设为正式 Release。重复执行会验证已有附件的哈希，不静默覆盖不同内容。GitHub 使用 `GH_TOKEN`、`GITHUB_TOKEN` 或已登录的 `gh`，Forgejo 使用 `FORGEJO_TOKEN` 或 `PTOOLS_UPDATE_TOKEN`。不要将令牌写入脚本或命令行参数。
+默认 `-Source both` 同时面向 Forgejo 和 GitHub。单端补发可用 `-Source lan` 或 `-Source github`。GitHub 使用 `GH_TOKEN`、`GITHUB_TOKEN` 或已登录的 `gh`，Forgejo 使用 `FORGEJO_TOKEN`、`PTOOLS_UPDATE_TOKEN` 或上文的凭据文件。不要将令牌写入脚本或命令行参数。
 
-两个发布源需要分别上传相同的成品附件。推荐直接复用同一份构建输出，无需为 Forgejo 重新设计软件包格式。
+脚本先检查所选远端的标签和 API 凭据，再向各端上传同一份完整包、两个插件包和校验清单。所有目标的附件都下载并通过 SHA256 校验后，脚本才依次将草稿转为正式版。两端发布请求相互独立，若中途失败，修复问题后使用原始成品重试。脚本复用已有附件，遇到哈希不符时停止，不覆盖文件。
 
 代理只用于公开 GitHub Release 附件，不代理首选源或任意自定义地址，不携带首选源令牌。首选源有效且没有更高版本时停止；GitHub 有效且没有更高版本时也停止，不为寻找较旧版本继续请求代理。代理返回的清单仍需唯一正式版本完整包，下载后继续执行 SHA256、包路径、身份和版本校验。
 
