@@ -178,3 +178,9 @@ pwsh -STA -File ./scripts/verify-long-capture.ps1
 默认界面回归向测试窗口投递 `WM_HOTKEY`，同时单独检查系统热键注册与释放。可在普通桌面前台运行 `./scripts/verify.ps1 -RealKeyboard` 使用真实 `SendInput`；前台游戏、权限差异或输入钩子可能影响按键注入。普通快捷键使用系统 `RegisterHotKey`；Win 拖动截图由宿主的鼠标钩子识别，手势期间临时监听 Win / Esc。手势验收使用隔离窗口和数据目录，结束后恢复剪贴板、鼠标位置和前台窗口。
 
 截图与贴图工具栏使用单行主栏，完整保留标注工具和场景操作，马赛克、复制所选文字、翻译、二维码和设置都有直接按钮。长截图、精确尺寸和全屏仅在截图中显示；贴图另有复制图片和打开原文件，缩放、透明度与位置锁定留在贴图菜单。框选/移动、取色不显示颜色与粗细；标注时下方显示色板和可拖动滑条。滑条基础粗细为 1–32，数值显示当前工具的实际笔触范围或字号；调整只影响后续标注，并自动保存供下次使用。提示在鼠标旁悬浮，靠近屏幕边缘自动调整位置，拖动时收起。
+
+## 官方插件目录（0.4.0）
+
+保留严格的 plugin.json。独立的 plugins.json 含 schema（1）、revision、commit 和 plugins 数组。每条记录声明 id、name、description、keywords、version、min_host、可选 max_host、platform（windows-x64）、runtime、file、size、sha256、notes。兼容范围含两端。目录与插件程序分别版本化。相同 ID 和版本必须复用同一包，发布前校验文件索引、清单和宿主兼容范围。
+
+默认准备列表只有 applications 和 capture。其他插件需用户选装。本地安装不纳入自动下载。插件更新不得写入用户的 plugin-data 目录。详见 [更新与发布](updating.md)。

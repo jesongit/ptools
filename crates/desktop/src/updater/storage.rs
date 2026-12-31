@@ -153,10 +153,11 @@ pub(super) fn cleanup(target: &Path) {
         return;
     };
     // A damaged install still needs its backups for recovery.
-    if REQUIRED
-        .iter()
-        .any(|name| !fs::metadata(target.join(name)).is_ok_and(|m| m.is_file() && m.len() > 0))
-    {
+    let host = std::env::current_exe()
+        .ok()
+        .filter(|p| p.parent().and_then(|d| d.canonicalize().ok()).as_ref() == Some(&target))
+        .unwrap_or_else(|| target.join("ptools.exe"));
+    if !fs::metadata(host).is_ok_and(|m| m.is_file() && m.len() > 0) {
         return;
     }
     let Ok(root) = home(&target) else { return };
@@ -230,6 +231,8 @@ mod tests {
         fs::write(work.join("update-helper.exe"), b"fixture").unwrap();
         let plan = Plan {
             parent: 0,
+            executable: String::new(),
+            digest: String::new(),
             target: root.into(),
             data: root.join("data"),
             files: vec!["ptools.exe".into()],
@@ -243,6 +246,7 @@ mod tests {
     fn consolidates_owned_legacy_and_nested_work_but_preserves_unknown_data() {
         let _serial = TESTS.lock().unwrap();
         let root = fixture();
+        fs::remove_dir_all(root.join("plugins")).unwrap();
         let first = work(&root, ".ptools-update-1-1");
         std::thread::sleep(Duration::from_millis(20));
         let newest = work(&root, ".ptools/update-2-1");

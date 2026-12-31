@@ -1,4 +1,4 @@
-param([switch]$SkipTests, [string]$OutputRoot = '')
+param([string]$PluginPackages='', [switch]$SkipTests, [string]$OutputRoot = '')
 $ErrorActionPreference = 'Stop'
 $projectRoot = Split-Path -Parent $PSScriptRoot
 $distributionRoot = if ($OutputRoot) { [IO.Path]::GetFullPath($OutputRoot) } else { Join-Path $projectRoot 'dist' }
@@ -14,36 +14,34 @@ try {
     cargo build --workspace --release --locked
     if ($LASTEXITCODE -ne 0) { throw 'Build failed' }
     & (Join-Path $PSScriptRoot 'update-notices.ps1')
-    $packageRoot = Join-Path $distributionRoot 'ptools'
-    $pluginRoot = Join-Path $packageRoot 'plugins/applications'
-    New-Item -ItemType Directory -Force -Path $pluginRoot | Out-Null
+    $packageRoot = Join-Path $projectRoot ('artifacts/build-' + [guid]::NewGuid().ToString('N') + '/ptools')
+    New-Item -ItemType Directory -Force -Path $distributionRoot | Out-Null
+    New-Item -ItemType Directory -Force -Path $packageRoot | Out-Null
+    $lock=Get-Content -Raw -LiteralPath (Join-Path $projectRoot 'plugins/packages.json') | ConvertFrom-Json
+    $plugins=@()
+    foreach($id in 'applications','capture'){
+        $pin=$lock.$id
+        $name="$id-$($pin.version).ptplugin"
+        $inputDir=if($PluginPackages){$PluginPackages}else{Join-Path $projectRoot "dist/release-$($pin.release)"}
+        $original=Join-Path $inputDir $name
+        if(!(Test-Path -LiteralPath $original) -and !$PluginPackages){
+            $original=Join-Path (Split-Path -Parent $packageRoot) $name
+            Invoke-WebRequest -Uri "https://github.com/jesongit/ptools/releases/download/v$($pin.release)/$name" -OutFile $original
+        }
+        if((Get-FileHash -LiteralPath $original).Hash -ne $pin.sha256){throw "Wrong immutable plugin package: $name"}
+        $out=Join-Path $distributionRoot $name
+        if([IO.Path]::GetFullPath($original) -ne [IO.Path]::GetFullPath($out)){Copy-Item -LiteralPath $original -Destination $out -Force}
+        $dir=Join-Path $packageRoot "plugins/$id"
+        [IO.Compression.ZipFile]::ExtractToDirectory($out,$dir)
+        $m=Get-Content -LiteralPath (Join-Path $dir 'plugin.json') -Raw | ConvertFrom-Json
+        if($m.id -cne $id -or $m.version -ne $pin.version){throw "Wrong plugin identity: $name"}
+        $plugins+=$out
+    }
     Copy-Item -LiteralPath (Join-Path $projectRoot 'target/release/ptools.exe') -Destination $packageRoot -Force
-    Copy-Item -LiteralPath (Join-Path $projectRoot 'target/release/ptools-applications.exe') -Destination $pluginRoot -Force
-    Copy-Item -LiteralPath (Join-Path $projectRoot 'plugins/applications/plugin.json') -Destination $pluginRoot -Force
     Copy-Item -LiteralPath (Join-Path $projectRoot 'README.md') -Destination $packageRoot -Force
     Copy-Item -LiteralPath (Join-Path $projectRoot 'docs/plugin-development.md') -Destination $packageRoot -Force
     Copy-Item -LiteralPath (Join-Path $projectRoot 'LICENSE') -Destination $packageRoot -Force
     Copy-Item -LiteralPath (Join-Path $projectRoot 'THIRD_PARTY_NOTICES.txt') -Destination $packageRoot -Force
-    Copy-Item -LiteralPath (Join-Path $projectRoot 'THIRD_PARTY_NOTICES.txt') -Destination $pluginRoot -Force
-    $captureRoot=Join-Path $packageRoot 'plugins/capture'
-    New-Item -ItemType Directory -Force -Path $captureRoot | Out-Null
-    Copy-Item -LiteralPath (Join-Path $projectRoot 'target/release/ptools-capture.exe') -Destination $captureRoot -Force
-    Copy-Item -LiteralPath (Join-Path $projectRoot 'plugins/capture/plugin.json') -Destination $captureRoot -Force
-    Copy-Item -LiteralPath (Join-Path $projectRoot 'THIRD_PARTY_NOTICES.txt') -Destination $captureRoot -Force
-    $uninstallerRoot=Join-Path $packageRoot 'plugins/uninstaller'
-    # Remove the retired bundled plugin from older staging directories. Resolve
-    # the absolute target and verify the exact generated directory before deletion.
-    if(Test-Path -LiteralPath $uninstallerRoot) {
-        $resolvedPackageRoot=(Resolve-Path -LiteralPath $packageRoot).Path.TrimEnd([IO.Path]::DirectorySeparatorChar)
-        $resolvedUninstallerRoot=(Resolve-Path -LiteralPath $uninstallerRoot).Path
-        $expectedUninstallerRoot=[IO.Path]::GetFullPath((Join-Path $resolvedPackageRoot 'plugins/uninstaller'))
-        if(-not $resolvedUninstallerRoot.Equals($expectedUninstallerRoot,[StringComparison]::OrdinalIgnoreCase) -or -not $resolvedUninstallerRoot.StartsWith($resolvedPackageRoot + [IO.Path]::DirectorySeparatorChar,[StringComparison]::OrdinalIgnoreCase)) { throw 'Refusing to remove a directory outside the retired uninstaller package path' }
-        foreach($directory in @($packageRoot,(Join-Path $packageRoot 'plugins'),$resolvedUninstallerRoot)) {
-            $item=Get-Item -LiteralPath $directory
-            if(-not $item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'Refusing to remove through a linked or non-directory package path' }
-        }
-        Remove-Item -LiteralPath $resolvedUninstallerRoot -Recurse -Force
-    }
     Copy-Item -LiteralPath (Join-Path $projectRoot 'docs/native-tools.md') -Destination $packageRoot -Force
     Copy-Item -LiteralPath (Join-Path $projectRoot 'docs/windows-launcher.md') -Destination $packageRoot -Force
     Copy-Item -LiteralPath (Join-Path $projectRoot 'docs/quick-input.md') -Destination $packageRoot -Force
@@ -64,22 +62,11 @@ try {
     if(Test-Path -LiteralPath $verification) { $packageFiles+=(Join-Path $packageRoot 'verification.md') }
     $packageFiles+=(Join-Path $packageRoot 'updating.md')
     Compress-Archive -Path $packageFiles -DestinationPath $archive -Force
-    $pluginArchive = Join-Path $distributionRoot 'applications.zip'
-    Compress-Archive -Path (Join-Path $pluginRoot '*') -DestinationPath $pluginArchive -Force
-    $applicationsVersion=(Get-Content -LiteralPath (Join-Path $pluginRoot 'plugin.json') -Raw | ConvertFrom-Json).version
-    $applicationsPackage=Join-Path $distributionRoot "applications-$applicationsVersion.ptplugin"
-    Copy-Item -LiteralPath $pluginArchive -Destination $applicationsPackage -Force
-    $checksumFiles=@($archive, $applicationsPackage)
-    foreach($id in @('capture')) {
-        $nativeVersion=(Get-Content -LiteralPath (Join-Path $packageRoot "plugins/$id/plugin.json") -Raw | ConvertFrom-Json).version
-        $nativeArchive=Join-Path $distributionRoot "$id-$nativeVersion.zip"
-        Compress-Archive -Path (Join-Path $packageRoot "plugins/$id/*") -DestinationPath $nativeArchive -Force
-        $nativePlugin=Join-Path $distributionRoot "$id-$nativeVersion.ptplugin"
-        Copy-Item -LiteralPath $nativeArchive -Destination $nativePlugin -Force
-        $checksumFiles+=$nativePlugin
-    }
+    $single=Join-Path $distributionRoot 'ptools.exe'
+    Copy-Item -LiteralPath (Join-Path $packageRoot 'ptools.exe') -Destination $single -Force
+    $checksumFiles=@($archive,$single)+$plugins
     $checksums=$checksumFiles | ForEach-Object { '{0}  {1}' -f (Get-FileHash -LiteralPath $_ -Algorithm SHA256).Hash.ToLowerInvariant(), (Split-Path -Leaf $_) }
     $checksums | Set-Content -LiteralPath (Join-Path $distributionRoot 'SHA256SUMS.txt') -Encoding ascii
-    Write-Output "Ready: $packageRoot"
+    Write-Output "Ready: $distributionRoot"
     Get-Item -LiteralPath $archive | Select-Object FullName, Length
 } finally { Pop-Location }

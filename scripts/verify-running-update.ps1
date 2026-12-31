@@ -3,7 +3,8 @@ $ErrorActionPreference='Stop'
 if(-not $ExpectedVersion -or $ExpectedVersion -notmatch '^\d+\.\d+\.\d+$') { throw 'ExpectedVersion must be x.y.z' }
 if(-not $ApplyUpdate) { throw 'Pass -ApplyUpdate to explicitly exercise the running daily GUI updater' }
 $projectRoot=Split-Path -Parent $PSScriptRoot
-$dailyExe=Join-Path $projectRoot 'run/ptools.exe'
+$dailyExe='D:\Program Files\ptools\ptools.exe'
+$dailyData=Join-Path $env:APPDATA 'ptools'
 $reportRoot=Join-Path $projectRoot "artifacts/acceptance-v$ExpectedVersion"
 New-Item -ItemType Directory -Path $reportRoot -Force | Out-Null
 Add-Type -TypeDefinition @'
@@ -53,7 +54,7 @@ function Wait-For([scriptblock]$Condition,[string]$Name,[int]$TimeoutMs=30000) {
     throw "Timeout: $Name"
 }
 $running=@(Get-CimInstance Win32_Process -Filter "Name='ptools.exe'" | Where-Object ExecutablePath -eq $dailyExe)
-if($running.Count -ne 1) { throw 'Expected exactly one daily instance at run/ptools.exe' }
+if($running.Count -ne 1 -or !(Test-Path -LiteralPath "$dailyData/settings.json")) { throw 'Expected one installed daily instance and its settings' }
 $originalPid=[uint32]$running[0].ProcessId
 $hosts=@([DailyUpdateWin]::Windows($originalPid,'ptools.window.'))
 if($hosts.Count -ne 1) {throw 'Cannot uniquely identify the running launcher window'}
@@ -102,7 +103,7 @@ Invoke-LauncherButton (Find-UpdateButton "更新到 $ExpectedVersion")
 Wait-For { $script:dialogs=@([DailyUpdateWin]::Windows($originalPid,'#32770')); $dialogs.Count -eq 1 } 'update confirmation'
 $dialog=$dialogs[0]
 $text=[DailyUpdateWin]::Text([DailyUpdateWin]::GetDlgItem($dialog,65535))
-if($text -notlike "*更新到 $ExpectedVersion*" -or $text -notlike '*下载并校验完整软件包*') {throw 'Unexpected dialog; no confirmation was submitted'}
+if($text -notlike "*更新到 $ExpectedVersion*" -or $text -notmatch '下载并校验(完整软件包|主程序)') {throw 'Unexpected dialog; no confirmation was submitted'}
 [void][DailyUpdateWin]::PostMessage($dialog,0x111,[IntPtr](6),[IntPtr]::Zero)
 Wait-For {
     $script:after=@(Get-CimInstance Win32_Process -Filter "Name='ptools.exe'" | Where-Object { $_.ExecutablePath -eq $dailyExe -and $_.ProcessId -ne $originalPid })
@@ -113,6 +114,6 @@ $helpText=(& $dailyExe --help | Out-String)
 if($LASTEXITCODE -ne 0 -or $helpText -notmatch '(?m)^ptools\s+(\d+\.\d+\.\d+)(?:\s|$)') { throw 'Cannot read restarted executable version from --help' }
 $actualVersion=$Matches[1]
 if($actualVersion -ne $ExpectedVersion) { throw "Restarted executable version is $actualVersion, expected $ExpectedVersion" }
-$result=@{status='passed';expectedVersion=$ExpectedVersion;actualVersion=$actualVersion;originalPid=$originalPid;newPid=$after[0].ProcessId;path=$dailyExe;method='running WebView2 GUI uses UIAutomation ValuePattern and InvokePattern to search and check the published release, confirms the native download/checksum dialog, then restarts itself; version checked through --help';log=(Get-Content -LiteralPath (Join-Path $projectRoot 'run/data/last-update.txt') -Raw).Trim()}
+$result=@{status='passed';expectedVersion=$ExpectedVersion;actualVersion=$actualVersion;originalPid=$originalPid;newPid=$after[0].ProcessId;path=$dailyExe;method='running WebView2 GUI uses UIAutomation ValuePattern and InvokePattern to search and check the published release, confirms the native download/checksum dialog, then restarts itself; version checked through --help';log=(Get-Content -LiteralPath (Join-Path $dailyData 'last-update.txt') -Raw).Trim()}
 $result | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $reportRoot 'gui-update.json')
 $result | ConvertTo-Json

@@ -26,6 +26,8 @@ from pathlib import Path
 
 root = Path(__file__).resolve().parent.parent
 package = Path(sys.argv[1]).resolve()
+if not subprocess.check_output([str(package / "ptools.exe"), "--help"], timeout=10).startswith(b"ptools 0.3."):
+    raise SystemExit("Legacy 0.3.x test only. Use verify-distribution.ps1 for Distributor.")
 report = root / "artifacts" / ("public-update-" + datetime.now().strftime("%Y%m%d-%H%M%S"))
 app = report / "app"
 data = report / "data"

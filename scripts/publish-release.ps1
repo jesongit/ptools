@@ -7,6 +7,7 @@ param(
     [string]$LanRepository='posase/ptools',
     [string]$GithubRepository='jesongit/ptools',
     [string]$NotesFile='',
+    [string]$PluginRepoPath='',
     [switch]$Publish
 )
 $ErrorActionPreference='Stop'
@@ -17,6 +18,16 @@ if($LASTEXITCODE -ne 0) { throw 'Cannot read package version' }
 $version=($metadata.packages | Where-Object name -eq 'ptools').version
 $tag="v$version"
 $archive="ptools-$version-windows-x64.zip"
+if($PluginRepoPath){
+    if(!$PSBoundParameters.ContainsKey('LanRepository')){$LanRepository='posase/ptools-plugins'}
+    if(!$PSBoundParameters.ContainsKey('GithubRepository')){$GithubRepository='jesongit/ptools-plugins'}
+    $snapshot=Get-Content -LiteralPath (Join-Path $DistributionRoot 'plugins.json') -Raw | ConvertFrom-Json
+    if($snapshot.schema -ne 1 -or $snapshot.revision -notmatch '^\d+\.\d+\.\d+$'){throw 'Invalid plugin snapshot'}
+    $version=$snapshot.revision
+    $tag="v$version"
+    $archive='plugins.json'
+    $projectRoot=(Resolve-Path -LiteralPath $PluginRepoPath).Path
+}
 $checksums=Join-Path $DistributionRoot 'SHA256SUMS.txt'
 $files=[Collections.Generic.List[string]]::new()
 foreach($line in Get-Content -LiteralPath $checksums) {
@@ -28,13 +39,20 @@ foreach($line in Get-Content -LiteralPath $checksums) {
     $files.Add($name)
 }
 if(-not $files.Contains($archive)) { throw "Missing full application archive: $archive" }
+if($PluginRepoPath){
+    foreach($p in $snapshot.plugins){
+        if(!$files.Contains($p.file) -or (Get-FileHash -LiteralPath (Join-Path $DistributionRoot $p.file)).Hash -ne $p.sha256){throw "Missing or changed plugin: $($p.file)"}
+    }
+}else{
+if(!$files.Contains('ptools.exe')){throw 'Missing single EXE'}
 foreach($id in 'applications','capture') {
     $manifest=Get-Content -LiteralPath (Join-Path $projectRoot "plugins/$id/plugin.json") -Raw | ConvertFrom-Json
     $plugin="$id-$($manifest.version).ptplugin"
     if(-not $files.Contains($plugin)) { throw "Missing bundled plugin: $plugin" }
 }
+}
 $files.Add('SHA256SUMS.txt')
-$notes=if($NotesFile) { Get-Content -LiteralPath $NotesFile -Raw } else { "ptools $version Windows x64 complete package. Download $archive; source archives are not executable packages." }
+$notes=if($NotesFile) { Get-Content -LiteralPath $NotesFile -Raw } elseif($PluginRepoPath) { "ptools plugins $version" } else { "ptools $version Windows x64. Download ptools.exe or the offline package $archive." }
 $sources=@(if($Source -eq 'both') { 'lan','github' } else { $Source })
 $targets=@(foreach($provider in $sources) {
     $repository=if($provider -eq 'lan') { $LanRepository } else { $GithubRepository }

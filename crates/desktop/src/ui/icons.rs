@@ -37,17 +37,62 @@ fn cache() -> &'static Mutex<HashMap<String, Option<Vec<u8>>>> {
 }
 
 static GENERATION: AtomicU64 = AtomicU64::new(0);
+static INVALIDATIONS: AtomicU64 = AtomicU64::new(0);
+fn plugin_generations() -> &'static Mutex<HashMap<String, u64>> {
+    static VERSIONS: OnceLock<Mutex<HashMap<String, u64>>> = OnceLock::new();
+    VERSIONS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn normalized(path: &str) -> String {
+    path.trim_start_matches(r"\\?\")
+        .replace('/', "\\")
+        .to_ascii_lowercase()
+}
+
+pub fn refresh_plugin(dir: &std::path::Path) {
+    let dir = normalized(&dir.to_string_lossy());
+    let prefix = format!("{dir}\\");
+    let mut guard = cache().lock().unwrap_or_else(|e| e.into_inner());
+    guard.retain(|key, _| {
+        !key.lines()
+            .any(|part| normalized(part).starts_with(&prefix))
+    });
+    let stamp = INVALIDATIONS.fetch_add(1, Ordering::Relaxed) + 1;
+    plugin_generations()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .insert(dir, stamp);
+}
 
 /// Invalidate both native PNGs and WebView image URLs after an application rescan.
 pub fn refresh() {
     let mut guard = cache().lock().unwrap_or_else(|e| e.into_inner());
     guard.clear();
+    plugin_generations()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clear();
+    INVALIDATIONS.fetch_add(1, Ordering::Relaxed);
     GENERATION.fetch_add(1, Ordering::Relaxed);
 }
 
 pub fn icon_url(path: &str) -> String {
+    let versions = plugin_generations()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let stamp = if versions.is_empty() {
+        0
+    } else {
+        let path = normalized(path);
+        std::path::Path::new(&path)
+            .ancestors()
+            .skip(1)
+            .find_map(|parent| versions.get(parent.to_str()?).copied())
+            .unwrap_or(0)
+    };
+    drop(versions);
     format!(
-        "/icon?v={}&p={}",
+        "/icon?v={}-{stamp}&p={}",
         GENERATION.load(Ordering::Relaxed),
         percent_encode(path)
     )
@@ -299,7 +344,7 @@ pub fn file_icon_png(raw_path: &str) -> Option<Vec<u8>> {
         return None;
     }
     let icon_source = shortcut_target(&path).unwrap_or_else(|| path.clone());
-    let generation = GENERATION.load(Ordering::Relaxed);
+    let generation = INVALIDATIONS.load(Ordering::Relaxed);
     let cache_key = format!("{path}\n{icon_source}");
     {
         let guard = cache().lock().unwrap_or_else(|e| e.into_inner());
@@ -338,7 +383,7 @@ pub fn file_icon_png(raw_path: &str) -> Option<Vec<u8>> {
         guard.clear();
     }
     // A request started before refresh must not repopulate the new cache.
-    if generation == GENERATION.load(Ordering::Relaxed) {
+    if generation == INVALIDATIONS.load(Ordering::Relaxed) {
         guard.insert(cache_key, bytes.clone());
     }
     bytes
@@ -395,6 +440,12 @@ mod tests {
 
     #[test]
     fn refresh_changes_urls_and_clears_cached_failures() {
+        let app = r"C:\plugins\applications\app.exe";
+        let capture = r"C:\plugins\capture\tool.exe";
+        let before = (icon_url(app), icon_url(capture));
+        refresh_plugin(std::path::Path::new(r"C:\plugins\capture"));
+        assert_eq!(icon_url(app), before.0);
+        assert_ne!(icon_url(capture), before.1);
         let old_url = icon_url("missing.exe");
         cache().lock().unwrap().insert("test-missing".into(), None);
         refresh();

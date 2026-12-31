@@ -1,0 +1,12 @@
+{
+  "applications": {
+    "version": "0.1.8",
+    "release": "0.3.24",
+    "sha256": "2b414aa89ad4bce58aae6dd7eadb15813e623b4396e93e9bf405c589aba8d53b"
+  },
+  "capture": {
+    "version": "0.3.17",
+    "release": "0.3.24",
+    "sha256": "8e0d37bbfbf1c6028885ea59dfc31f274cf7cf506ff0485461cd8a5daac9c6c6"
+  }
+}

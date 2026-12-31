@@ -30,7 +30,10 @@ impl Session {
 }
 
 #[derive(Default)]
-pub struct Sessions(HashMap<String, Session>);
+pub struct Sessions {
+    workers: HashMap<String, Session>,
+    pub(crate) switching: Option<String>,
+}
 
 impl Sessions {
     pub fn has_open_windows(&self) -> bool {
@@ -68,7 +71,7 @@ impl Sessions {
                 1
             }
         }
-        self.0.values().any(|session| {
+        self.workers.values().any(|session| {
             let mut probe = Probe {
                 pid: session.child.id(),
                 open: 0,
@@ -111,7 +114,16 @@ impl Sessions {
         action: &str,
         item_id: &str,
     ) -> Result<()> {
-        self.send(paths, settings, id, action, None, Some(item_id), None, "invoke")
+        self.send(
+            paths,
+            settings,
+            id,
+            action,
+            None,
+            Some(item_id),
+            None,
+            "invoke",
+        )
     }
 
     pub fn invoke_items(
@@ -122,11 +134,20 @@ impl Sessions {
         action: &str,
         item_ids: &[String],
     ) -> Result<()> {
-        self.send(paths, settings, id, action, None, None, Some(item_ids), "invoke")
+        self.send(
+            paths,
+            settings,
+            id,
+            action,
+            None,
+            None,
+            Some(item_ids),
+            "invoke",
+        )
     }
 
     pub fn prepare_capture(&mut self, paths: &Paths, settings: &Settings) -> Result<()> {
-        if let Some(session) = self.0.get_mut("capture")
+        if let Some(session) = self.workers.get_mut("capture")
             && session
                 .child
                 .try_wait()
@@ -135,7 +156,9 @@ impl Sessions {
         {
             return Ok(());
         }
-        self.send(paths, settings, "capture", "capture", None, None, None, "prepare")
+        self.send(
+            paths, settings, "capture", "capture", None, None, None, "prepare",
+        )
     }
 
     fn send(
@@ -149,6 +172,15 @@ impl Sessions {
         item_ids: Option<&[String]>,
         operation: &str,
     ) -> Result<()> {
+        if self.switching.as_deref() == Some(id)
+            || self
+                .workers
+                .get(id)
+                .is_some_and(|s| s.child.stdin.is_none())
+                && !self.finished(id)
+        {
+            return Err("插件正在切换版本，请稍后重试".into());
+        }
         if settings.disabled_plugins.contains(id) {
             return Err("插件已停用".into());
         }
@@ -167,16 +199,16 @@ impl Sessions {
         let mut bytes = serde_json::to_vec(&request).map_err(|e| e.to_string())?;
         bytes.push(b'\n');
         for attempt in 0..2 {
-            if let Some(session) = self.0.get_mut(id)
+            if let Some(session) = self.workers.get_mut(id)
                 && session
                     .child
                     .try_wait()
                     .map_err(|e| e.to_string())?
                     .is_some()
             {
-                self.0.remove(id);
+                self.workers.remove(id);
             }
-            if !self.0.contains_key(id) {
+            if !self.workers.contains_key(id) {
                 use std::os::windows::process::CommandExt;
                 let mut child = Command::new(&exe)
                     .arg("--interactive")
@@ -200,7 +232,8 @@ impl Sessions {
                         child.id(),
                     );
                 }
-                self.0.insert(id.to_owned(), Session { child, _job: job });
+                self.workers
+                    .insert(id.to_owned(), Session { child, _job: job });
                 if id == "capture" && operation == "invoke" {
                     let mut prepare = serde_json::to_vec(&serde_json::json!({
                         "protocol_version":2,"operation":"prepare","action":"capture",
@@ -209,7 +242,7 @@ impl Sessions {
                     .map_err(|e| e.to_string())?;
                     prepare.push(b'\n');
                     if let Err(error) = self
-                        .0
+                        .workers
                         .get_mut(id)
                         .unwrap()
                         .child
@@ -231,12 +264,12 @@ impl Sessions {
                 // Renew it for each real action dispatched to the resident worker.
                 unsafe {
                     windows_sys::Win32::UI::WindowsAndMessaging::AllowSetForegroundWindow(
-                        self.0.get(id).unwrap().child.id(),
+                        self.workers.get(id).unwrap().child.id(),
                     );
                 }
             }
             let result = self
-                .0
+                .workers
                 .get_mut(id)
                 .unwrap()
                 .child
@@ -257,8 +290,29 @@ impl Sessions {
         unreachable!()
     }
 
+    // An automatic update may request a graceful exit but must never kill
+    // a recorder or a worker that is still flushing data.
+    fn finished(&mut self, id: &str) -> bool {
+        self.workers
+            .get_mut(id)
+            .is_none_or(|s| matches!(s.child.try_wait(), Ok(Some(_))))
+    }
+    pub fn release_idle(&mut self, id: &str) -> bool {
+        if self.has_open_windows() {
+            return false;
+        }
+        let Some(session) = self.workers.get_mut(id) else {
+            return true;
+        };
+        session.child.stdin.take();
+        if !self.finished(id) {
+            return false;
+        }
+        self.workers.remove(id);
+        true
+    }
     pub fn stop(&mut self, id: &str) {
-        if let Some(mut session) = self.0.remove(id) {
+        if let Some(mut session) = self.workers.remove(id) {
             session.shutdown();
         }
     }
@@ -266,7 +320,7 @@ impl Sessions {
 
 impl Drop for Sessions {
     fn drop(&mut self) {
-        for (_, mut session) in self.0.drain() {
+        for (_, mut session) in self.workers.drain() {
             session.shutdown();
         }
     }

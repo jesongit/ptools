@@ -1,5 +1,6 @@
 // Crisp 24x24 Lucide-style stroke SVG icon library for ptools uTools UI.
 const PATHS = {
+  grid: `<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>`,
   search: `<circle cx="11" cy="11" r="7.5"/><path d="m20 20-3.8-3.8"/>`,
   calc: `<rect x="4" y="2.5" width="16" height="19" rx="2.5"/><path d="M8 6.5h8"/><path d="M8 11.5h2"/><path d="M14 11.5h2"/><path d="M8 15.5h2"/><path d="M14 15.5h2"/><path d="M8 19h8"/>`,
   terminal: `<rect x="2.5" y="4" width="19" height="16" rx="2.5"/><path d="m7 9.5 3.5 3-3.5 3"/><path d="M13 15.5h4"/>`,

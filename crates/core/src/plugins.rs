@@ -165,13 +165,16 @@ pub fn load_plugin_manifest(directory: &Path) -> Result<Manifest> {
 pub fn load_plugin(directory: &Path) -> Result<Plugin> {
     let manifest = load_plugin_manifest(directory)?;
     if matches!(manifest.runtime, Runtime::Executable | Runtime::Interactive) {
-        plugin_file(
+        let entry = plugin_file(
             directory,
             manifest
                 .executable
                 .as_deref()
                 .ok_or("缺少 executable 字段")?,
         )?;
+        if fs::metadata(entry).map_err(|e| e.to_string())?.len() == 0 {
+            return Err("插件入口文件为空".into());
+        }
     }
     Ok(Plugin {
         manifest,
@@ -443,7 +446,13 @@ fn copy_directory(source: &Path, target: &Path, total: &mut u64, depth: usize) -
 
 pub fn install_plugin(source: &Path, root: &Path) -> Result<Manifest> {
     fs::create_dir_all(root).map_err(|e| e.to_string())?;
-    let stage = root.join(format!(".install-{}-{}", std::process::id(), now()));
+    static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let stage = root.join(format!(
+        ".install-{}-{}-{}",
+        std::process::id(),
+        now(),
+        SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+    ));
     if stage.exists() {
         return Err("安装暂存目录已存在，请重试".into());
     }
@@ -488,7 +497,7 @@ pub fn install_plugin(source: &Path, root: &Path) -> Result<Manifest> {
                     fs::create_dir_all(path).map_err(|e| e.to_string())?;
                 } else {
                     fs::create_dir_all(path.parent().unwrap()).map_err(|e| e.to_string())?;
-                    let mut out = fs::File::create(path).map_err(|e| e.to_string())?;
+                    let mut out = fs::File::create_new(path).map_err(|e| e.to_string())?;
                     std::io::copy(&mut entry, &mut out).map_err(|e| e.to_string())?;
                 }
             }

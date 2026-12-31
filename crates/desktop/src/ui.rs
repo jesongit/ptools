@@ -40,6 +40,7 @@ use windows_sys::Win32::{
     },
 };
 
+mod center;
 mod history;
 mod icons;
 mod webview;
@@ -182,9 +183,10 @@ struct Row {
 }
 
 enum Event {
+    Center(center::Change),
     ShellCommands(String, Vec<crate::app_shell::Kind>),
     ShellInvoked(Result<()>),
-    Refreshed(Cache, Vec<String>),
+    Refreshed(Cache, Vec<String>, Option<String>),
     Installed(Result<Manifest>),
     Uninstalled(String, Result<()>),
     CommandFinished(u64, Result<crate::command::CommandResult>),
@@ -214,6 +216,7 @@ struct HistoryPanel {
 }
 
 struct State {
+    center: center::Center,
     webview: Option<webview::LauncherWebView>,
     web_ready: bool,
     ipc_tx: Sender<String>,
@@ -234,6 +237,7 @@ struct State {
     busy: bool,
     update_busy: bool,
     update_candidate: Option<crate::updater::Candidate>,
+    host_pending: Option<crate::updater::Prepared>,
     repair_prepared: Option<crate::updater::Prepared>,
     repair_last_try: u64,
     repair_last_probe: u64,
@@ -328,7 +332,7 @@ pub fn run(
             let mut pid = 0;
             GetWindowThreadProcessId(existing, &mut pid);
             AllowSetForegroundWindow(pid);
-            PostMessageW(existing, WM_SHOW, 0, 0);
+            PostMessageW(existing, WM_SHOW, usize::from(std::env::args().any(|a|a=="--plugin-center")), 0);
             return Ok(());
         }
         let mutex_name = wide(&format!("Local\\{}", instance_name(&paths)));
@@ -357,6 +361,7 @@ pub fn run(
         let background = CreateSolidBrush(theme::BACKGROUND);
         let update_message = crate::updater::source_summary(&settings);
         let mut app = Box::new(State {
+            center: center::Center::load(&paths),
             webview: None,
             web_ready: false,
             ipc_tx,
@@ -381,6 +386,7 @@ pub fn run(
             busy: false,
             update_busy: false,
             update_candidate: None,
+            host_pending: None,
             repair_prepared: None,
             repair_last_try: 0,
             repair_last_probe: now(),
@@ -487,11 +493,15 @@ pub fn run(
         setup_tray(hwnd);
         sync_plugin_hotkeys(hwnd);
         rebuild(hwnd);
-        if !hidden {
+        if std::env::args().any(|arg| arg == "--plugin-center") {
+            navigate(hwnd, Page::Plugins);
+            show(hwnd);
+        } else if !hidden {
             show(hwnd);
         }
         start_refresh(hwnd);
         if !smoke {
+            center::check(hwnd,false);
             start_update_check(hwnd, false);
             SetTimer(hwnd, TIMER_UPDATE, 24 * 60 * 60 * 1000, None);
             SetTimer(hwnd, TIMER_REPAIR, 2000, None);
@@ -554,11 +564,54 @@ unsafe fn register_command_hotkey(hwnd: HWND) {
 }
 
 unsafe fn sync_plugin_hotkeys(hwnd: HWND) {
+    sync_hotkeys_for(hwnd, None);
+}
+
+unsafe fn sync_hotkeys_for(hwnd: HWND, changed: Option<&str>) {
     let s = state(hwnd);
-    for (id, _) in (*s).plugin_hotkeys.drain() {
-        UnregisterHotKey(hwnd, id);
+    let mut plugins = match changed {
+        Some(id) => load_plugin(&(*s).paths.plugins.join(id)).ok()
+            .filter(|p| p.manifest.id == id).into_iter().collect(),
+        None => discover_plugins(&(*s).paths.plugins).0,
+    };
+    // An existing binding keeps priority over a newly installed default.
+    plugins.sort_by_key(|p| !(*s).plugin_hotkeys.values().any(|(id,_)| *id==p.manifest.id));
+    (*s).plugin_hotkeys.retain(|id, (owner, _)| {
+        if changed.is_some_and(|plugin| plugin != owner) { return true; }
+        UnregisterHotKey(hwnd, *id);
+        false
+    });
+    if changed.is_none_or(|id| id == "capture") {
+        sync_capture(hwnd, &plugins);
     }
-    let (plugins, _) = discover_plugins(&(*s).paths.plugins);
+    let mut id = 1000;
+    for plugin in plugins {
+        let name = &plugin.manifest.id;
+        if (*s).settings.disabled_plugins.contains(name) {
+            continue;
+        }
+        for action in &plugin.manifest.actions {
+            if action_is_internal(&action.id) { continue; }
+            let key = format!("{name}:{}", action.id);
+            let value = (*s).settings.plugin_hotkeys.get(&key).map(String::as_str)
+                .or(action.hotkey.as_deref());
+            if let Some(value) = value.filter(|s| !s.is_empty())
+                && let Some((mods, vk)) = crate::interactive::hotkey(value)
+            {
+                while (*s).plugin_hotkeys.contains_key(&id) { id += 1; }
+                if RegisterHotKey(hwnd, id, mods, vk) != 0 {
+                    (*s).plugin_hotkeys.insert(id, (name.clone(), action.id.clone()));
+                } else {
+                    (*s).status = format!("{} 的快捷键 {value} 被占用，可在快捷键管理中更换", action.title);
+                }
+                id += 1;
+            }
+        }
+    }
+}
+
+unsafe fn sync_capture(hwnd: HWND, plugins: &[Plugin]) {
+    let s = state(hwnd);
     if plugins.iter().any(|plugin| plugin.manifest.id == "capture")
         && let Err(error) =
             ptools_core::capture_keys::CaptureKeys::from_overrides(&(*s).settings.plugin_hotkeys)
@@ -571,7 +624,7 @@ unsafe fn sync_plugin_hotkeys(hwnd: HWND) {
             && !(*s).settings.disabled_plugins.contains("capture")
             && interactive_executable(plugin, "capture").is_ok()
     });
-    if capture_enabled {
+    if capture_enabled && (*s).sessions.switching.as_deref()!=Some("capture") {
         let _ = (*s).sessions.prepare_capture(&(*s).paths, &(*s).settings);
     } else {
         (*s).sessions.stop("capture");
@@ -588,36 +641,6 @@ unsafe fn sync_plugin_hotkeys(hwnd: HWND) {
         match crate::gesture::Gesture::start(hwnd) {
             Ok(gesture) => (*s).gesture = Some(gesture),
             Err(error) => (*s).status = error,
-        }
-    }
-    let mut id = 1000;
-    for plugin in plugins {
-        if (*s).settings.disabled_plugins.contains(&plugin.manifest.id) {
-            continue;
-        }
-        for action in &plugin.manifest.actions {
-            if action_is_internal(&action.id) {
-                continue;
-            }
-            let key = format!("{}:{}", plugin.manifest.id, action.id);
-            let value = (*s)
-                .settings
-                .plugin_hotkeys
-                .get(&key)
-                .map(String::as_str)
-                .or(action.hotkey.as_deref());
-            if let Some(value) = value.filter(|s| !s.is_empty()) {
-                if let Some((mods, vk)) = crate::interactive::hotkey(value) {
-                    if RegisterHotKey(hwnd, id, mods, vk) != 0 {
-                        (*s).plugin_hotkeys
-                            .insert(id, (plugin.manifest.id.clone(), action.id.clone()));
-                    } else {
-                        (*s).status =
-                            format!("{} 的快捷键 {value} 被占用；仍可通过搜索打开", action.title);
-                    }
-                }
-                id += 1;
-            }
         }
     }
 }
@@ -1120,12 +1143,13 @@ unsafe fn push_state(hwnd: HWND) {
     };
     let placeholder = match &(*s).page {
         Page::Home => match (*s).input.mode {
+            InputMode::Search if center::preparing(s) => "正在准备应用搜索…  ·  = 计算，> 运行命令",
             InputMode::Search => "Hi, ptools  ·  搜索应用，= 计算，> 运行命令",
             InputMode::Calculator => "输入算式，如 (18 + 2) * 3 或 sqrt(144)",
             InputMode::Terminal => "输入 PowerShell 命令，如 Get-Date",
         },
         Page::Menu => "搜索通用设置与系统操作…",
-        Page::Plugins => "搜索已安装插件…",
+        Page::Plugins => "搜索插件名称或功能…",
         Page::Plugin(_) => "搜索此插件的动作或快捷键…",
         Page::Settings => "搜索全局或插件快捷键…",
         Page::History => "搜索历史时间、来源或 OCR 文字…",
@@ -1137,7 +1161,7 @@ unsafe fn push_state(hwnd: HWND) {
             InputMode::Terminal => json!({ "icon": "terminal", "label": "终端" }),
         },
         Page::Menu => json!({ "icon": "settings", "label": "通用设置" }),
-        Page::Plugins => json!({ "icon": "plugins", "label": "插件管理" }),
+        Page::Plugins => json!({ "icon": "plugins", "label": "插件中心" }),
         Page::Settings => json!({ "icon": "keyboard", "label": "快捷键" }),
         Page::Plugin(id) => {
             let name = load_plugin(&(*s).paths.plugins.join(id))
@@ -1199,7 +1223,7 @@ unsafe fn push_state(hwnd: HWND) {
             let has_toggle = matches!(row.action, Action::ToggleUpdateCheck | Action::Autostart);
             let toggle_on = match row.action {
                 Action::ToggleUpdateCheck => (*s).settings.auto_update_check,
-                Action::Autostart => autostart_enabled(),
+                Action::Autostart => autostart_enabled(&(*s).paths),
                 _ => false,
             };
             json!({
@@ -1393,6 +1417,7 @@ unsafe fn push_state(hwnd: HWND) {
         "selected": (*s).selected,
         "status": (*s).status,
         "busy": (*s).busy,
+        "center":center::view(s),
         "recording": (*s).recording.is_some(),
         "calc": calc_json,
         "terminal": term_json,
@@ -1491,8 +1516,8 @@ unsafe fn rebuild(hwnd: HWND) {
             for (keywords, row) in [
                 ("更新 update gengxin gx 修复 repair xiufu xf", update_row(s)),
                 (
-                    "插件 plugins chajian cj",
-                    command("插件管理", "安装、启停与卸载本地插件", "管理", Action::Plugins),
+                    "插件中心 插件管理 plugins chajian cj",
+                    command("插件中心", "发现、安装和管理插件", "管理", Action::Plugins),
                 ),
                 (
                     "设置 settings shezhi sz 快捷键 hotkey",
@@ -1529,7 +1554,7 @@ unsafe fn rebuild(hwnd: HWND) {
                 command(
                     "自动检查更新",
                     if (*s).settings.auto_update_check {
-                        "已开启 · 启动时及每 24 小时检查，安装前由你确认"
+                        "启动后及每 24 小时检查，主程序更新需确认，官方插件按各自设置更新"
                     } else {
                         "已关闭 · 仅手动检查更新"
                     },
@@ -1542,12 +1567,12 @@ unsafe fn rebuild(hwnd: HWND) {
                 ),
                 command(
                     "开机自启动",
-                    if autostart_enabled() {
+                    if autostart_enabled(&(*s).paths) {
                         "已开启 · 仅当前用户，无需管理员权限"
                     } else {
                         "已关闭 · 登录 Windows 时不自动启动"
                     },
-                    if autostart_enabled() { "开启" } else { "关闭" },
+                    if autostart_enabled(&(*s).paths) { "开启" } else { "关闭" },
                     Action::Autostart,
                 ),
                 command(
@@ -2491,7 +2516,7 @@ unsafe fn start_refresh(hwnd: HWND) {
         if let Err(e) = write_json(&paths.root.join("last-refresh.json"), &errors) {
             errors.push(e);
         }
-        let _ = tx.send(Event::Refreshed(cache, errors));
+        let _ = tx.send(Event::Refreshed(cache, errors, None));
         PostMessageW(window as HWND, WM_WORK, 0, 0);
     });
 }
@@ -2652,6 +2677,14 @@ unsafe fn act(hwnd: HWND, action: Action) {
             if (*s).update_busy {
                 return;
             }
+            if !crate::updater::distributor::enabled(&(*s).settings){
+                if !alert(hwnd,"旧自定义更新源已暂停。是否改用官方 Distributor 检查主程序和插件？",true){return}
+                let old=(*s).settings.clone();
+                (*s).settings.update_lan_api=Settings::default().update_lan_api;
+                (*s).settings.update_github_api=Settings::default().update_github_api;
+                if !save_settings(hwnd){(*s).settings=old;return}
+            }
+            center::check(hwnd,true);
             if let Some(candidate) = (*s).update_candidate.clone() {
                 if (*s).busy || (*s).command_running {
                     alert(hwnd, "请等待当前任务完成后再更新。", false);
@@ -2660,7 +2693,7 @@ unsafe fn act(hwnd: HWND, action: Action) {
                 if !alert(
                     hwnd,
                     &format!(
-                        "更新到 {}？\n\n下载并校验完整软件包后，ptools 将关闭截图和贴图窗口并重新启动。配置和历史会保留。",
+                        "更新到 {}？\n\n下载并校验主程序后，ptools 将在工具空闲时重新启动。配置和历史会保留。",
                         candidate.version
                     ),
                     true,
@@ -2779,7 +2812,7 @@ unsafe fn act(hwnd: HWND, action: Action) {
             rebuild(hwnd);
         }
         Action::Autostart => {
-            if let Err(e) = set_autostart(!autostart_enabled(), &(*s).paths) {
+            if let Err(e) = set_autostart(!autostart_enabled(&(*s).paths), &(*s).paths) {
                 alert(hwnd, &e, false);
             }
             rebuild(hwnd);
@@ -2797,25 +2830,28 @@ unsafe fn act(hwnd: HWND, action: Action) {
                 alert(hwnd, "正在刷新或安装插件，请完成后重试。", false);
                 return;
             }
+            if (*s).sessions.has_open_windows(){alert(hwnd,"请先完成当前工具操作，再更改插件状态。",false);return}
             if !(*s).settings.disabled_plugins.remove(&id) {
                 (*s).sessions.stop(&id);
-                (*s).settings.disabled_plugins.insert(id);
+                (*s).settings.disabled_plugins.insert(id.clone());
             }
-            sync_plugin_hotkeys(hwnd);
+            sync_hotkeys_for(hwnd, Some(&id));
             save_settings(hwnd);
             (*s).index = build_index(&(*s).cache, &(*s).settings);
             rebuild(hwnd);
-            start_refresh(hwnd);
+            center::refresh_one(hwnd,id);
         }
         Action::Uninstall(id) => {
             if (*s).busy {
                 alert(hwnd, "正在刷新或安装插件，请完成后重试。", false);
                 return;
             }
+            if (*s).sessions.has_open_windows(){alert(hwnd,"请先完成当前工具操作，再卸载插件。",false);return}
             if !alert(hwnd, "卸载此插件并移除它提供的全部搜索入口？", true) {
                 return;
             }
             (*s).busy = true;
+            center::cancel(s,&id);
             (*s).sessions.stop(&id);
             (*s).status = "正在卸载插件…".into();
             push_state(hwnd);
@@ -2834,7 +2870,7 @@ unsafe fn act(hwnd: HWND, action: Action) {
     }
 }
 
-unsafe fn autostart_enabled() -> bool {
+unsafe fn autostart_enabled(paths: &Paths) -> bool {
     let mut key = null_mut();
     if RegOpenKeyExW(
         HKEY_CURRENT_USER,
@@ -2846,16 +2882,24 @@ unsafe fn autostart_enabled() -> bool {
     {
         return false;
     }
+    let mut buffer = vec![0u16; 32768];
+    let mut size = (buffer.len() * 2) as u32;
+    let mut kind = 0;
     let result = RegQueryValueExW(
         key,
         wide("ptools").as_ptr(),
         null(),
-        null_mut(),
-        null_mut(),
-        null_mut(),
+        &mut kind,
+        buffer.as_mut_ptr().cast(),
+        &mut size,
     );
     RegCloseKey(key);
-    result == 0
+    if result != 0 || kind != REG_SZ { return false; }
+    let Ok(exe) = std::env::current_exe() else {return false};
+    let value = String::from_utf16_lossy(&buffer[..size as usize / 2]);
+    value.trim_end_matches('\0').eq_ignore_ascii_case(&format!(
+        "\"{}\" --hidden --data-dir \"{}\"",exe.display(),paths.root.display()
+    ))
 }
 
 unsafe fn set_autostart(enable: bool, paths: &Paths) -> Result<()> {
@@ -2911,6 +2955,7 @@ unsafe fn handle_ipc(hwnd: HWND) {
         match kind {
             "ready" => {
                 (*s).web_ready = true;
+                crate::updater::confirm_startup(&(*s).paths);
                 push_state(hwnd);
                 if IsWindowVisible(hwnd) != 0
                     && let Some(wv) = &(*s).webview
@@ -3037,6 +3082,7 @@ unsafe fn handle_ipc(hwnd: HWND) {
                     navigate(hwnd, Page::Plugin(id.into()));
                 }
             }
+            "center"=>center::request(hwnd,&msg),
             "installPlugin" => install_plugin(hwnd),
             "pluginToggle" => {
                 if let Some(id) = plugin_id(hwnd) {
@@ -3193,11 +3239,12 @@ unsafe fn handle_events(hwnd: HWND) {
     for event in events {
         if matches!(
             &event,
-            Event::Refreshed(_, _) | Event::Installed(_) | Event::Uninstalled(_, _)
+            Event::Refreshed(..) | Event::Installed(_) | Event::Uninstalled(_, _)
         ) {
             (*s).busy = false;
         }
         match event {
+            Event::Center(change)=>center::event(hwnd,change),
             Event::ShellCommands(id, commands) => {
                 (*s).shell_pending.remove(&id);
                 (*s).shell_actions.insert(id.clone(), commands);
@@ -3257,6 +3304,14 @@ unsafe fn handle_events(hwnd: HWND) {
                 rebuild(hwnd);
             }
             Event::UpdatePrepared(result) => {
+                if (*s).busy || (*s).dialog || (*s).command_running || (*s).sessions.has_open_windows() {
+                    if let Ok(prepared) = result {
+                        (*s).host_pending = Some(prepared);
+                        (*s).update_message = "主程序已校验，等待工具和任务结束".into();
+                        rebuild(hwnd);
+                        continue;
+                    }
+                }
                 let result = result.and_then(|prepared| prepared.launch());
                 match result {
                     Ok(()) => {
@@ -3280,8 +3335,12 @@ unsafe fn handle_events(hwnd: HWND) {
                     rebuild(hwnd);
                 }
             }
-            Event::Refreshed(cache, errors) => {
-                icons::refresh();
+            Event::Refreshed(cache, errors, changed) => {
+                if let Some(id) = &changed {
+                    icons::refresh_plugin(&(*s).paths.plugins.join(id));
+                } else {
+                    icons::refresh();
+                }
                 (*s).cache = cache;
                 (*s).index = build_index(&(*s).cache, &(*s).settings);
                 (*s).status = if !(*s).hotkey_ok {
@@ -3295,16 +3354,15 @@ unsafe fn handle_events(hwnd: HWND) {
                         errors.len()
                     )
                 };
+                sync_hotkeys_for(hwnd, changed.as_deref());
                 rebuild(hwnd);
-                sync_plugin_hotkeys(hwnd);
             }
             Event::Installed(result) => match result {
                 Ok(manifest) => {
                     (*s).settings.disabled_plugins.remove(&manifest.id);
                     save_settings(hwnd);
-                    sync_plugin_hotkeys(hwnd);
                     navigate(hwnd, Page::Plugins);
-                    start_refresh(hwnd);
+                    center::refresh_one(hwnd,manifest.id);
                 }
                 Err(e) => {
                     (*s).status = "安装失败".into();
@@ -3323,7 +3381,8 @@ unsafe fn handle_events(hwnd: HWND) {
                         alert(hwnd, &e, false);
                     }
                     save_settings(hwnd);
-                    sync_plugin_hotkeys(hwnd);
+                    sync_hotkeys_for(hwnd, Some(&id));
+                    icons::refresh_plugin(&(*s).paths.plugins.join(&id));
                     (*s).index = build_index(&(*s).cache, &(*s).settings);
                     (*s).status = "插件已卸载".into();
                     navigate(hwnd, Page::Plugins);
@@ -3355,7 +3414,7 @@ unsafe fn tray_menu(hwnd: HWND) {
         2,
         "开机自启动",
         "refresh",
-        autostart_enabled(),
+        autostart_enabled(&(*s).paths),
         true,
         false,
         dpi,
@@ -3535,7 +3594,7 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM
             return 0;
         }
         WM_SHOW => {
-            navigate(hwnd, Page::Home);
+            navigate(hwnd, if w == 1 { Page::Plugins } else { Page::Home });
             show(hwnd);
             return 0;
         }
@@ -3654,6 +3713,15 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM
             return 0;
         }
         WM_TIMER if w == TIMER_REPAIR => {
+            if (*s).host_pending.is_some() {
+                if !(*s).busy && !(*s).dialog && !(*s).command_running && !(*s).sessions.has_open_windows()
+                    && let Some(prepared) = (*s).host_pending.take() {
+                    let _ = (*s).tx.send(Event::UpdatePrepared(Ok(prepared)));
+                    PostMessageW(hwnd, WM_WORK, 0, 0);
+                }
+                return 0;
+            }
+            center::tick(hwnd);
             if (*s).repair_prepared.is_some() {
                 finish_repair(hwnd);
             } else if !(*s).update_busy
@@ -3682,6 +3750,7 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM
             return 0;
         }
         WM_TIMER if w == TIMER_UPDATE => {
+            center::check(hwnd,false);
             start_update_check(hwnd, false);
             return 0;
         }

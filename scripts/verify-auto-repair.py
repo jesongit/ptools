@@ -195,6 +195,8 @@ class Release(http.server.BaseHTTPRequestHandler):
         pass
 
 
+if not version.startswith("0.3."):
+    raise SystemExit("Legacy 0.3.x test only. Use verify-renamed-update.ps1 for single-file repair.")
 server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Release)
 server.daemon_threads = True
 thread = threading.Thread(target=server.serve_forever, daemon=True)

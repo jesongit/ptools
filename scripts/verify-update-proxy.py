@@ -19,6 +19,8 @@ parser = argparse.ArgumentParser()
 parser.add_argument("executable", type=Path)
 args = parser.parse_args()
 exe = args.executable.resolve()
+if not subprocess.check_output([str(exe), "--help"], timeout=10).startswith(b"ptools 0.3."):
+    raise SystemExit("Legacy 0.3.x test only. Use verify-distribution.ps1 for Distributor.")
 root = Path(__file__).resolve().parent.parent
 report = root / "artifacts" / ("update-proxy-" + datetime.now().strftime("%Y%m%d-%H%M%S"))
 data = report / "data"

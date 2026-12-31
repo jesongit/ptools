@@ -95,15 +95,22 @@ pub struct Cache {
     pub updated_at: u64,
 }
 
-/// Preferred (primary) update source: the public Forgejo at git.posase.net. It is the
-/// same instance as the LAN address, exposed through a reverse proxy, so it works for
-/// users outside the LAN without any token.
+/// Retained to recognize pre-0.4 settings only. Never requested by the updater.
 pub const PRIMARY_UPDATE_API: &str =
     "https://git.posase.net/api/v1/repos/posase/ptools/releases/latest";
 /// Previous default. Installed settings that still carry exactly this value are migrated
 /// to [`PRIMARY_UPDATE_API`] on load; any other value is left untouched.
 pub const LEGACY_LAN_UPDATE_API: &str =
     "http://192.168.31.10:13000/api/v1/repos/posase/ptools/releases/latest";
+const LEGACY_GITHUB_API: &str = "https://api.github.com/repos/jesongit/ptools/releases/latest";
+
+fn builtin_lan(value: &str) -> bool {
+    matches!(value, PRIMARY_UPDATE_API | LEGACY_LAN_UPDATE_API)
+}
+
+fn builtin_github(value: &str) -> bool {
+    value == LEGACY_GITHUB_API
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LauncherPosition {
@@ -125,9 +132,11 @@ pub struct Settings {
     #[serde(default)]
     pub plugin_hotkeys: BTreeMap<String, String>,
     pub auto_update_check: bool,
-    /// Primary update source. The field name predates the public default; it is kept so
-    /// existing settings.json files and verification scripts keep working.
+    pub manual_plugin_updates: BTreeSet<String>,
+    /// Legacy source preferences. Preserve custom values until the user opts in.
+    #[serde(skip_serializing_if = "builtin_lan")]
     pub update_lan_api: String,
+    #[serde(skip_serializing_if = "builtin_github")]
     pub update_github_api: String,
 }
 
@@ -153,9 +162,9 @@ impl Default for Settings {
             usage: BTreeMap::new(),
             plugin_hotkeys: BTreeMap::new(),
             auto_update_check: true,
+            manual_plugin_updates: BTreeSet::new(),
             update_lan_api: PRIMARY_UPDATE_API.into(),
-            update_github_api: "https://api.github.com/repos/jesongit/ptools/releases/latest"
-                .into(),
+            update_github_api: LEGACY_GITHUB_API.into(),
         }
     }
 }
@@ -198,6 +207,9 @@ mod tests {
         );
         // Round trip like a settings.json on disk.
         let on_disk = serde_json::to_string(&Settings::default()).unwrap();
+        assert!(!on_disk.contains("update_lan_api"));
+        assert!(!on_disk.contains("update_github_api"));
+        assert!(serde_json::to_string(&custom).unwrap().contains("forge.internal"));
         let loaded: Settings = serde_json::from_str(&on_disk).unwrap();
         assert_eq!(loaded.update_lan_api, PRIMARY_UPDATE_API);
     }

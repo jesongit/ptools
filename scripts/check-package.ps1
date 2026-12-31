@@ -9,6 +9,7 @@ $archive=Join-Path $DistributionRoot "ptools-$releaseVersion-windows-x64.zip"
 $destination=Join-Path $projectRoot ('artifacts/package-' + (Get-Date -Format 'yyyyMMdd-HHmmss'))
 Expand-Archive -LiteralPath $archive -DestinationPath $destination
 $executable=Join-Path $destination 'ptools.exe'
+if((Get-FileHash -LiteralPath $executable).Hash -ne (Get-FileHash -LiteralPath (Join-Path $DistributionRoot 'ptools.exe')).Hash){throw 'Single EXE differs from the offline ZIP'}
 $dataRoot=Join-Path $destination 'test-data'
 function Invoke-Packaged([string[]]$Arguments) {
     $info=[Diagnostics.ProcessStartInfo]::new($executable); $info.UseShellExecute=$false; $info.CreateNoWindow=$true; $info.RedirectStandardOutput=$true; $info.RedirectStandardError=$true
@@ -43,6 +44,8 @@ foreach($id in @('applications','capture')) {
     $oldManifest.version='0.1.0'
     $oldManifest | ConvertTo-Json -Depth 12 | Set-Content -LiteralPath $manifestPath -Encoding utf8NoBOM
     [IO.File]::WriteAllBytes((Join-Path $installedRoot $oldManifest.executable),[Text.Encoding]::UTF8.GetBytes('old plugin fixture'))
+    $oldHash=(Get-FileHash -LiteralPath (Join-Path $installedRoot $oldManifest.executable)).Hash.ToLowerInvariant()
+    @{version='0.1.0';manifest=(Get-FileHash -LiteralPath $manifestPath).Hash.ToLowerInvariant();binary=$oldHash;package='offline'} | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $dataRoot "plugin-install-$id.json") -Encoding utf8NoBOM
 }
 $oldUninstallerRoot=Join-Path $dataRoot 'plugins/uninstaller'
 New-Item -ItemType Directory -Path $oldUninstallerRoot -Force | Out-Null
@@ -90,10 +93,13 @@ $sourceHash=(Get-FileHash -LiteralPath (Join-Path $projectRoot 'target/release/p
 $packageHash=(Get-FileHash -LiteralPath $executable -Algorithm SHA256).Hash
 if($sourceHash -ne $packageHash) { throw 'Archive contains a stale executable' }
 foreach($id in @('applications','capture')) {
-    $source=(Get-FileHash -LiteralPath (Join-Path $projectRoot "target/release/ptools-$id.exe") -Algorithm SHA256).Hash
+    $pin=(Get-Content -Raw -LiteralPath (Join-Path $projectRoot 'plugins/packages.json') | ConvertFrom-Json).$id
+    $file=Join-Path $DistributionRoot "$id-$($pin.version).ptplugin"
+    if((Get-FileHash -LiteralPath $file).Hash -ne $pin.sha256){throw "Unexpected $id package contents"}
+    $source=(Get-FileHash -LiteralPath (Join-Path $dataRoot "plugins/$id/ptools-$id.exe")).Hash
     $packaged=(Get-FileHash -LiteralPath (Join-Path $destination "plugins/$id/ptools-$id.exe") -Algorithm SHA256).Hash
     if($source -ne $packaged) { throw "Archive contains a stale $id executable" }
 }
-[ordered]@{status='passed';archive=$archive;executable_sha256=$packageHash;entry_count=$doctor.entry_count;checks=@('Extracted executable runs','Both bundled plugins initialize','Complete package upgrades application and capture plugins','Automatic upgrade removes the retired native uninstaller plugin','Automatic upgrade preserves user settings, disabled state, usage and plugin data','Both standalone .ptplugin packages reinstall and index','Plugin uninstall/reinstall preserves capture history and retired plugin data','Retired uninstaller does not reappear after plugin management','Standalone application package searches Device Manager in Chinese, pinyin, initials, English and command aliases','Standalone application package searches Windows settings and known folders','Application plugin exits after indexing','Host, applications and capture executable hashes match release build')} | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $destination 'results.json') -Encoding utf8NoBOM
+[ordered]@{status='passed';archive=$archive;executable_sha256=$packageHash;entry_count=$doctor.entry_count;checks=@('Extracted executable runs','Both bundled plugins initialize','Complete package upgrades application and capture plugins','Automatic upgrade removes the retired native uninstaller plugin','Automatic upgrade preserves user settings, disabled state, usage and plugin data','Both standalone .ptplugin packages reinstall and index','Plugin uninstall/reinstall preserves capture history and retired plugin data','Retired uninstaller does not reappear after plugin management','Standalone application package searches Device Manager in Chinese, pinyin, initials, English and command aliases','Standalone application package searches Windows settings and known folders','Application plugin exits after indexing','Host matches build and both plugins match pinned packages')} | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $destination 'results.json') -Encoding utf8NoBOM
 Write-Output "PASS: extracted distribution and standalone plugin package ($($doctor.entry_count) applications)"
 Write-Output "Evidence: $destination"

@@ -1,4 +1,4 @@
-//! Startup repair reuses the authenticated full-package updater; plugin data is
+//! Startup repair reuses the authenticated single-file updater; plugin data is
 //! never part of a replacement. A recent identical attempt prevents restart loops.
 use ptools_core::{Paths, Result, Settings, now, read_json, write_json};
 use serde::{Deserialize, Serialize};
@@ -11,20 +11,15 @@ struct Attempt {
     issues: Vec<String>,
     at: u64,
 }
-pub fn issues(exe_dir: &Path, paths: &Paths) -> Result<Vec<String>> {
-    let mut issues = vec![];
-    for name in crate::updater::REQUIRED {
-        if !fs::metadata(exe_dir.join(name)).is_ok_and(|file| file.is_file() && file.len() > 0) {
-            issues.push(format!("程序文件缺失或为空：{name}"));
-        }
-    }
-    for id in ["applications", "capture"] {
-        if !crate::bundled::healthy(&exe_dir.join("plugins").join(id), id) {
-            issues.push(format!("随包插件 {id} 不完整"));
-        }
-    }
-    issues.extend(crate::bundled::installed_issues(exe_dir, paths)?);
-    Ok(issues)
+pub fn issues(_exe_dir: &Path, _paths: &Paths) -> Result<Vec<String>> {
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    Ok(
+        if fs::metadata(&exe).is_ok_and(|m| m.is_file() && m.len() > 0) {
+            vec![]
+        } else {
+            vec!["主程序缺失或为空".to_string()]
+        },
+    )
 }
 pub fn recent(paths: &Paths, issues: &[String]) -> bool {
     read_json::<Attempt>(&paths.root.join("repair-attempt.json")).is_ok_and(|attempt| {
@@ -47,7 +42,7 @@ pub fn prepare(paths: &Paths, settings: &Settings) -> Result<crate::updater::Pre
     let check = crate::updater::check(settings, paths, true)?;
     let candidate = check
         .update
-        .ok_or("更新源没有同版本或更高版本的完整包，稍后自动重试")?;
+        .ok_or("分发平台没有同版本或更高版本的主程序，稍后自动重试")?;
     crate::updater::prepare_repair(&candidate, paths, settings)
 }
 

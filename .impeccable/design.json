@@ -1,6 +1,6 @@
 {
   "schemaVersion": 2,
-  "generatedAt": "2026-11-30T08:50:00+08:00",
+  "generatedAt": "2027-01-01T00:00:00+08:00",
   "title": "Design System: ptools (uTools WebView2 Modern Light)",
   "tokens": {
     "colors": {
@@ -29,6 +29,7 @@
     "rounded": {
       "control": "8px",
       "card": "10px",
+      "segmented": "10px",
       "panel": "12px",
       "pill": "999px"
     }

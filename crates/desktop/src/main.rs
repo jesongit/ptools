@@ -4,6 +4,7 @@ mod app_shell;
 mod bundled;
 mod calculator;
 mod command;
+mod extensions;
 mod gesture;
 mod input;
 mod interactive;
@@ -30,7 +31,7 @@ fn run() -> Result<()> {
     }
     if args.iter().any(|x| x == "--help" || x == "-h") {
         println!(
-            "ptools {} — 原生应用启动器\n\n启动后直接驻留托盘；Alt+Space 或点击托盘显示搜索框；Esc 隐藏。\n\n--portable             数据保存在程序旁 data/\n--data-dir PATH        指定数据目录\n--hidden               启动后驻留托盘（默认）\n--show                 启动时显示搜索框\n--refresh-index        刷新应用索引并退出\n--search QUERY         搜索缓存，输出 JSON\n--plugins              列出已安装插件\n--install PATH         安装目录、plugin.json 或 .ptplugin/.zip 包\n--uninstall ID         卸载插件和对应索引\n--check-update         检查最新正式完整包，输出 JSON\n--update               下载、校验、原地更新并重启（先退出 GUI）\n--doctor               输出版本、数据目录与索引状态\n--smoke-ui             显示原生界面后自动退出（验证用）",
+            "ptools {} — 原生应用启动器\n\n启动后直接驻留托盘；Alt+Space 或点击托盘显示搜索框；Esc 隐藏。\n\n--portable             数据保存在程序旁 data/\n--data-dir PATH        指定数据目录\n--hidden               启动后驻留托盘（默认）\n--show                 启动时显示搜索框\n--refresh-index        刷新应用索引并退出\n--search QUERY         搜索缓存，输出 JSON\n--plugins              列出已安装插件\n--plugin-center        打开插件中心\n--install PATH         安装目录、plugin.json 或 .ptplugin/.zip 包\n--uninstall ID         卸载插件和对应索引\n--check-update         检查主程序正式版，输出 JSON\n--update               下载、校验、原地更新并重启（先退出 GUI）\n--doctor               输出版本、数据目录与索引状态\n--smoke-ui             显示原生界面后自动退出（验证用）",
             env!("CARGO_PKG_VERSION")
         );
         return Ok(());
@@ -63,6 +64,22 @@ fn run() -> Result<()> {
         args.iter().any(|s| s == "--portable"),
         value("--data-dir")?.map(PathBuf::from),
     )?;
+    // Serialize first-run migration, CLI mutations and the GUI before any
+    // plugin writes. A second launcher can still signal an existing window.
+    let _owner = if !ui::is_running(&paths) {
+        let file = std::fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .read(true)
+            .write(true)
+            .open(paths.root.join(".ptools-instance.lock"))
+            .map_err(|e| e.to_string())?;
+        file.try_lock()
+            .map_err(|_| "此数据目录正在启动或维护，请稍后重试".to_string())?;
+        Some(file)
+    } else {
+        None
+    };
     let mut settings: Settings = read_json::<Settings>(&paths.settings())?.migrated();
     if args
         .iter()
@@ -70,7 +87,7 @@ fn run() -> Result<()> {
     {
         let result = updater::check(&settings, &paths, false)?;
         if args.iter().any(|x| x == "--update") {
-            if ui::is_running(&paths) {
+            if _owner.is_none() {
                 return Err("ptools 正在运行，请从菜单更新，或退出后使用 --update".into());
             }
             if let Some(candidate) = &result.update {
@@ -83,7 +100,7 @@ fn run() -> Result<()> {
         );
         return Ok(());
     }
-    if !ui::is_running(&paths)
+    if _owner.is_some()
         && let Err(error) = bundled::sync(&exe_dir, &paths)
     {
         if args.iter().any(|arg| {
@@ -134,7 +151,7 @@ fn run() -> Result<()> {
     let uninstall = value("--uninstall")?;
     let refresh_requested = args.iter().any(|x| x == "--refresh-index");
     if install.is_some() || uninstall.is_some() || refresh_requested {
-        if ui::is_running(&paths) {
+        if _owner.is_none() {
             return Err(
                 "ptools 正在运行，请在搜索框中输入“插件”或“刷新”操作，或退出后使用命令行".into(),
             );

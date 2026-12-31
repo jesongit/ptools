@@ -189,6 +189,15 @@ document.addEventListener('keydown', (e) => {
     return;
   }
 
+  if (isPlugins && catalogTab === 'discover' && ['ArrowUp','ArrowDown','Enter','Delete'].includes(e.key)) {
+    e.preventDefault();
+    if (e.key === 'Enter' && !ctrl) $body.querySelector('.catalog-item.selected button:not(:disabled)')?.click();
+    if (e.key.startsWith('Arrow')) {
+      discoverIndex += e.key === 'ArrowDown' ? 1 : -1;
+      renderPreferences(); $body.querySelector('.catalog-item.selected')?.scrollIntoView({block:'nearest'});
+    }
+    return;
+  }
   // Plugin page shortcuts: Ctrl+Enter toggle, Ctrl+Shift+Delete uninstall
   if (isPlugins && ctrl && !e.shiftKey && e.key === 'Enter') {
     e.preventDefault();
@@ -645,7 +654,110 @@ function renderKeycaps(binding, recording) {
     .join('');
 }
 
+let catalogTab = 'installed';
+let onlyAvailable = false;
+let discoverIndex = 0;
+const catalogNames = { applications: '应用启动', capture: '截图与贴图' };
+const centerPost = (op, id = '') => post({ type: 'center', op, id });
+
+function updateAvailable(pkg, version) {
+  if (!pkg?.version || !version || !/^\d+\.\d+\.\d+$/.test(version)) return false;
+  const old = version.split('.').map(Number);
+  for (const [i, n] of pkg.version.split('.').map(Number).entries()) {
+    if (n !== old[i]) return n > old[i];
+  }
+  return false;
+}
+
+function storeItem(p, index) {
+  const c = state.center;
+  const id = p.id;
+  const installed = c.installed[id];
+  const incompatible = c.listing.incompatible.includes(id);
+  const error = c.failures.includes(id);
+  const job = c.jobs[id];
+  const upgrade = c.owned.includes(id) && updateAvailable(p, installed);
+  const actionable = !installed || upgrade;
+  const manage = installed && !job && (!upgrade || !c.online || incompatible);
+  const label = manage ? '管理' : job && !error ? '取消' : error ? '重试' : upgrade ? '更新' : '安装';
+  const op = manage ? 'manage' : job && !error ? 'cancel' : 'install';
+  const disabled = !manage && (state.busy || (op !== 'cancel' && (incompatible || !c.online || !p.version || c.loading)));
+  const icon = id === 'capture' ? '<svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 9V4h5m6 0h5v5m0 6v5h-5M9 20H4v-5"/><circle cx="12" cy="12" r="4"/></svg>' : svg(id === 'applications' ? 'grid' : 'plugins', 22);
+  const size = p.size ? ' · ' + (p.size / 1048576).toFixed(2) + ' MB' : '';
+  const detail = incompatible ? '需要兼容的主程序版本 · 最低 v' + p.min_host : job ||
+    (installed ? '已安装 v' + installed + size : p.version ? '官方插件' + size : '检查更新后可获取插件信息');
+  return `<article class="plugin-card catalog-item ${index === discoverIndex && catalogTab === 'discover' ? 'selected' : ''}" data-store-index="${index}">
+    <div class="plugin-top"><div class="plugin-icon store-icon">${icon}</div>
+      <div class="plugin-meta">
+        <div class="plugin-name-row"><span class="plugin-name">${escHtml(p.name)}</span>${p.version ? '<span class="plugin-ver">v' + escHtml(p.version) + '</span>' : ''}</div>
+        <div class="plugin-sub ${error ? 'store-error' : ''}">${escHtml(detail)}</div>
+      </div>
+      <button class="btn btn-sm ${actionable && op === 'install' ? 'btn-primary' : ''}" data-center="${op}" data-id="${escHtml(id)}" ${disabled ? 'disabled' : ''}>
+        ${svg(manage ? 'settings' : op === 'cancel' ? 'close' : 'download',14)}${label}
+      </button>
+    </div>
+    ${p.description ? '<div class="plugin-desc">' + escHtml(p.description) + '</div>' : ''}
+    ${p.notes ? '<details><summary>更新说明</summary>' + escHtml(p.notes) + '</details>' : ''}
+  </article>`;
+}
+
+function renderCenter(rows, selected) {
+  const c = state.center;
+  const packages = c.listing.packages;
+  const discover = catalogTab === 'discover';
+  const q = state.query.trim().toLowerCase();
+  const matches = p => [p.id,p.name,p.description,...(p.keywords || [])].join(' ').toLowerCase().includes(q);
+  const defaults = Object.entries(catalogNames).filter(([id]) => !packages[id]).map(([id,name]) => ({id,name}));
+  const available = [...Object.values(packages),...defaults].filter(p => matches(p) && (!onlyAvailable || !c.installed[p.id]));
+  discoverIndex = Math.max(0, Math.min(discoverIndex, available.length - 1));
+  let html = '';
+  if (discover) {
+    html = available.map(storeItem).join('');
+  } else {
+    html = rows.map((p,i) => {
+      const id = escHtml(p.pluginId);
+      const owned = c.owned.includes(p.pluginId);
+      const pkg = packages[p.pluginId];
+      const update = owned && c.online && !c.listing.incompatible.includes(p.pluginId) && updateAvailable(pkg,p.version);
+      const auto = !c.manual.includes(p.pluginId);
+      const job = c.jobs[p.pluginId];
+      const disable = state.busy ? 'disabled' : '';
+      return `<article class="plugin-card ${i===selected ? 'selected' : ''}" data-pidx="${i}">
+        <div class="plugin-top">
+          <div class="plugin-icon">${p.iconUrl ? '<img src="' + escHtml(p.iconUrl) + '" alt="" draggable="false"/>' : svg('plugins',20)}</div>
+          <div class="plugin-meta">
+            <div class="plugin-name-row"><span class="plugin-name">${escHtml(p.title)}</span><span class="plugin-ver">v${escHtml(p.version)}</span></div>
+            <div class="plugin-sub">${owned ? '官方' : '本地'} · ${escHtml(p.subtitle)}</div>
+          </div>
+          <button class="toggle ${p.enabled ? 'on' : ''}" role="switch" aria-checked="${p.enabled}" data-toggle-id="${id}" title="${p.enabled ? '停用' : '启用'}插件 (Ctrl+Enter)" ${disable}></button>
+        </div>
+        ${p.description ? '<div class="plugin-desc">' + escHtml(p.description) + '</div>' : ''}
+        <div class="plugin-actions">
+          ${owned ? `<button class="store-auto" role="checkbox" aria-checked="${auto}" data-center="auto" data-id="${id}" ${disable}><span>${auto ? svg('check',12,2.5) : ''}</span>自动更新</button>` : ''}
+          ${job ? '<span class="job-label" title="'+escHtml(job)+'">'+escHtml(job)+'</span>' : ''}
+          ${update && (!job || c.failures.includes(p.pluginId)) ? `<button class="btn btn-sm btn-primary" title="${escHtml(pkg.notes || '')}" data-center="install" data-id="${id}" ${disable}>更新至 ${escHtml(pkg.version)}</button>` : ''}
+          <button class="btn btn-sm btn-ghost" data-hotkeys-id="${id}">${svg('keyboard',14)}快捷键管理</button>
+          <button class="btn btn-sm btn-ghost btn-danger" data-uninstall-id="${id}" ${disable}>${svg('trash',14)}卸载</button>
+        </div>
+      </article>`;
+    }).join('');
+    html += [...new Set([...c.missing,...Object.keys(c.jobs)])].filter(id => !c.installed[id])
+      .map(id => packages[id] || {id,name:catalogNames[id] || id}).filter(matches).map(storeItem).join('');
+  }
+  return `<div class="prefs-header store-head">
+    <nav class="store-tabs"><button data-section="installed" class="${discover ? '' : 'active'}">已安装 <span>${Object.keys(c.installed).length}</span></button>
+      <button data-section="discover" class="${discover ? 'active' : ''}">发现</button></nav>
+    <div class="store-tools">${discover ? '<button class="btn btn-sm btn-ghost" id="available-filter">'+ (onlyAvailable ? '显示全部' : '仅未安装') +'</button>' : ''}
+      <button class="btn btn-sm" id="btn-install-plugin" ${state.busy ? 'disabled' : ''}>${svg('plus',14,2)}安装本地插件</button>
+    </div></div>
+    <div class="prefs-scroll store-list">${html || '<div class="empty-state"><div class="empty-title">暂无匹配的插件</div></div>'}</div>
+    <div class="store-footer"><span>${escHtml(c.message || (c.private ? '原自定义更新源已暂停' : (Object.keys(packages).length ? '正在显示缓存目录' : '尚未获取插件目录') + (c.automatic ? '' : ' · 自动检查已关闭')))}</span>
+      <button class="btn btn-sm btn-ghost" data-center="check" ${c.loading ? 'disabled' : ''}>${svg('refresh',14)}${c.private ? '切换官方源' : '检查更新'}</button>
+    </div>`;
+}
+
 function renderPreferences() {
+  const previousScroll = $body.querySelector(".store-list")?.scrollTop || 0;
   $body.classList.remove('hidden');
   const activeTab = state.page === 'plugins' || state.page === 'plugin'
     ? 'plugins'
@@ -658,55 +770,7 @@ function renderPreferences() {
   const sel = state.selected ?? 0;
 
   if (state.page === 'plugins') {
-    const cardsHtml = rows.length === 0
-      ? `<div class="empty-state"><div class="empty-title">暂无匹配的本地插件</div><div class="empty-sub">点击右上角“安装本地插件”选择 .ptplugin / .zip / plugin.json</div></div>`
-      : rows.map((p, idx) => `
-          <div class="plugin-card ${idx === sel ? 'selected' : ''}" data-pidx="${idx}">
-            <div class="plugin-top">
-              <div class="plugin-icon">
-                ${p.iconUrl
-                  ? `<img src="${escHtml(p.iconUrl)}" alt="" draggable="false" onerror="this.replaceWith(document.createRange().createContextualFragment(this.dataset.fb))" data-fb="${escHtml(svg('plugins', 20, 1.8))}" />`
-                  : svg('plugins', 20, 1.8)}
-              </div>
-              <div class="plugin-meta">
-                <div class="plugin-name-row">
-                  <span class="plugin-name">${escHtml(p.title)}</span>
-                  ${p.version ? `<span class="plugin-ver">v${escHtml(p.version)}</span>` : ''}
-                </div>
-                <div class="plugin-sub">${escHtml(p.subtitle)}</div>
-              </div>
-              <button
-                type="button"
-                class="toggle ${p.enabled ? 'on' : ''}"
-                data-toggle-id="${escHtml(p.pluginId)}"
-                title="${p.enabled ? '停用插件 (Ctrl+Enter)' : '启用插件 (Ctrl+Enter)'}"
-                ${state.busy ? 'disabled' : ''}
-              ></button>
-            </div>
-            ${p.description ? `<div class="plugin-desc">${escHtml(p.description)}</div>` : ''}
-            <div class="plugin-actions">
-              <button type="button" class="btn btn-sm btn-primary" data-hotkeys-id="${escHtml(p.pluginId)}">
-                ${svg('keyboard', 13, 1.85)} 快捷键管理
-              </button>
-              <button type="button" class="btn btn-sm btn-danger" data-uninstall-id="${escHtml(p.pluginId)}" ${state.busy ? 'disabled' : ''}>
-                ${svg('trash', 13, 1.85)} 卸载插件…
-              </button>
-            </div>
-          </div>
-        `).join('');
-
-    contentHtml = `
-      <div class="prefs-header">
-        <div class="prefs-title-group">
-          <h2 class="prefs-title">已安装插件</h2>
-          <span class="count-chip">${rows.length} 个</span>
-        </div>
-        <button type="button" class="btn btn-sm" id="btn-install-plugin" ${state.busy ? 'disabled' : ''}>
-          ${svg('plus', 14, 2)} 安装本地插件
-        </button>
-      </div>
-      <div class="prefs-scroll">${cardsHtml}</div>
-    `;
+    contentHtml = renderCenter(rows,sel);
   } else if (state.page === 'settings' || state.page === 'plugin') {
     const isPlugin = state.page === 'plugin';
     const current = rows[sel] || null;
@@ -772,7 +836,7 @@ function renderPreferences() {
     contentHtml = `
       <div class="prefs-header">
         <div class="prefs-title-group">
-          ${isPlugin ? `<button type="button" class="btn btn-sm btn-ghost" id="btn-back-plugins">${svg('back', 14, 2)} 插件管理</button>` : ''}
+          ${isPlugin ? `<button type="button" class="btn btn-sm btn-ghost" id="btn-back-plugins">${svg('back', 14, 2)} 插件中心</button>` : ''}
           <h2 class="prefs-title">${escHtml(state.pageTitle || '快捷键设置')}</h2>
         </div>
       </div>
@@ -815,7 +879,7 @@ function renderPreferences() {
       <aside class="prefs-sidebar">
         <div class="nav-group">
           <button type="button" class="nav-item ${activeTab === 'plugins' ? 'active' : ''}" data-nav="plugins">
-            ${svg('plugins', 16, 1.85)} <span>插件管理</span>
+            ${svg('plugins', 16, 1.85)} <span>插件中心</span>
           </button>
           <button type="button" class="nav-item ${activeTab === 'settings' ? 'active' : ''}" data-nav="settings">
             ${svg('keyboard', 16, 1.85)} <span>快捷键设置</span>
@@ -843,9 +907,20 @@ function renderPreferences() {
     });
   });
 
+  const storeList = $body.querySelector('.store-list');
+  if (storeList) storeList.scrollTop = previousScroll;
+  $body.querySelectorAll('[data-section]').forEach(el => el.onclick = () => {
+    catalogTab = el.dataset.section; discoverIndex = 0; storeList.scrollTop = 0; render(); $input.focus();
+  });
+  const filter = document.getElementById('available-filter');
+  if (filter) filter.onclick = () => { onlyAvailable = !onlyAvailable; discoverIndex = 0; render(); $input.focus(); };
+  $body.querySelectorAll('[data-center]').forEach(el => el.onclick = () => {
+    if (el.dataset.center === 'manage') catalogTab = 'installed';
+    centerPost(el.dataset.center, el.dataset.id); $input.focus();
+  });
   // Plugins interactions
   document.getElementById('btn-install-plugin')?.addEventListener('click', () => post({ type: 'installPlugin' }));
-  $body.querySelectorAll('.plugin-card').forEach((el) => {
+  $body.querySelectorAll('[data-pidx]').forEach((el) => {
     const idx = Number(el.dataset.pidx);
     el.addEventListener('click', (e) => {
       if (e.target.closest('button')) return;
@@ -1069,9 +1144,13 @@ function render() {
 
 window.__ptoolsReceive = (payload) => {
   if (payload.kind === 'state') {
+    if (payload.page !== 'plugins' && payload.page !== 'plugin') {catalogTab = 'installed'; onlyAvailable = false;}
+    const revealPlugin = payload.page === 'plugins' && catalogTab === 'installed' && payload.selected !== state?.selected;
+    if (payload.query !== state?.query) discoverIndex = 0;
     state = payload;
     hoverIndex = null;
     render();
+    if (revealPlugin) $body.querySelector('[data-pidx].selected')?.scrollIntoView({block:'nearest'});
   } else if (payload.kind === 'focus') {
     $input.focus();
     if (payload.selectAll) $input.select();
